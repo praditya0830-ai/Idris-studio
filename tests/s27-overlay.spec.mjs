@@ -52,6 +52,16 @@ const first = await probe();
 check('at Home the card is the page itself (body says at-home, card visible)', first.bodyHome === true && first.hidden === false, JSON.stringify(first));
 await page.screenshot({ path: 'docs/s27-home-overlay-1366x768.png' });
 
+/* the front page's own door: "Start design" must open a workspace that is really usable */
+await page.locator('#homeGo').click();
+await page.waitForTimeout(600);
+const viaButton = await probe();
+check('Start design from the front page leaves no overlay on the canvas or the ribbon', viaButton.hidden === true && viaButton.display === 'none' && !viaButton.atCanvas && !viaButton.atTab, JSON.stringify(viaButton));
+await page.evaluate(() => [...document.querySelectorAll('#xrib .xr-tabs button')].find((b) => b.textContent.trim() === 'Features').click());
+await page.waitForTimeout(300);
+check('the toolbar takes a click right after leaving the front page', await page.evaluate(() => document.querySelectorAll('#xrib .xr-t').length > 5));
+await page.screenshot({ path: 'docs/s27-workspace-from-home-1366x768.png' });
+
 /* the workspace is reachable directly (?ws) and the overlay must be gone there */
 await page.goto(BASE + '?ws&api=http://127.0.0.1:3396', { waitUntil: 'domcontentloaded' });
 await page.waitForFunction(() => !!window.__idris, null, { timeout: 90000 });
