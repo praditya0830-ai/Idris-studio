@@ -16071,49 +16071,83 @@ function importStepTool() {
     h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', id: 'impRead', onclick: go }, L('Read and measure', 'Baca dan ukur'))), out);
 }
 
-/* ---------- thermal of the open part: lumped, 1D (POST /solve/thermal_lumped) ---------- */
-const THERMAL_H_OPTIONS = [['air_natural', 'Air, natural convection', 'Udara, konveksi alami'], ['liquid_natural', 'Liquid, natural convection', 'Cairan, konveksi alami'], ['air_forced', 'Air, forced (fan)', 'Udara, paksa (kipas)'], ['liquid_forced', 'Liquid, forced (pump)', 'Cairan, paksa (pompa)']];
+/* ---------- thermal of the open part: lumped, 1D (POST /solve/thermal_lumped) ----------
+ * The form is the solver's own schema (solvers/thermal_lumped.py): steady conduction through a flat wall with
+ * convection on both faces, q = dT / (1/(h_hot A) + L/(k A) + 1/(h_cold A)). Only the geometry comes from the
+ * kernel (area and thickness); k, the two fluid temperatures and each h are the engineer's, or an h comes from
+ * the solver's named table (Incropera Table 1.1, geometric mean of the printed range). Nothing is defaulted,
+ * and every answer is labelled "lumped / 1D, not 3D FEA" because that is what it is. */
+const THERMAL_H_OPTIONS = [['air_natural', 'Air, natural (Incropera 1.1)', 'Udara, alami (Incropera 1.1)'],
+  ['liquid_natural', 'Liquid, natural (Incropera 1.1)', 'Cairan, alami (Incropera 1.1)'],
+  ['air_forced', 'Air, forced (Incropera 1.1)', 'Udara, paksa (Incropera 1.1)'],
+  ['liquid_forced', 'Liquid, forced (Incropera 1.1)', 'Cairan, paksa (Incropera 1.1)']];
 const THERMAL_LABEL = 'lumped / 1D, not 3D FEA';
+/* one side of the wall: h typed by the engineer, or the solver's named correlation */
+function thermSide(which, label) {
+  const mode = h('select', { class: 'visin', id: `therm_${which}_mode` },
+    h('option', { value: 'typed' }, L('h from you (W/m²K)', 'h dari kamu (W/m²K)')),
+    h('option', { value: 'table' }, L('h from the solver table', 'h dari tabel solver')));
+  const val = h('input', { type: 'number', step: 'any', min: 0, class: 'visin', id: `therm_${which}_h`, placeholder: 'W/m²K' });
+  const tab = h('select', { class: 'visin', id: `therm_${which}_tab` }, THERMAL_H_OPTIONS.map(([k, en, id]) => h('option', { value: k }, L(en, id))));
+  const box = h('div', { class: 'therm-side', 'data-side': which }, h('b', null, label), h('div', { class: 'tool-grid' },
+    h('label', { class: 'dr-f' }, h('span', null, L('h from', 'h dari')), mode),
+    h('label', { class: 'dr-f' }, h('span', null, L('h (W/m²K)', 'h (W/m²K)')), val),
+    h('label', { class: 'dr-f' }, h('span', null, L('Correlation', 'Korelasi')), tab)));
+  const sync = () => { const typed = mode.value === 'typed'; val.parentElement.hidden = !typed; tab.parentElement.hidden = typed; };
+  mode.onchange = sync; sync();
+  return { box, mode, val, tab };
+}
 function thermalPartTool() {
   const p = state.part;
   if (!p) return say(para(L('Open a part first: this thermal check is for the part’s own wall.', 'Buka part dulu: cek termal ini untuk dinding part itu sendiri.'), 'm'));
   if (!partInfo || partInfo.area == null || !partInfo.size) return say(para(L('Build the part first, so the kernel can measure the area and thickness it uses.', 'Bangun part dulu, supaya kernel bisa mengukur luas dan tebal yang dipakainya.'), 'm'));
-  const area = +partInfo.area, thick = Math.min(...partInfo.size);
-  const mode = h('select', { class: 'visin', id: 'thermMode' }, h('option', { value: 'table' }, L('From the solver table', 'Dari tabel solver')), h('option', { value: 'typed' }, L('Type h (engineer)', 'Ketik h (engineer)')));
-  const hsel = h('select', { class: 'visin', id: 'thermHOpt' }, THERMAL_H_OPTIONS.map(([k, en, id]) => h('option', { value: k }, L(en, id))));
-  const num = (id, ph) => h('input', { type: 'number', step: 'any', min: 0, class: 'visin', id, placeholder: ph || '' });
-  const hin = num('thermH', 'W/m²K'), amb = num('thermAmb', '°C'), heat = num('thermHeat', 'W');
-  const sync = () => { const typed = mode.value === 'typed'; hsel.parentElement.hidden = typed; hin.parentElement.hidden = !typed; };
-  mode.onchange = sync;
+  const areaMm2 = +partInfo.area, thick = Math.min(...partInfo.size), areaM2 = areaMm2 / 1e6;
+  const num = (id, ph) => h('input', { type: 'number', step: 'any', class: 'visin', id, placeholder: ph || '' });
+  const kIn = num('thermK', 'W/(m·K)'), hot = num('thermThot', '°C'), cold = num('thermTcold', '°C');
+  const sHot = thermSide('hot', L('Hot side', 'Sisi panas')), sCold = thermSide('cold', L('Cold side', 'Sisi dingin'));
   const out = h('div', { class: 'tool-out', id: 'thermOut' });
+  const row = (lab, el) => h('label', { class: 'dr-f' }, h('span', null, lab), el);
+  const flat = (obj, prefix) => {
+    const rows = [];
+    for (const [k, v] of Object.entries(obj || {})) {
+      const name = prefix ? prefix + '.' + k : k;
+      if (v && typeof v === 'object') rows.push(...flat(v, name));
+      else if (v != null && typeof v !== 'object') rows.push([name, v]);
+    }
+    return rows;
+  };
   const run = async () => {
     out.innerHTML = '';
     const bad = [];
-    if (!(+heat.value > 0)) bad.push(L('heat to dissipate (W)', 'panas yang dibuang (W)'));
-    if (String(amb.value).trim() === '' || !isFinite(+amb.value)) bad.push(L('ambient temperature (°C)', 'suhu lingkungan (°C)'));
-    if (mode.value === 'typed' && !(+hin.value > 0)) bad.push(L('h (W/m²K)', 'h (W/m²K)'));
+    if (String(kIn.value).trim() === '' || !(+kIn.value > 0)) bad.push(L('k (W/(m·K))', 'k (W/(m·K))'));
+    if (String(hot.value).trim() === '' || !isFinite(+hot.value)) bad.push(L('hot fluid temperature (°C)', 'suhu fluida panas (°C)'));
+    if (String(cold.value).trim() === '' || !isFinite(+cold.value)) bad.push(L('cold fluid temperature (°C)', 'suhu fluida dingin (°C)'));
+    if (+hot.value === +cold.value) bad.push(L('two different fluid temperatures', 'dua suhu fluida yang berbeda'));
+    for (const [side, s2, nm] of [['hot', sHot, L('hot', 'panas')], ['cold', sCold, L('cold', 'dingin')]]) if (s2.mode.value === 'typed' && !(+s2.val.value > 0)) bad.push(L('h on the ' + nm + ' side (W/m²K)', 'h sisi ' + nm + ' (W/m²K)'));
     if (bad.length) return out.append(h('div', { class: 'warnbox' }, L('Give: ', 'Isi: ') + bad.join(', ') + L('. IDRIS does not assume values.', '. IDRIS tidak mengasumsikan nilai.')));
-    const body = { area_mm2: +area.toFixed(3), thickness_mm: +thick.toFixed(3), ambient_c: +amb.value, heat_w: +heat.value,
-      ...(mode.value === 'typed' ? { h_w_m2k: +hin.value } : { h_option: hsel.value }) };
+    const body = { thickness_mm: +thick.toFixed(4), surface_area_m2: +areaM2.toFixed(9), k_W_mK: +kIn.value, T_hot_C: +hot.value, T_cold_C: +cold.value };
+    for (const [side, s2] of [['hot', sHot], ['cold', sCold]]) {
+      if (s2.mode.value === 'typed') body[`h_${side}_W_m2K`] = +s2.val.value;
+      else body[`correlation_${side}`] = s2.tab.value;
+    }
     out.append(para(L('Solving…', 'Menghitung…'), 'm'));
     const res = await apiJSON('/solve/thermal_lumped', body, 60000).catch((e) => ({ status: 0, d: { error: e.message } }));
     const d = res.d || {}, o = d.outputs || {};
     out.innerHTML = '';
     if (!res.ok || !d || d.ok === false || !Object.keys(o).length) return out.append(h('div', { class: 'warnbox bad' }, solverErr(res, 'POST /solve/thermal_lumped') + (Array.isArray(d.errors) && d.errors.length ? ' ' + d.errors.join('; ') : '')));
-    out.append(h('table', { class: 'tool-tab', id: 'thermTable' }, ...Object.entries(o).filter(([, v]) => v == null || typeof v !== 'object')
-      .map(([k, v]) => h('tr', null, h('td', null, k.replace(/_/g, ' ')), h('td', null, h('b', null, typeof v === 'number' ? f(v, Math.abs(v) >= 1000 ? 0 : 3) : String(v)))))));
-    [].concat(d.warnings || []).forEach((w) => out.append(h('div', { class: 'warnbox' }, typeof w === 'object' ? (w.message || JSON.stringify(w)) : String(w))));
-    if ((d.not_checked || []).length) out.append(h('div', { class: 'notchk' }, h('b', null, L('Not checked by IDRIS', 'Tidak dicek oleh IDRIS')), h('ul', null, d.not_checked.map((x) => h('li', null, String(x))))));
-    out.append(sourceLine(`${d.method || ''} · ${L('fidelity', 'fidelity')} ${d.fidelity || ''} · ${L('solver', 'solver')} thermal_lumped ${d.solver_version || ''}`));
+    out.append(h('div', { class: 'warnbox', id: 'thermLabel' }, h('b', null, THERMAL_LABEL), ' — ' + String(o.model || L('a lumped wall model of this part', 'model dinding lumped untuk part ini'))));
+    out.append(h('table', { class: 'tool-tab', id: 'thermTable' }, ...flat(o).map(([k, v]) => h('tr', null, h('td', null, k.replace(/\./g, ' · ').replace(/_/g, ' ')),
+      h('td', null, h('b', null, typeof v === 'number' ? f(v, Math.abs(v) >= 1000 ? 1 : 4) : String(v)))))));
+    [].concat(d.warnings || o.warnings || []).forEach((w) => out.append(h('div', { class: 'warnbox' }, typeof w === 'object' ? (w.message || JSON.stringify(w)) : String(w))));
+    const nc = d.not_checked || o.not_checked || [];
+    if (nc.length) out.append(h('div', { class: 'notchk' }, h('b', null, L('Not checked by IDRIS', 'Tidak dicek oleh IDRIS')), h('ul', null, nc.map((x) => h('li', null, String(x))))));
+    out.append(sourceLine(`${d.method || o.method || ''} · ${L('fidelity', 'fidelity')} ${d.fidelity || o.fidelity || ''} · ${L('solver', 'solver')} thermal_lumped ${d.solver_version || ''}`));
   };
-  const row = (lab, el) => h('label', { class: 'dr-f' }, h('span', null, lab), el);
-  const dlg = toolDlg('thermdlg', L('Thermal (part, lumped)', 'Termal (part, lumped)'),
-    h('div', { class: 'warnbox', id: 'thermLabel' }, h('b', null, THERMAL_LABEL), L(' — a lumped 1D wall model of this part, not a 3D temperature field.', ' — model dinding 1D lumped untuk part ini, bukan medan suhu 3D.')),
-    h('p', { class: 'hint' }, L(`Measured from the kernel: wetted area ${f(area, 1)} mm², thickness ${f(thick, 2)} mm (the smallest extent of the bounding box, which is the wall this model can use). The heat load and the ambient temperature are yours; h comes from you or from the solver’s own table.`, `Diukur kernel: luas ${f(area, 1)} mm², tebal ${f(thick, 2)} mm (bentang terkecil kotak batas, yaitu dinding yang bisa dipakai model ini). Beban panas dan suhu lingkungan dari kamu; h dari kamu atau dari tabel solver sendiri.`)),
-    h('div', { class: 'tool-grid' }, row(L('h from', 'h dari'), mode), row(L('Table', 'Tabel'), hsel), row('h (W/m²K)', hin), row(L('Ambient (°C)', 'Lingkungan (°C)'), amb), row(L('Heat to dissipate (W)', 'Panas dibuang (W)'), heat)),
-    h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', id: 'thermSolve', onclick: run }, L('Solve', 'Hitung'))), out);
-  sync();
-  return dlg;
+  return toolDlg('thermdlg', L('Thermal (part, lumped)', 'Termal (part, lumped)'),
+    h('p', { class: 'hint' }, L(`Measured from the kernel: surface area ${f(areaMm2, 1)} mm² (${f(areaM2, 6)} m²), thickness ${f(thick, 2)} mm (the smallest extent of the bounding box, which is the wall this model can use). The solver models a flat wall: one conduction resistance between two convection resistances.`, `Diukur kernel: luas permukaan ${f(areaMm2, 1)} mm² (${f(areaM2, 6)} m²), tebal ${f(thick, 2)} mm (bentang terkecil kotak batas, yaitu dinding yang bisa dipakai model ini). Solver memodelkan dinding datar: satu hambatan konduksi di antara dua hambatan konveksi.`)),
+    h('div', { class: 'tool-grid' }, row(L('k, conductivity (W/(m·K)) *', 'k, konduktivitas (W/(m·K)) *'), kIn), row(L('Hot fluid (°C) *', 'Fluida panas (°C) *'), hot), row(L('Cold fluid (°C) *', 'Fluida dingin (°C) *'), cold)),
+    sHot.box, sCold.box,
+    h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', id: 'thermSolve', onclick: run }, L('Solve', 'Hitung')), h('span', { class: 'tool-src' }, L('* required by the solver. k and the temperatures are yours; h from you or from the Incropera table the solver ships.', '* wajib menurut solver. k dan suhu dari kamu; h dari kamu atau tabel Incropera yang dibawa solver.'))), out);
 }
 
 /* ---- S4: Engineering calculators, built from GET /solvers -------------------------------------------------
@@ -16130,6 +16164,18 @@ async function calcCatalog() {
 }
 const calcKeep = { id: 'pressure_vessel', vals: {} };
 const calcLabel = (k) => k.replace(/_/g, ' ');
+/* Solver answers nest their numbers (contact.S_H1, temperature_C.hot_surface). Every number is shown with the
+ * path it came from, so a nested answer is not an empty table and a reader can match it to the solver's field. */
+const calcFlat = (obj, prefix) => {
+  const rows = [];
+  for (const [k, v] of Object.entries(obj || {})) {
+    if (Array.isArray(v)) continue;
+    const name = prefix ? prefix + '.' + k : k;
+    if (v && typeof v === 'object') rows.push(...calcFlat(v, name));
+    else if (v != null) rows.push([name, v]);
+  }
+  return rows;
+};
 function calculatorsTool(openId) {
   /* a ribbon tool that owns one calculation opens that calculation directly (Gear Rating, Thermal) */
   if (openId) { calcKeep.id = openId; calcKeep.vals = {}; }
@@ -16188,21 +16234,26 @@ function calculatorsTool(openId) {
       const res = await apiJSON('/solve/' + cat.name, body, 60000).catch((e) => ({ status: 0, d: { error: e.message } }));
       out.innerHTML = ''; const d = res.d || {};
       if (!res.ok || !d || d.ok === false || !d.outputs) return out.append(h('div', { class: 'warnbox bad' }, solverErr(res, 'POST /solve/' + cat.name) + (Array.isArray(d.errors) && d.errors.length ? ' ' + d.errors.join('; ') : '')));
-      const o = d.outputs || {};
-      /* Gear Rating is a ribbon tool of its own: the two safety factors an engineer looks for are named at the top,
-         with the solver's method, its fidelity and its benchmarks, so the table below is not the only place to read
-         them. Nothing is computed here: a factor the solver did not return is reported as missing. */
+      const oFlat = calcFlat(d.outputs || {});
+      /* Gear Rating is a ribbon tool of its own: the safety factors an engineer looks for are named at the top,
+         with the solver's method, fidelity and limits. This solver rates pitting only (ISO 6336-2), so the
+         bending factor it does not return is said to be missing instead of being invented. */
       if (calcKeep.id === 'gear_pair_iso6336') {
-        const find = (re) => Object.entries(o).find(([k, v]) => re.test(k) && typeof v === 'number');
-        const sfB = find(/bend.*sf|sf.*bend/i), sfC = find(/contact.*sf|sf.*contact/i);
+        const get = (re) => oFlat.find(([k, v]) => re.test(k) && typeof v === 'number');
+        const sh1 = get(/(^|\.)S_H1$/i), sh2 = get(/(^|\.)S_H2$/i);
         const src = `${cat.method || d.method || 'ISO 6336'} · ${L('fidelity', 'fidelity')} ${d.fidelity || cat.fidelity || ''}${(cat.benchmarks || []).length ? ` · ${(cat.benchmarks || []).length} ${L('benchmark(s)', 'benchmark')}` : ''}`;
+        const line = (lab, hit, note) => h('li', null, h('span', { class: 'cdot ' + (hit ? 'ok' : 'muted'), 'aria-hidden': 'true' }),
+          h('div', null, h('b', null, lab + ': ' + (hit ? f(hit[1], 3) : L('not returned by the solver', 'tidak dikembalikan solver'))), h('span', null, note ? ' · ' + note : '')));
         out.append(h('ul', { class: 'gen-checks', id: 'gearSf' },
-          h('li', null, h('span', { class: 'cdot ' + (sfB ? (sfB[1] >= 1 ? 'ok' : 'bad') : 'muted'), 'aria-hidden': 'true' }), h('div', null, h('b', null, L('SF bending', 'SF bending') + ': ' + (sfB ? f(sfB[1], 2) : L('not returned by the solver', 'tidak dikembalikan solver'))), h('span', null, ' · ' + calcLabel(sfB ? sfB[0] : 'sf_bending')))),
-          h('li', null, h('span', { class: 'cdot ' + (sfC ? (sfC[1] >= 1 ? 'ok' : 'bad') : 'muted'), 'aria-hidden': 'true' }), h('div', null, h('b', null, L('SF contact', 'SF kontak') + ': ' + (sfC ? f(sfC[1], 2) : L('not returned by the solver', 'tidak dikembalikan solver'))), h('span', null, ' · ' + calcLabel(sfC ? sfC[0] : 'sf_contact')))),
+          line(L('SF contact, pinion (S_H1)', 'SF kontak, pinion (S_H1)'), sh1, sh1 ? sh1[0] : ''),
+          line(L('SF contact, wheel (S_H2)', 'SF kontak, wheel (S_H2)'), sh2, sh2 ? sh2[0] : ''),
+          line(L('SF bending', 'SF bending'), null, L('this solver rates pitting only; tooth-root bending is in its limits, so no bending factor is shown', 'solver ini hanya menilai pitting; tooth-root bending ada di batasannya, jadi tidak ada faktor bending yang ditampilkan')),
           h('li', null, h('span', { class: 'cdot muted', 'aria-hidden': 'true' }), h('div', null, h('b', null, L('Source', 'Sumber')), h('span', null, ' · ' + src)))));
+        const lim = [].concat(cat.limitations || []);
+        if (lim.length) out.append(h('details', { class: 'gen-code', id: 'gearLimits' }, h('summary', null, L('What this rating does not cover (solver)', 'Apa yang tidak dicakup rating ini (solver)')), h('ul', null, lim.map((x) => h('li', null, String(x))))));
       }
-      const dup = calcKeep.id === 'gear_pair_iso6336' ? /^(sf_bending|sf_contact)$/i : null;
-      out.append(h('table', { class: 'tool-tab' }, ...Object.entries(o).filter(([, v]) => v == null || typeof v !== 'object').filter(([k]) => !dup || !dup.test(k)).map(([k, v]) => h('tr', null, h('td', null, calcLabel(k)), h('td', null, h('b', null, typeof v === 'number' ? (Math.abs(v) >= 1000 ? f(v, 0) : f(v, 4)) : String(v)))))));
+      out.append(h('table', { class: 'tool-tab' }, ...oFlat.map(([k, v]) => h('tr', null, h('td', null, calcLabel(k)),
+        h('td', null, h('b', null, typeof v === 'number' ? (Math.abs(v) >= 1000 ? f(v, 1) : f(v, 4)) : String(v)))))));
       const chks = [].concat(d.checks || []);
       if (chks.length) out.append(h('ul', { class: 'gen-checks' }, chks.map((c) => h('li', null, h('span', { class: 'cdot ' + ((c.pass ?? c.ok) === false ? 'bad' : 'ok'), 'aria-hidden': 'true' }), h('div', null, h('b', null, String(c.name || c.check || '')), h('span', null, [c.value != null ? `${c.value}${c.unit && c.unit !== '-' ? ' ' + c.unit : ''}` : '', c.limit != null ? ` ${L('limit', 'batas')} ${c.limit}${c.kind ? ' (' + c.kind + ')' : ''}` : '', c.note ? ' · ' + c.note : ''].filter(Boolean).join('')))))));
       if (d.verdict) out.append(h('p', { class: 'm' }, L('Verdict: ', 'Putusan: ') + String(d.verdict)));
