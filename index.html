@@ -10608,7 +10608,9 @@ const RIBBON = [
       T('Bearing Life & Fatigue', 'fatigue', 'on', 'ISO 281 modified rating life L_nm of a catalogue deep-groove bearing (calculator S4). Inside a gearbox it runs the solver’s shaft and bearing check instead; the solver used is named in the result.', 'Umur rating termodifikasi L_nm ISO 281 untuk bearing deep-groove dari katalog (kalkulator S4). Di dalam gearbox, yang jalan adalah cek poros dan bearing dari solver; solver yang dipakai ditulis di hasil.', 'Fatigue', 'bearingAny')]],
     ['Advanced', [T('Calculators', 'calc', 'no', 'Engineering calculators built from the solver’s own schema: pressure vessel, bolted joint, bearing life, oil viscosity, mesh GCI and more.', 'Kalkulator teknik dari skema solver sendiri: bejana tekan, sambungan baut, umur bantalan, viskositas oli, GCI mesh, dan lainnya.', 'Engineering Reference'),
       T('Topology Optimisation', 'topo', 'no', 'Remove material that carries no load.', 'Buang material yang tidak menahan beban.', 'Generative Design, Shape Optimization'),
-      T('CFD', 'cfd', 'no', 'Air and fluid flow.', 'Aliran udara dan fluida.', 'Flow Simulation'), T('Buckling', 'buck', 'no', 'Collapse load of thin parts.', 'Beban runtuh part tipis.', ''),
+      T('CFD', 'cfd', 'no', 'Air and fluid flow.', 'Aliran udara dan fluida.', 'Flow Simulation'),
+      T('CFD (3D)', 'cfd', 'no', 'Steady 3D flow field of the part or duct on the flow worker.', 'Medan aliran 3D tunak part atau saluran di flow worker.', 'Flow Simulation, CFD 3D'),
+      T('Buckling', 'buck', 'no', 'Collapse load of thin parts.', 'Beban runtuh part tipis.', ''),
       T('Drop Test', 'drop', 'no', 'Impact on the floor.', 'Benturan ke lantai.', 'Explicit Dynamics')]]]],
   ['draw', 'Drawing', 'Gambar', [
     ['Drawing', [T('Working Drawings (A3)', 'draw', 'on', 'A3 drawing: the open part from the kernel, or the gearbox shop files from the solver.', 'Gambar A3: part yang terbuka dari kernel, atau file bengkel gearbox dari solver.', 'Make Drawing, Standard 3 View', 'drawingAny'),
@@ -16508,13 +16510,16 @@ async function exportSWMacro() {
   set('sim:CFD', 'on', 'pipeFlow', 'Pipe flow: Reynolds, friction factor and pressure drop (Darcy-Weisbach / Colebrook). Full 3D CFD is not in IDRIS yet.', 'Aliran pipa: Reynolds, faktor gesek, dan penurunan tekanan (Darcy-Weisbach / Colebrook). CFD 3D penuh belum ada di IDRIS.');
   set('draw:Dimensions & Notes', 'on', 'drawing', 'Open the part drawing: edit the title block and notes, add measured dimensions.', 'Buka gambar part: edit kotak judul dan catatan, tambah dimensi terukur.');
   set('draw:Export PDF / DXF', 'on', 'drawing', 'Part drawing as SVG, DXF or PDF (print).', 'Gambar part sebagai SVG, DXF, atau PDF (cetak).');
-  const t = tools['sim:CFD']; if (t) { t.n = 'Pipe Flow'; t.aka = 'CFD, Flow Simulation, pressure drop'; }
+  /* The tool called CFD ran a 1D pipe calculation, never a flow field. It is named for what it does, and the grey
+     CFD (3D) beside it is the door to the flow worker that is not deployed. */
+  const t = tools['sim:CFD']; if (t) { t.n = 'Pipe Flow (1D)'; t.aka = 'CFD, Flow Simulation, pressure drop'; }
   /* Thermal for a part (lumped, POST /solve/thermal_lumped) is the same door as the gearbox thermal check: a part
      open runs the part, a gearbox design runs the gearbox check. Thermal 3D is separate and stays grey. */
   set('sim:Thermal', 'on', 'thermalAny', 'Lumped 1D thermal of the open part (POST /solve/thermal_lumped): area and thickness from the kernel, h typed by you or picked from the solver’s table. Labelled lumped / 1D, not 3D FEA.', 'Termal lumped 1D untuk part yang terbuka (POST /solve/thermal_lumped): luas dan tebal dari kernel, h kamu ketik atau pilih dari tabel solver. Diberi label lumped / 1D, bukan FEA 3D.');
   /* the three tools that need the FEA worker say exactly that, and stay grey */
   const FEA_WHY = 'needs the FEA worker (CalculiX), not deployed yet';
   for (const n of ['Thermal (3D)', 'Topology Optimisation', 'Drop Test']) { const x = tools['sim:' + n] || RIB_ALL.find((t) => t.tab === 'sim' && t.n === n); if (x) { x.why = FEA_WHY; x.st = 'no'; } }
+  { const x = RIB_ALL.find((t) => t.tab === 'sim' && t.n === 'CFD (3D)'); if (x) { x.why = 'needs the 3D flow worker, not deployed yet'; x.st = 'no'; } }
   /* new tools in existing groups */
   const grp = (tab, g) => { const T0 = RIBBON.find((r) => r[0] === tab); return T0 && T0[3].find((x) => x[0] === g); };
   const add = (tab, g, n, icon, act, en, id, alias) => { const G = grp(tab, g); if (!G) return; const base = G[1][0]; const nt = Object.assign(T(n, icon, 'on', en, id, alias, act), { tab, tabEn: base.tabEn, tabId: base.tabId, grp: g }); G[1].push(nt); RIB_ALL.push(nt); };
