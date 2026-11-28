@@ -9,7 +9,9 @@
  *     given one here;
  *   * Assemble is locked by failed parts that were not skipped, and by nothing else;
  *   * the page asks for the review with review_gate:true, stops polling at awaiting_review, and
- *     acts on one part through /assembly/job/<id>/review with edit / redesign / skip / approve.
+ *     acts through /assembly/job/<id>/review with the solver's own two actions only: `approve`
+ *     (carrying `skip: [ids]`, which is how the solver records a skip) and `redesign` with
+ *     `changes.dims` in the solver's size names. There is no separate skip or edit action.
  *
  *   node tests/s24-review-gate.test.mjs
  */
@@ -97,10 +99,19 @@ check('polling stops at awaiting_review, done, failed and an expired review', ()
   ok(/a\.status = 'expired'; a\.expired = true/.test(loop), 'an expired review must stop with its own state');
   ok(!/while \(true\)|setInterval/.test(loop), 'no unbounded polling');
 });
-check('the review actions go to the job review endpoint, one part at a time', () => {
+check('the review actions are the solver\u2019s two, with skip inside the approval', () => {
   ok(/apiJSON\('\/assembly\/job\/' \+ encodeURIComponent\(a\.id\) \+ '\/review', body, 30000\)/.test(html), 'review endpoint missing');
-  for (const action of ['edit', 'redesign', 'skip', 'approve']) ok(new RegExp(`action: '${action}'`).test(html), `action ${action} is never sent`);
+  ok(/action: 'approve', skip: \(parts \|\| \[\]\)\.filter\(\(p\) => p\.skipped\)\.map\(\(p\) => p\.id\)/.test(html), 'approve must carry the skip ids');
+  ok(/action: 'redesign', part_id: pt\.id, changes: \{ dims \}/.test(html), 'redesign must send changes.dims');
+  ok(!/action: 'edit'/.test(html), 'the solver has no edit action; a size change is a redesign');
+  ok(!/action: 'skip'/.test(html), 'the solver has no skip action; a skip travels with approve');
   ok(/r\.status === 202/.test(html), 'a 202 must be accepted as a started action');
+});
+check('the panel reads the solver\u2019s row: dims with sources, failed_report, skipped list', () => {
+  ok(/pt\.dims \|\| pt\.numbers/.test(html), 'dims must be read');
+  ok(/const fr = pt && pt\.failed_report/.test(html), 'failed_report.error must be read');
+  ok(/function asmSyncSkipped\(a, d\)/.test(html) && /d\.skipped/.test(html), 'the solver\u2019s skipped list must reach the rows');
+  ok(/id: 'asmReviewStage'/.test(html) && /Stage 4 → 5/.test(html), 'the gate must mark the 4\u21925 pause');
 });
 check('the panel shows rung, numbers with sources, assumptions and failure, and hides Assemble while reviewing', () => {
   for (const s of ['arg-badge', 'arg-nums', 'arg-asm', 'arg-fail', 'asmApproveWhy', 'asmExpired', 'asmRestart'])
