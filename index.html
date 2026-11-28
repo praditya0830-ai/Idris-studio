@@ -10502,7 +10502,8 @@ const RIBBON = [
     ['Gearbox (solver)', [      T('Gear Rating ISO 6336', 'gear', 'on', 'Bending and contact safety of a gear pair from the solver: module, tooth counts, face width, torque and speed go to POST /solve/gear_pair_iso6336, and the result carries SF bending and SF contact with the solver’s benchmarks and limits.', 'Keamanan bending dan kontak sepasang gear dari solver: modul, jumlah gigi, lebar muka, torsi, dan putaran dikirim ke POST /solve/gear_pair_iso6336, dan hasilnya membawa SF bending dan SF kontak dengan benchmark serta batasan solver.', 'KISSsoft, Romax', 'gearCalc'),
       T('Static Stress (FEA)', 'fea', 'on', 'Static stress of the open part (Part Stress, solver), or the gearbox housing check. The solver used is named in the result.', 'Tegangan statik part yang terbuka (Part Stress, solver), atau cek housing gearbox. Solver yang dipakai ditulis di hasil.', 'Static, Linear Stress', 'stressAny'),
       T('Modal / Frequency', 'modal', 'on', 'Natural frequencies of the open part (solver), or the gearbox frequency check against the gear mesh.', 'Frekuensi alami part yang terbuka (solver), atau cek frekuensi gearbox terhadap mesh gear.', 'Frequency', 'modalAny'),
-      T('Thermal', 'therm', 'on', 'Steady 1D conduction through one wall from the solver (POST /solve/thermal_slab): the temperature drop, heat flow and resistance chain. 1D, not 3D FEA — the result says so.', 'Konduksi 1D tunak melalui satu dinding dari solver (POST /solve/thermal_slab): beda suhu, aliran panas, dan rangkaian hambatan. 1D, bukan FEA 3D — hasilnya menyebut itu.', 'Heat Transfer', 'thermCalc'),
+      T('Thermal', 'therm', 'on', 'Lumped 1D thermal of the open part (POST /solve/thermal_lumped): area and thickness from the kernel, h typed by you or picked from the solver’s table. The result says lumped / 1D, not 3D FEA.', 'Termal lumped 1D untuk part yang terbuka (POST /solve/thermal_lumped): luas dan tebal dari kernel, h kamu ketik atau pilih dari tabel solver. Hasilnya menyebut lumped / 1D, bukan FEA 3D.', 'Heat Transfer', 'thermalAny'),
+      T('Thermal (3D)', 'therm', 'no', 'Steady 3D temperature field of the part on the FEA worker.', 'Medan suhu 3D tunak part di FEA worker.', 'Heat Transfer, Thermal Simulation'),
       T('Bearing Life & Fatigue', 'fatigue', 'on', 'ISO 281 modified rating life L_nm of a catalogue deep-groove bearing (calculator S4). Inside a gearbox it runs the solver’s shaft and bearing check instead; the solver used is named in the result.', 'Umur rating termodifikasi L_nm ISO 281 untuk bearing deep-groove dari katalog (kalkulator S4). Di dalam gearbox, yang jalan adalah cek poros dan bearing dari solver; solver yang dipakai ditulis di hasil.', 'Fatigue', 'bearingAny')]],
     ['Advanced', [T('Calculators', 'calc', 'no', 'Engineering calculators built from the solver’s own schema: pressure vessel, bolted joint, bearing life, oil viscosity, mesh GCI and more.', 'Kalkulator teknik dari skema solver sendiri: bejana tekan, sambungan baut, umur bantalan, viskositas oli, GCI mesh, dan lainnya.', 'Engineering Reference'),
       T('Topology Optimisation', 'topo', 'no', 'Remove material that carries no load.', 'Buang material yang tidak menahan beban.', 'Generative Design, Shape Optimization'),
@@ -10565,6 +10566,8 @@ function ribWhy(t) {
      its own reason. Both helpers are absent on a build without the gate, so neither is assumed. */
   const m = (typeof capReason === 'function' ? capReason(t) : '') || (typeof ribCapNote === 'function' ? ribCapNote(t) : '');
   if (m) return m;
+  /* a tool that is grey for a reason the solver gave keeps that sentence, word for word */
+  if (t.why) return t.why;
   return t.st === 'gb' ? L('Needs an open design', 'Butuh desain terbuka') : t.st === 'mk1' ? L('Not built yet in this build', 'Belum dibangun di versi ini') : t.st === 'no' ? L('Not in IDRIS yet', 'Belum ada di IDRIS') : '';
 }
 function ribClick(t, btn) {
@@ -10607,6 +10610,7 @@ function showRibPop(t, btn) {
     h('p', null, L(t.en, t.id)),
     t.aka ? h('p', { class: 'rp-aka' }, L('Also called: ', 'Nama lain: ') + t.aka) : null,
     h('p', { class: 'rp-st' }, L(st[2], st[3])),
+    t.why ? h('p', { class: 'rp-why', id: 'ribWhy' }, t.why) : null,
     h('div', { class: 'rp-act' },
       t.alt ? h('button', { class: 'chip primary', onclick: () => { closeRibPop(); if (t.alt[2]) ribAct(t.alt[2]); else { const i = document.querySelector('#cadProps input'); if (i) i.focus(); } } }, L(t.alt[0], t.alt[1])) : null,
       h('button', { class: 'chip', onclick: () => { closeRibPop(); if (document.body.classList.contains('hide-chat') || narrow()) setChat(true); const inp = $('#inp'); inp.value = L(`I need ${t.n}: `, `Aku butuh ${t.n}: `); inp.focus(); } }, L('Ask IDRIS', 'Tanya IDRIS'))));
@@ -16067,6 +16071,51 @@ function importStepTool() {
     h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', id: 'impRead', onclick: go }, L('Read and measure', 'Baca dan ukur'))), out);
 }
 
+/* ---------- thermal of the open part: lumped, 1D (POST /solve/thermal_lumped) ---------- */
+const THERMAL_H_OPTIONS = [['air_natural', 'Air, natural convection', 'Udara, konveksi alami'], ['liquid_natural', 'Liquid, natural convection', 'Cairan, konveksi alami'], ['air_forced', 'Air, forced (fan)', 'Udara, paksa (kipas)'], ['liquid_forced', 'Liquid, forced (pump)', 'Cairan, paksa (pompa)']];
+const THERMAL_LABEL = 'lumped / 1D, not 3D FEA';
+function thermalPartTool() {
+  const p = state.part;
+  if (!p) return say(para(L('Open a part first: this thermal check is for the part’s own wall.', 'Buka part dulu: cek termal ini untuk dinding part itu sendiri.'), 'm'));
+  if (!partInfo || partInfo.area == null || !partInfo.size) return say(para(L('Build the part first, so the kernel can measure the area and thickness it uses.', 'Bangun part dulu, supaya kernel bisa mengukur luas dan tebal yang dipakainya.'), 'm'));
+  const area = +partInfo.area, thick = Math.min(...partInfo.size);
+  const mode = h('select', { class: 'visin', id: 'thermMode' }, h('option', { value: 'table' }, L('From the solver table', 'Dari tabel solver')), h('option', { value: 'typed' }, L('Type h (engineer)', 'Ketik h (engineer)')));
+  const hsel = h('select', { class: 'visin', id: 'thermHOpt' }, THERMAL_H_OPTIONS.map(([k, en, id]) => h('option', { value: k }, L(en, id))));
+  const num = (id, ph) => h('input', { type: 'number', step: 'any', min: 0, class: 'visin', id, placeholder: ph || '' });
+  const hin = num('thermH', 'W/m²K'), amb = num('thermAmb', '°C'), heat = num('thermHeat', 'W');
+  const sync = () => { const typed = mode.value === 'typed'; hsel.parentElement.hidden = typed; hin.parentElement.hidden = !typed; };
+  mode.onchange = sync;
+  const out = h('div', { class: 'tool-out', id: 'thermOut' });
+  const run = async () => {
+    out.innerHTML = '';
+    const bad = [];
+    if (!(+heat.value > 0)) bad.push(L('heat to dissipate (W)', 'panas yang dibuang (W)'));
+    if (String(amb.value).trim() === '' || !isFinite(+amb.value)) bad.push(L('ambient temperature (°C)', 'suhu lingkungan (°C)'));
+    if (mode.value === 'typed' && !(+hin.value > 0)) bad.push(L('h (W/m²K)', 'h (W/m²K)'));
+    if (bad.length) return out.append(h('div', { class: 'warnbox' }, L('Give: ', 'Isi: ') + bad.join(', ') + L('. IDRIS does not assume values.', '. IDRIS tidak mengasumsikan nilai.')));
+    const body = { area_mm2: +area.toFixed(3), thickness_mm: +thick.toFixed(3), ambient_c: +amb.value, heat_w: +heat.value,
+      ...(mode.value === 'typed' ? { h_w_m2k: +hin.value } : { h_option: hsel.value }) };
+    out.append(para(L('Solving…', 'Menghitung…'), 'm'));
+    const res = await apiJSON('/solve/thermal_lumped', body, 60000).catch((e) => ({ status: 0, d: { error: e.message } }));
+    const d = res.d || {}, o = d.outputs || {};
+    out.innerHTML = '';
+    if (!res.ok || !d || d.ok === false || !Object.keys(o).length) return out.append(h('div', { class: 'warnbox bad' }, solverErr(res, 'POST /solve/thermal_lumped') + (Array.isArray(d.errors) && d.errors.length ? ' ' + d.errors.join('; ') : '')));
+    out.append(h('table', { class: 'tool-tab', id: 'thermTable' }, ...Object.entries(o).filter(([, v]) => v == null || typeof v !== 'object')
+      .map(([k, v]) => h('tr', null, h('td', null, k.replace(/_/g, ' ')), h('td', null, h('b', null, typeof v === 'number' ? f(v, Math.abs(v) >= 1000 ? 0 : 3) : String(v)))))));
+    [].concat(d.warnings || []).forEach((w) => out.append(h('div', { class: 'warnbox' }, typeof w === 'object' ? (w.message || JSON.stringify(w)) : String(w))));
+    if ((d.not_checked || []).length) out.append(h('div', { class: 'notchk' }, h('b', null, L('Not checked by IDRIS', 'Tidak dicek oleh IDRIS')), h('ul', null, d.not_checked.map((x) => h('li', null, String(x))))));
+    out.append(sourceLine(`${d.method || ''} · ${L('fidelity', 'fidelity')} ${d.fidelity || ''} · ${L('solver', 'solver')} thermal_lumped ${d.solver_version || ''}`));
+  };
+  const row = (lab, el) => h('label', { class: 'dr-f' }, h('span', null, lab), el);
+  const dlg = toolDlg('thermdlg', L('Thermal (part, lumped)', 'Termal (part, lumped)'),
+    h('div', { class: 'warnbox', id: 'thermLabel' }, h('b', null, THERMAL_LABEL), L(' — a lumped 1D wall model of this part, not a 3D temperature field.', ' — model dinding 1D lumped untuk part ini, bukan medan suhu 3D.')),
+    h('p', { class: 'hint' }, L(`Measured from the kernel: wetted area ${f(area, 1)} mm², thickness ${f(thick, 2)} mm (the smallest extent of the bounding box, which is the wall this model can use). The heat load and the ambient temperature are yours; h comes from you or from the solver’s own table.`, `Diukur kernel: luas ${f(area, 1)} mm², tebal ${f(thick, 2)} mm (bentang terkecil kotak batas, yaitu dinding yang bisa dipakai model ini). Beban panas dan suhu lingkungan dari kamu; h dari kamu atau dari tabel solver sendiri.`)),
+    h('div', { class: 'tool-grid' }, row(L('h from', 'h dari'), mode), row(L('Table', 'Tabel'), hsel), row('h (W/m²K)', hin), row(L('Ambient (°C)', 'Lingkungan (°C)'), amb), row(L('Heat to dissipate (W)', 'Panas dibuang (W)'), heat)),
+    h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', id: 'thermSolve', onclick: run }, L('Solve', 'Hitung'))), out);
+  sync();
+  return dlg;
+}
+
 /* ---- S4: Engineering calculators, built from GET /solvers -------------------------------------------------
  * The form is the solver's schema: every value is typed by the engineer (nothing is defaulted), the published
  * example fills the fields but each one is marked "example value" until it is changed, and the answer carries the
@@ -16140,7 +16189,20 @@ function calculatorsTool(openId) {
       out.innerHTML = ''; const d = res.d || {};
       if (!res.ok || !d || d.ok === false || !d.outputs) return out.append(h('div', { class: 'warnbox bad' }, solverErr(res, 'POST /solve/' + cat.name) + (Array.isArray(d.errors) && d.errors.length ? ' ' + d.errors.join('; ') : '')));
       const o = d.outputs || {};
-      out.append(h('table', { class: 'tool-tab' }, ...Object.entries(o).filter(([, v]) => v == null || typeof v !== 'object').map(([k, v]) => h('tr', null, h('td', null, calcLabel(k)), h('td', null, h('b', null, typeof v === 'number' ? (Math.abs(v) >= 1000 ? f(v, 0) : f(v, 4)) : String(v)))))));
+      /* Gear Rating is a ribbon tool of its own: the two safety factors an engineer looks for are named at the top,
+         with the solver's method, its fidelity and its benchmarks, so the table below is not the only place to read
+         them. Nothing is computed here: a factor the solver did not return is reported as missing. */
+      if (calcKeep.id === 'gear_pair_iso6336') {
+        const find = (re) => Object.entries(o).find(([k, v]) => re.test(k) && typeof v === 'number');
+        const sfB = find(/bend.*sf|sf.*bend/i), sfC = find(/contact.*sf|sf.*contact/i);
+        const src = `${cat.method || d.method || 'ISO 6336'} · ${L('fidelity', 'fidelity')} ${d.fidelity || cat.fidelity || ''}${(cat.benchmarks || []).length ? ` · ${(cat.benchmarks || []).length} ${L('benchmark(s)', 'benchmark')}` : ''}`;
+        out.append(h('ul', { class: 'gen-checks', id: 'gearSf' },
+          h('li', null, h('span', { class: 'cdot ' + (sfB ? (sfB[1] >= 1 ? 'ok' : 'bad') : 'muted'), 'aria-hidden': 'true' }), h('div', null, h('b', null, L('SF bending', 'SF bending') + ': ' + (sfB ? f(sfB[1], 2) : L('not returned by the solver', 'tidak dikembalikan solver'))), h('span', null, ' · ' + calcLabel(sfB ? sfB[0] : 'sf_bending')))),
+          h('li', null, h('span', { class: 'cdot ' + (sfC ? (sfC[1] >= 1 ? 'ok' : 'bad') : 'muted'), 'aria-hidden': 'true' }), h('div', null, h('b', null, L('SF contact', 'SF kontak') + ': ' + (sfC ? f(sfC[1], 2) : L('not returned by the solver', 'tidak dikembalikan solver'))), h('span', null, ' · ' + calcLabel(sfC ? sfC[0] : 'sf_contact')))),
+          h('li', null, h('span', { class: 'cdot muted', 'aria-hidden': 'true' }), h('div', null, h('b', null, L('Source', 'Sumber')), h('span', null, ' · ' + src)))));
+      }
+      const dup = calcKeep.id === 'gear_pair_iso6336' ? /^(sf_bending|sf_contact)$/i : null;
+      out.append(h('table', { class: 'tool-tab' }, ...Object.entries(o).filter(([, v]) => v == null || typeof v !== 'object').filter(([k]) => !dup || !dup.test(k)).map(([k, v]) => h('tr', null, h('td', null, calcLabel(k)), h('td', null, h('b', null, typeof v === 'number' ? (Math.abs(v) >= 1000 ? f(v, 0) : f(v, 4)) : String(v)))))));
       const chks = [].concat(d.checks || []);
       if (chks.length) out.append(h('ul', { class: 'gen-checks' }, chks.map((c) => h('li', null, h('span', { class: 'cdot ' + ((c.pass ?? c.ok) === false ? 'bad' : 'ok'), 'aria-hidden': 'true' }), h('div', null, h('b', null, String(c.name || c.check || '')), h('span', null, [c.value != null ? `${c.value}${c.unit && c.unit !== '-' ? ' ' + c.unit : ''}` : '', c.limit != null ? ` ${L('limit', 'batas')} ${c.limit}${c.kind ? ' (' + c.kind + ')' : ''}` : '', c.note ? ' · ' + c.note : ''].filter(Boolean).join('')))))));
       if (d.verdict) out.append(h('p', { class: 'm' }, L('Verdict: ', 'Putusan: ') + String(d.verdict)));
@@ -16295,6 +16357,12 @@ async function exportSWMacro() {
   set('draw:Dimensions & Notes', 'on', 'drawing', 'Open the part drawing: edit the title block and notes, add measured dimensions.', 'Buka gambar part: edit kotak judul dan catatan, tambah dimensi terukur.');
   set('draw:Export PDF / DXF', 'on', 'drawing', 'Part drawing as SVG, DXF or PDF (print).', 'Gambar part sebagai SVG, DXF, atau PDF (cetak).');
   const t = tools['sim:CFD']; if (t) { t.n = 'Pipe Flow'; t.aka = 'CFD, Flow Simulation, pressure drop'; }
+  /* Thermal for a part (lumped, POST /solve/thermal_lumped) is the same door as the gearbox thermal check: a part
+     open runs the part, a gearbox design runs the gearbox check. Thermal 3D is separate and stays grey. */
+  set('sim:Thermal', 'on', 'thermalAny', 'Lumped 1D thermal of the open part (POST /solve/thermal_lumped): area and thickness from the kernel, h typed by you or picked from the solver’s table. Labelled lumped / 1D, not 3D FEA.', 'Termal lumped 1D untuk part yang terbuka (POST /solve/thermal_lumped): luas dan tebal dari kernel, h kamu ketik atau pilih dari tabel solver. Diberi label lumped / 1D, bukan FEA 3D.');
+  /* the three tools that need the FEA worker say exactly that, and stay grey */
+  const FEA_WHY = 'needs the FEA worker (CalculiX), not deployed yet';
+  for (const n of ['Thermal (3D)', 'Topology Optimisation', 'Drop Test']) { const x = tools['sim:' + n] || RIB_ALL.find((t) => t.tab === 'sim' && t.n === n); if (x) { x.why = FEA_WHY; x.st = 'no'; } }
   /* new tools in existing groups */
   const grp = (tab, g) => { const T0 = RIBBON.find((r) => r[0] === tab); return T0 && T0[3].find((x) => x[0] === g); };
   const add = (tab, g, n, icon, act, en, id, alias) => { const G = grp(tab, g); if (!G) return; const base = G[1][0]; const nt = Object.assign(T(n, icon, 'on', en, id, alias, act), { tab, tabEn: base.tabEn, tabId: base.tabId, grp: g }); G[1].push(nt); RIB_ALL.push(nt); };
@@ -16436,7 +16504,7 @@ async function asmExplode() {
 /* Batch A/B/C: these are ordinary Idris features now. None is labelled by product phase or machine type. */
 { const ra6 = ribAct; ribAct = function (a, name) {
     if (a === 'gearCalc') return calculatorsTool('gear_pair_iso6336');
-    if (a === 'thermCalc') return calculatorsTool('thermal_slab');
+    if (a === 'thermalAny') { if (state.part) return thermalPartTool(); const g = gbRunner('gbCheck'); return g ? g() : thermalPartTool(); }
     if (a === 'paramTool') return paramTool();
     if (a === 'configTool') return configTool();
     if (a === 'dwgNotes') return state.part ? partDrawing(state.part) : say(para(L('Open a part first: the drawing measures it with the kernel.', 'Buka part dulu: gambarnya diukur kernel.'), 'm'));
@@ -17031,7 +17099,7 @@ window.__idris = { state, parseText, viewer, frameFit, chat: (t) => chatAI(t), p
     review: { rung: (pt) => reviewRung(pt), numbers: (pt) => reviewNumbers(pt), assumptions: (pt) => reviewAssumptions(pt), failure: (pt) => reviewFailure(pt), unresolved: (parts) => reviewUnresolved(parts), locked: (parts) => reviewApproveLocked(parts), reason: (parts) => reviewApproveReason(parts), post: (a2, b) => asmReviewPost(a2, b), restart: () => asmRestart(), editSizes: (a2, pt) => asmEditSizes(a2, pt), redesign: (a2, pt) => asmRedesign(a2, pt), dims: (pt) => asmRedesignDims(pt), syncSkipped: (a2, d) => asmSyncSkipped(a2, d), startDesign: () => assemblyStart(), poll: (a2) => asmPoll(a2) },
     state: () => state.assy2, select: (cid) => { assySel = cid; renderCad(); }, tool: (k) => { asmTool = k; renderCad(); },
     run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { dfmPart, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
-    paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows } };
+    paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
 })();
 </script>
 </body>
