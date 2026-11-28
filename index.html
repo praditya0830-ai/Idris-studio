@@ -14611,17 +14611,27 @@ async function assemblyPlan(request) {
   Object.assign(asmJob, { stage: 'confirm', status: 'ready', plan: r.d.plan, estimate: r.d.estimate || null, questions: r.d.plan.questions || r.d.questions || [] }); renderAsm();
 }
 async function assemblyStart() {
-  const a = asmJob; a.stage = 'design'; a.status = 'starting'; renderAsm();
-  const r = await apiJSON('/assembly/design', { request: a.request, plan: a.plan, reply_language: 'en' }, 60000).catch((e) => ({ status: 0, d: { error: e.message } }));
+  const a = asmJob; a.stage = 'design'; a.status = 'starting'; a.expired = false; a.reviewError = null; renderAsm();
+  /* review_gate: the job stops at `awaiting_review` instead of building, so a part that failed or was never
+     designed is seen by the engineer before anything is assembled. */
+  const r = await apiJSON('/assembly/design', { request: a.request, plan: a.plan, reply_language: 'en', review_gate: true }, 60000).catch((e) => ({ status: 0, d: { error: e.message } }));
   if (!r.ok || !r.d || !r.d.job_id) { a.status = 'failed'; a.error = String((r.d && (r.d.error || r.d.answer)) || `HTTP ${r.status}`); return renderAsm(); }
   a.id = r.d.job_id; a.status = 'running'; renderAsm(); return asmPoll(a);
 }
 async function asmPoll(a) {
+  /* Stops on awaiting_review, done and failed. A review is a stop, not a spinner: the panel is what the engineer
+     acts on, and the next poll only starts when a review action is answered (asmReviewPost). */
   while (asmJob === a && a.status === 'running') {
     await new Promise((res) => setTimeout(res, 3000)); if (asmJob !== a) return;
     const s = await apiJSON('/assembly/design/' + encodeURIComponent(a.id), undefined, 20000).catch(() => null); if (!s) continue;
-    if (s.status === 404) { a.status = 'failed'; a.error = L('The solver no longer knows this job.', 'Solver tidak lagi mengenal job ini.'); break; }
-    const d = s.d || {}; Object.assign(a, { parts: d.parts || a.parts, eta: d.eta_s, elapsed: d.elapsed_s, perPart: d.seconds_per_part, assembly: d.assembly || a.assembly, events: d.events || [], notChecked: d.not_checked || a.notChecked, stopped: d.stopped });
+    const d = s.d || {};
+    Object.assign(a, { parts: d.parts || a.parts, review: d.review || a.review, eta: d.eta_s, elapsed: d.elapsed_s, perPart: d.seconds_per_part, assembly: d.assembly || a.assembly, events: d.events || [], notChecked: d.not_checked || a.notChecked, stopped: d.stopped });
+    asmSyncSkipped(a, d);
+    if (s.status === 404 || d.status === 'expired' || (s.status === 404 && d.expired)) {
+      if (d.expired === true || d.status === 'expired') { a.status = 'expired'; a.expired = true; a.error = null; break; }
+      a.status = 'failed'; a.error = L('The solver no longer knows this job.', 'Solver tidak lagi mengenal job ini.'); break;
+    }
+    if (d.status === 'awaiting_review') { a.status = 'awaiting_review'; break; }
     if (d.status === 'done' || d.status === 'failed') { a.status = d.status; a.error = d.error || null; }
     renderAsm();
   }
@@ -14710,6 +14720,161 @@ async function asmRedesign(pt) {
   if (cad && cad.code) Object.assign(pt, { status: 'done', cad, fidelity: d.fidelity || 'full', error: null }); else Object.assign(pt, { status: 'failed', error: String(d.error || d.answer || `HTTP ${r.status}`).slice(0, 300) });
   renderAsm();
 }
+/* ---- Assembly review gate (brief 27 Nov, part 1) -----------------------------------------------
+ * POST /assembly/design carries review_gate:true and the job stops at `awaiting_review`. This panel lists
+ * every part with the rung it reached (features / code / failed / standard), the numbers that rung
+ * measured and where each one came from, the assumptions it made, and its failure text. Edit sizes /
+ * Redesign / Skip act on one part; Assemble stays disabled while a failed part is neither fixed nor
+ * skipped, with the reason visible next to the button. A review that expired (404, expired:true) says so
+ * and offers to start the assembly again. Nothing here invents a number: a part the solver did not
+ * describe shows what it did send and says the rest is missing. */
+const REVIEW_RUNG = {
+  features: ['Features', 'Langkah fitur'],
+  code: ['Code', 'Kode'],
+  failed: ['Failed', 'Gagal'],
+  standard: ['Standard', 'Standar'],
+};
+function reviewRung(pt) {
+  const r = String((pt && pt.rung) || '').toLowerCase();
+  if (REVIEW_RUNG[r]) return r;
+  if (!pt) return 'failed';
+  if (pt.status === 'standard') return 'standard';
+  if (pt.status === 'failed' || pt.error) return 'failed';
+  if (pt.cad && pt.cad.code) return 'code';
+  if (pt.cad) return 'features';
+  return pt.status === 'done' ? 'features' : 'failed';
+}
+/* The solver's review row carries `dims`: [{k, value, unit, source, method}]. Older answers used numbers /
+ * sizes / cad.params; all of them are read here so a field the solver renamed does not silently become empty
+ * on screen. `key` is kept because a redesign has to send the solver's own size names back, not our labels. */
+function reviewNumbers(pt) {
+  const raw = pt && (pt.dims || pt.numbers || pt.sizes || (pt.cad && pt.cad.params));
+  const out = [];
+  const src = (x) => [x.source || x.src, x.method].filter(Boolean).join(' · ');
+  if (Array.isArray(raw)) raw.forEach((x) => {
+    if (x == null) return;
+    if (typeof x === 'number' || typeof x === 'string') out.push({ key: '', label: '', value: x, unit: '', source: '' });
+    else out.push({ key: String(x.k || x.label || x.name || ''), label: String(x.k || x.label || x.name || ''), value: x.value != null ? x.value : x.v, unit: String(x.unit || ''), source: src(x) });
+  });
+  else if (raw && typeof raw === 'object') Object.entries(raw).forEach(([k, v]) => out.push({ key: k, label: k, value: v && typeof v === 'object' ? v.value : v, unit: String((v && v.unit) || ''), source: String((v && (v.source || v.src)) || '') }));
+  return out.filter((x) => x.value !== '' && x.value != null);
+}
+const reviewAssumptions = (pt) => { const x = pt && (pt.assumptions || pt.assumed); return Array.isArray(x) ? x.map((a) => typeof a === 'object' ? `${a.what || a.label || ''}: ${a.value ?? ''}` : String(a)) : x ? [String(x)] : []; };
+const reviewFailure = (pt) => {
+  const fr = pt && pt.failed_report;
+  if (fr && (fr.error || fr.report)) return String(fr.error || fr.report) + (fr.repaired ? L(' (repaired)', ' (diperbaiki)') : '');
+  return pt && (pt.failure || pt.report || pt.error) ? String(pt.failure || pt.report || pt.error) : '';
+};
+/* A skip is a local mark until it is sent: the solver records skips inside an approve call, so the panel can
+ * mark several parts and the ids travel with the approval. The solver's own `skipped` list always wins. */
+function asmSyncSkipped(a, d) {
+  const list = [].concat((d && d.skipped) || [], (d && d.review && d.review.skipped) || []).map(String);
+  if (!list.length) return;
+  const ids = new Set(list);
+  (a.parts || []).forEach((pt) => { if (ids.has(String(pt.id))) pt.skipped = true; });
+}
+const reviewUnresolved = (parts) => (parts || []).filter((pt) => reviewRung(pt) === 'failed' && !pt.skipped);
+const reviewApproveLocked = (parts) => reviewUnresolved(parts).length > 0;
+function reviewApproveReason(parts) {
+  const bad = reviewUnresolved(parts);
+  if (!bad.length) return '';
+  return L(`Locked: ${bad.length} failed part(s) are neither fixed nor skipped (${bad.map((p) => p.name || p.id).join(', ')}).`, `Terkunci: ${bad.length} part gagal belum diperbaiki atau di-skip (${bad.map((p) => p.name || p.id).join(', ')}).`);
+}
+function asmReviewRow(a, pt) {
+  const rung = reviewRung(pt), badge = REVIEW_RUNG[rung], nums = reviewNumbers(pt), asm = reviewAssumptions(pt), fail = reviewFailure(pt);
+  const busy = a.reviewBusy === pt.id || a.reviewBusy === 'all';
+  return h('li', { class: 'arg-p rung-' + rung, 'data-part': String(pt.id || pt.name), 'data-rung': rung },
+    h('div', { class: 'arg-ph' }, h('b', null, String(pt.name || pt.id)), h('span', { class: 'arg-badge rung-' + rung }, L(badge[0], badge[1])), pt.skipped ? h('span', { class: 'arg-badge skip' }, L('Skipped', 'Di-skip')) : null),
+    nums.length ? h('ul', { class: 'arg-nums' }, nums.map((x) => h('li', null, h('span', null, `${x.label ? x.label + ' ' : ''}${f(+x.value, 2)}${x.unit ? ' ' + x.unit : ''}`), x.source ? h('em', null, ' · ' + x.source) : h('em', { class: 'none' }, L(' · no source given', ' · sumber tidak disebut')))))
+      : h('p', { class: 'arg-none' }, L('No numbers for this part in the review answer.', 'Tidak ada angka untuk part ini di jawaban review.')),
+    asm.length ? h('div', { class: 'arg-asm' }, h('b', null, L('Assumed', 'Asumsi')), h('ul', null, asm.map((x) => h('li', null, x)))) : null,
+    fail ? h('div', { class: 'arg-fail', role: 'note' }, h('b', null, L('Failed: ', 'Gagal: ')), fail) : null,
+    h('div', { class: 'arg-act' },
+      h('button', { class: 'chip', 'data-do': 'edit', disabled: busy, onclick: () => asmEditSizes(a, pt) }, L('Edit sizes', 'Ubah ukuran')),
+      h('button', { class: 'chip', 'data-do': 'redesign', disabled: busy, onclick: () => asmRedesign(a, pt) }, L('Redesign', 'Desain ulang')),
+      h('button', { class: 'chip', 'data-do': 'skip', disabled: busy || !!pt.skipped, 'aria-pressed': pt.skipped ? 'true' : 'false', onclick: () => { pt.skipped = true; renderAsm(); } }, L('Skip', 'Lewati'))));
+}
+function asmReviewPanel(box, a) {
+  const parts = a.parts || [], expired = !!a.expired;
+  const card = h('section', { class: 'asm-review-gate', id: 'asmReviewGate', role: 'region', 'aria-label': L('Review parts', 'Tinjau part') },
+    h('div', { class: 'arg-h' }, h('b', null, L('Review parts', 'Tinjau part')), h('span', { class: 'arg-sub' }, expired ? L('this review expired', 'review ini kedaluwarsa') : L('nothing is assembled yet', 'belum ada yang dirakit'))));
+  if (expired) {
+    card.append(h('div', { class: 'warnbox bad', id: 'asmExpired' }, L('This review expired: the solver no longer keeps it (404, expired). The parts and their sizes are gone from the job, so it has to be designed again.',
+      'Review ini kedaluwarsa: solver tidak lagi menyimpannya (404, expired). Part dan ukurannya hilang dari job, jadi harus didesain ulang.')),
+      h('div', { class: 'arg-act' }, h('button', { class: 'chip primary', id: 'asmRestart', onclick: () => asmRestart() }, L('Start the assembly again', 'Mulai rakitan lagi'))));
+    box.append(card); return card;
+  }
+  card.append(h('p', { class: 'arg-stage', id: 'asmReviewStage' }, L('Stage 4 → 5: every part is designed; the assembly waits here for your review.',
+    'Tahap 4 → 5: semua part sudah didesain; rakitan menunggu review kamu di sini.')));
+  card.append(h('p', { class: 'hint' }, L('Each part stopped at a rung. A number without a source is labelled so; a failed part blocks Assemble until it is redesigned or skipped. A skip is sent with the approval and written into the report.',
+    'Tiap part berhenti di satu tingkat. Angka tanpa sumber diberi label; part gagal memblokir Rakit sampai didesain ulang atau di-skip. Skip dikirim bersama persetujuan dan dicatat di laporan.')));
+  card.append(parts.length ? h('ul', { class: 'arg-list' }, parts.map((pt) => asmReviewRow(a, pt))) : h('p', { class: 'arg-none', id: 'asmReviewEmpty' }, L('The review listed no parts.', 'Review tidak memuat part.')));
+  if (a.reviewError) card.append(h('div', { class: 'warnbox bad', id: 'asmReviewError' }, String(a.reviewError)));
+  const locked = reviewApproveLocked(parts), reason = reviewApproveReason(parts);
+  card.append(h('div', { class: 'arg-foot' },
+    h('button', { class: 'chip primary', id: 'asmApprove', disabled: locked || !!a.reviewBusy, 'aria-disabled': locked ? 'true' : undefined, title: locked ? reason : '', onclick: () => asmReviewPost(a, { action: 'approve', skip: (parts || []).filter((p) => p.skipped).map((p) => p.id) }) }, L('Everything looks right — assemble', 'Semua sudah benar — rakit')),
+    locked ? h('p', { class: 'arg-why', id: 'asmApproveWhy' }, reason) : null));
+  box.append(card); return card;
+}
+async function asmReviewPost(a, body) {
+  if (asmJob !== a || !a.id) return null;
+  a.reviewBusy = body.part_id || 'all'; a.reviewError = null; renderAsm();
+  const r = await apiJSON('/assembly/job/' + encodeURIComponent(a.id) + '/review', body, 30000).catch((e) => ({ status: 0, d: { error: e.message } }));
+  const d = r.d || {}; a.reviewBusy = null;
+  if (d.expired === true) { a.expired = true; a.status = 'expired'; a.reviewError = null; a.error = null; renderAsm(); return null; }
+  if (!(r.ok || r.status === 200 || r.status === 202)) {
+    if (d.review) a.review = d.review;
+    /* 409 names the failed parts that still block: show them, not a bare HTTP code */
+    a.reviewError = Array.isArray(d.blocked) && d.blocked.length
+      ? `${String(d.error || L('The solver refused the approval.', 'Solver menolak persetujuan.'))} ${L('Blocked', 'Terblokir')}: ${d.blocked.join(', ')}`
+      : r.status === 404 ? L('The solver has no review action for this job (404). Nothing was changed.', 'Solver tidak punya aksi review untuk job ini (404). Tidak ada yang berubah.')
+        : String(d.error || d.detail || `HTTP ${r.status}`);
+    renderAsm(); return null;
+  }
+  if (Array.isArray(d.parts)) a.parts = d.parts;
+  asmSyncSkipped(a, d);
+  if (body.action === 'approve') {
+    a.approved = true; a.status = d.status === 'awaiting_review' ? 'awaiting_review' : 'running'; a.review = d.review || a.review; renderAsm();
+    return a.status === 'running' ? asmPoll(a) : null;
+  }
+  /* redesign answers 202 with status redesigning: keep polling until the part comes back to the gate */
+  if (d.status === 'awaiting_review') { a.status = 'awaiting_review'; a.review = d.review || a.review; renderAsm(); return null; }
+  a.status = 'running'; renderAsm(); return asmPoll(a);
+}
+/* Redesign sends the solver's own size names back: {changes: {"dims": {"length_mm": 130}}}. The solver rejects
+ * a redesign with no size, so the dialog insists on at least one number and the Redesign button reuses the
+ * numbers the review reported. Nothing here guesses a size. */
+function asmRedesignDims(pt) {
+  const dims = {};
+  reviewNumbers(pt).forEach((x) => { if (x.key && Number.isFinite(+x.value)) dims[x.key] = +x.value; });
+  return dims;
+}
+function asmRedesign(a, pt) {
+  const dims = asmRedesignDims(pt);
+  if (!Object.keys(dims).length) return asmEditSizes(a, pt);
+  return asmReviewPost(a, { action: 'redesign', part_id: pt.id, changes: { dims } });
+}
+function asmEditSizes(a, pt) {
+  const nums = reviewNumbers(pt), vals = {}; nums.forEach((x, i) => { vals[i] = x.value; });
+  const out = h('div', { class: 'tool-out' });
+  const dlg = toolDlg('asmSizesDlg', L('Edit sizes', 'Ubah ukuran'),
+    h('p', { class: 'hint' }, L(`Part: ${pt.name || pt.id}. These are the numbers the review reported and their sources; change at least one value and the part is designed again with your numbers, then it comes back to this review.`, `Part: ${pt.name || pt.id}. Ini angka yang dilaporkan review beserta sumbernya; ubah minimal satu nilai dan part didesain ulang dengan angkamu, lalu kembali ke review ini.`)),
+    h('div', { class: 'tool-grid' }, nums.map((x, i) => h('label', { class: 'dr-f' }, h('span', null, `${x.label || L('size', 'ukuran')}${x.unit ? ' (' + x.unit + ')' : ''}${x.source ? ' — ' + x.source : ''}`),
+      h('input', { type: 'number', step: 'any', value: x.value, 'data-size': x.key || String(i), oninput: (e) => { vals[i] = +e.target.value; } })))),
+    nums.length ? null : h('p', { class: 'hint' }, L('The review reported no editable sizes for this part, so the solver has nothing to redesign it with.', 'Review tidak melaporkan ukuran yang bisa diubah untuk part ini, jadi solver tidak punya angka untuk mendesain ulang.')),
+    h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', id: 'asmSizesGo', disabled: !nums.length, onclick: () => {
+      const dims = {}, changed = [];
+      nums.forEach((x, i) => { if (!x.key) return; dims[x.key] = +vals[i]; if (+vals[i] !== +x.value) changed.push(x.key); });
+      if (!changed.length) { out.innerHTML = ''; out.append(h('div', { class: 'warnbox bad', id: 'asmSizesSame' }, L('Change at least one size: a redesign with the same numbers is not a redesign.', 'Ubah minimal satu ukuran: desain ulang dengan angka yang sama bukanlah desain ulang.'))); return; }
+      dlg.remove(); asmReviewPost(a, { action: 'redesign', part_id: pt.id, changes: { dims } });
+    } }, L('Redesign with these sizes', 'Desain ulang dengan ukuran ini'))), out);
+  return dlg;
+}
+function asmRestart() {
+  const a = asmJob; if (!a) return;
+  a.expired = false; a.error = null; a.parts = []; a.review = null; a.approved = false;
+  return assemblyStart();
+}
 function renderAsm() {
   const vp = $('#viewport'); let box = $('#asmPanel'); const a = asmJob;
   if (!a) { if (box) box.remove(); return; }
@@ -14738,11 +14903,13 @@ function renderAsm() {
     box.append(h('div', { class: 'asm-bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(parts.length || 1), 'aria-valuenow': String(done) }, h('span', { style: `width:${parts.length ? Math.round(done / parts.length * 100) : 0}%` })),
       h('p', { class: 'm' }, [a.status === 'running' ? L('designing', 'mendesain') : a.status, `${done}/${parts.length || '?'}`, a.elapsed != null ? `${f(a.elapsed / 60, 1)} min` : '', a.status === 'running' && a.eta != null ? L(`about ${f(a.eta / 60, 0)} min left`, `sisa sekitar ${f(a.eta / 60, 0)} menit`) : ''].filter(Boolean).join(' · ')));
     if (a.stopped) box.append(h('div', { class: 'warnbox' }, String(a.stopped)));
-    box.append(h('ul', { class: 'asm-parts' }, parts.map((pt) => h('li', null, h('span', { class: 'cdot ' + (pt.status === 'done' || pt.status === 'standard' ? 'ok' : pt.status === 'failed' ? 'bad' : pt.status === 'designing' ? 'run' : 'muted'), 'aria-hidden': 'true' }),
+    /* the review gate below owns the parts while it is open; two lists with two different "design again"
+       buttons would be two truths */
+    if (a.status !== 'awaiting_review') box.append(h('ul', { class: 'asm-parts' }, parts.map((pt) => h('li', null, h('span', { class: 'cdot ' + (pt.status === 'done' || pt.status === 'standard' ? 'ok' : pt.status === 'failed' ? 'bad' : pt.status === 'designing' ? 'run' : 'muted'), 'aria-hidden': 'true' }),
       h('div', null, h('b', null, `${pt.name}${pt.qty > 1 ? ' ×' + pt.qty : ''}`), h('span', null, ` ${pt.status}${pt.fidelity ? ' · ' + pt.fidelity : ''}`), pt.error ? h('small', null, ' · ' + pt.error) : null),
       pt.cad && pt.cad.code ? h('button', { class: 'chip', onclick: () => asmOpenPart(pt) }, L('View', 'Lihat')) : null,
       a.status !== 'running' && pt.status !== 'standard' ? h('button', { class: 'chip', onclick: () => asmRedesign(pt) }, L('Design again', 'Desain ulang')) : null))));
-    if (a.status !== 'running') box.append(h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', disabled: a.assembling, onclick: asmAssemble }, a.assembling ? L('Assembling…', 'Merakit…') : L('Assemble', 'Rakit'))));
+    if (a.status !== 'running' && a.status !== 'awaiting_review') box.append(h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', disabled: a.assembling, onclick: asmAssemble }, a.assembling ? L('Assembling…', 'Merakit…') : L('Assemble', 'Rakit'))));
     if (a.built) { const b = a.built;
       if (b.error) box.append(h('div', { class: 'warnbox bad' }, b.error));
       else box.append(h('ul', { class: 'gen-checks' }, h('li', null, h('span', { class: 'cdot ' + (b.failed.length ? 'warn' : 'ok'), 'aria-hidden': 'true' }), h('div', null, h('b', null, L(`${b.ok} parts placed at their frames`, `${b.ok} part ditempatkan di frame-nya`)), b.failed.length ? h('span', null, ' · ' + b.failed.join('; ')) : null)),
@@ -14755,6 +14922,7 @@ function renderAsm() {
         b.framesComplete === false ? h('li', null, h('span', { class: 'cdot warn', 'aria-hidden': 'true' }), h('div', null, h('b', null, L('Some parts have no frame in the plan', 'Sebagian part tidak punya frame di rencana')), h('span', null, L(' · they sit at the origin', ' · diletakkan di titik asal'))))
         : null)); }
   }
+  if (a.stage === 'design' && (a.status === 'awaiting_review' || a.expired)) asmReviewPanel(box, a);
   const nc = a.notChecked || (a.assembly && a.assembly.not_checked ? [a.assembly.not_checked] : null) || [L('kinematics of the assembly, loads between parts, and the assembly as one system', 'kinematika rakitan, beban antar-part, dan rakitan sebagai satu sistem')];
   box.append(h('div', { class: 'notchk' }, h('b', null, L('Not checked by IDRIS', 'Tidak dicek oleh IDRIS')), h('ul', null, [].concat(nc).map((x) => h('li', null, String(x))))));
 }
@@ -14789,14 +14957,35 @@ function asmReviewCard(blocked) {
 { const st5 = document.createElement('style');
   st5.textContent = `.asm-review{margin:6px 0}
  .asm-review-list{margin:4px 0 0 14px;padding:0;font-size:11.5px;display:flex;flex-direction:column;gap:6px}
- .asm-review-list b{color:#ffd7d7}`;
+ .asm-review-list b{color:#ffd7d7}
+ .asm-review-gate{margin:6px 0;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--white);display:flex;flex-direction:column;gap:7px}
+ .asm-review-gate .arg-stage{margin:0;font-size:11.5px;letter-spacing:.02em;color:var(--accent);font-weight:600}
+ .arg-h{display:flex;align-items:baseline;justify-content:space-between;gap:8px} .arg-h b{font-size:12.5px}
+ .arg-sub{font-size:10.5px;color:var(--muted)}
+ .arg-list{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px;max-height:34vh;overflow:auto}
+ .arg-p{border:1px solid var(--line);border-radius:8px;padding:7px 8px;display:flex;flex-direction:column;gap:4px}
+ .arg-p.rung-failed{border-color:#c25a5a;background:rgba(194,90,90,.06)}
+ .arg-ph{display:flex;align-items:center;gap:6px;flex-wrap:wrap} .arg-ph b{font-size:12px}
+ .arg-badge{font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;border:1px solid var(--line);border-radius:99px;padding:1px 7px;color:var(--muted)}
+ .arg-badge.rung-code{border-color:#3d7ea6;color:#3d7ea6} .arg-badge.rung-features{border-color:#4c8a5f;color:#4c8a5f}
+ .arg-badge.rung-failed{border-color:#c25a5a;color:#c25a5a} .arg-badge.rung-standard{border-color:#8a7a3a;color:#8a7a3a}
+ .arg-badge.skip{border-style:dashed}
+ .arg-nums{margin:0;padding:0;list-style:none;font-size:11px;display:flex;flex-direction:column;gap:1px}
+ .arg-nums em{font-style:normal;color:var(--muted)} .arg-nums em.none{font-style:italic;opacity:.8}
+ .arg-asm b,.arg-fail b{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+ .arg-asm ul{margin:2px 0 0 14px;padding:0;font-size:11px}
+ .arg-fail{font-size:11.5px;color:#b44747}
+ .arg-act{display:flex;gap:6px;flex-wrap:wrap;margin-top:2px}
+ .arg-foot{display:flex;flex-direction:column;gap:4px;border-top:1px solid var(--line);padding-top:7px}
+ .arg-why{margin:0;font-size:11px;color:#b44747}
+ .arg-none{font-size:11px;color:var(--muted);font-style:italic}`;
   document.head.append(st5); }
 { const ra4 = renderAsm; renderAsm = function () {
     const r = ra4.apply(this, arguments);
     const a = asmJob, box = $('#asmPanel');
     if (!a || !box) return r;
     const old = $('#asmReview'); if (old) old.remove();
-    if (a.stage !== 'design') return r;
+    if (a.stage !== 'design' || a.status === 'awaiting_review' || a.expired) return r;
     const blocked = asmReviewBlocked(a);
     if (!blocked.length) return r;
     const card = asmReviewCard(blocked);
@@ -16893,6 +17082,7 @@ window.__idris = { state, parseText, viewer, frameFit, chat: (t) => chatAI(t), p
   ribbon: () => RIBBON.flatMap(([tab, , , groups]) => groups.flatMap(([, list]) => list)
     .map((t) => ({ n: t.n, st: t.st, run: ribRunnable(t), grey: ribGrey(t), tab }))), genCall: (m, ms) => genCall(m, ms), asm: { setJob: (a) => { asmJob = a; renderAsm(); }, job: () => asmJob, assemble: () => asmAssemble(), render: () => renderAsm(),
     start: () => assyStart(), insert: (p) => assyInsertPart(p), rebuild: (f2) => assyRebuild(f2), tryInfo: () => state.assy2 && state.assy2.info,
+    review: { rung: (pt) => reviewRung(pt), numbers: (pt) => reviewNumbers(pt), assumptions: (pt) => reviewAssumptions(pt), failure: (pt) => reviewFailure(pt), unresolved: (parts) => reviewUnresolved(parts), locked: (parts) => reviewApproveLocked(parts), reason: (parts) => reviewApproveReason(parts), post: (a2, b) => asmReviewPost(a2, b), restart: () => asmRestart(), editSizes: (a2, pt) => asmEditSizes(a2, pt), redesign: (a2, pt) => asmRedesign(a2, pt), dims: (pt) => asmRedesignDims(pt), syncSkipped: (a2, d) => asmSyncSkipped(a2, d), startDesign: () => assemblyStart(), poll: (a2) => asmPoll(a2) },
     state: () => state.assy2, select: (cid) => { assySel = cid; renderCad(); }, tool: (k) => { asmTool = k; renderCad(); },
     run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { dfmPart, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart } };
 })();
