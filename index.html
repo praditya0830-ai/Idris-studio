@@ -13543,8 +13543,12 @@ async function partReport(p) {
   const g = p.gen || {}, w = window.open('', '_blank'); if (w) w.document.write('<p style="font:14px sans-serif">IDRIS is writing the report…</p>');
   const mat = PMAT[p.material] || null, s = p.fea || {}, fr = feaRun && feaRun.status === 'done' ? feaRun.out : null;
   const sz = genRes ? [0, 1, 2].map((k) => +(genRes.bounds[1][k] - genRes.bounds[0][k]).toFixed(3)) : partInfo ? partInfo.size.map((x) => +x.toFixed(3)) : null;
+  const cfg = typeof activeConfig === 'function' ? activeConfig(p) : null;
   const body = { request: g.request || '', title: p.name,
-    cad: { title: p.name, process: g.process || null, params: (g.params || []).map((q) => ({ k: q.k, label: q.en, value: +q.v, unit: q.unit, source: q.src === 'user' ? 'user' : q.src === 'table' ? 'standard table' : 'default' })) },
+    /* the report names the configuration the numbers were built with, and its values, so a reader can rebuild
+       exactly this part; no configuration is null, not an invented "Default" */
+    configuration: cfg ? { name: cfg.name, values: cfg.values } : null,
+    cad: { title: p.name, process: g.process || null, configuration: cfg ? cfg.name : null, params: (g.params || []).map((q) => ({ k: q.k, label: q.en, value: +q.v, unit: q.unit, source: q.src === 'user' ? 'user' : q.src === 'table' ? 'standard table' : 'default' })) },
     material: mat ? { name: mat[0], density_kg_m3: mat[1] * 1000, density_source: PMAT_SRC[p.material] || 'IDRIS Studio material table (typical value)' } : p.material,
     measurements: genRes ? { x: sz[0], y: sz[1], z: sz[2], volume_mm3: +genRes.vol.toFixed(3), mass_g: mat ? +(genRes.vol / 1000 * mat[1]).toFixed(2) : null, valid: genRes.valid, source: 'OpenCascade kernel in the browser' }
       : partInfo ? { x: sz[0], y: sz[1], z: sz[2], volume_mm3: partInfo.surface ? null : +partInfo.vol.toFixed(3), mass_g: partInfo.surface ? null : (mat ? +(partInfo.vol / 1000 * mat[1]).toFixed(2) : null), area_mm2: partInfo.surface ? +partInfo.area.toFixed(3) : undefined, valid: null, source: 'OpenCascade kernel in the browser (feature tree)' } : null,
@@ -16000,6 +16004,34 @@ function paramUsage(p, name) {
   (p.features || []).forEach((ft, i) => { for (const [k, v] of Object.entries(ft.p || {})) if (typeof v === 'string' && v.trim() === name) out.push({ ft, i, k }); });
   return out;
 }
+/* A configuration is the name of the parameter values the part currently has, and the part keeps it only while
+ * those values still match. Editing a parameter by hand drops the name instead of leaving a label that no longer
+ * describes the model; the Parameters panel and the report both read it from here. */
+function activeConfig(p) {
+  if (!p || !p.config) return null;
+  const c = (p.configs || []).find((x) => x && String(x.name) === String(p.config));
+  return c ? { name: String(c.name), values: { ...(c.values || {}) } } : null;
+}
+function configDiffers(p) {
+  const c = activeConfig(p); if (!c) return false;
+  const rows = paramRows(p), keys = new Set([...Object.keys(c.values), ...rows.map((r) => String(r.name || ''))]);
+  for (const k of keys) {
+    const r = rows.find((x) => String(x.name || '') === k);
+    if (!r || +r.value !== +c.values[k]) return true;
+  }
+  return false;
+}
+/** store the part's current parameter values under `name`, replacing a configuration with the same name */
+function configSave(p, name) {
+  const values = {}; paramRows(p).forEach((r) => { if (String(r.name || '').trim()) values[String(r.name).trim()] = +r.value; });
+  const n = String(name || '').trim();
+  if (!n || !Object.keys(values).length) return null;
+  const i = p.configs.findIndex((c) => c && String(c.name) === n);
+  const cfg = { name: n, values };
+  if (i >= 0) p.configs[i] = cfg; else p.configs.push(cfg);
+  p.config = n;
+  return cfg;
+}
 function paramTool() {
   const p = state.part;
   if (!p) return say(para(L('Open a part first: Parameters drive the fields of its steps.', 'Buka part dulu: Parameter mengendalikan kolom langkahnya.'), 'm'));
@@ -16022,6 +16054,7 @@ function paramTool() {
     box.append(h('div', { class: 'pact' }, h('button', { class: 'chip', onclick: () => { rows.push({ name: 'p' + (rows.length + 1), value: 10, unit: 'mm', note: '' }); draw(); } }, L('Add a parameter', 'Tambah parameter'))));
   };
   const apply = () => { out.innerHTML = '';
+    const before = { name: activeConfig(p), differs: configDiffers(p) };
     const bad = [], seen = new Set();
     rows.forEach((r) => { const n = String(r.name || '').trim();
       if (!PARAM_NAME.test(n)) bad.push(`${n || L('(empty)', '(kosong)')}: ${L('a name is letters, digits and _, and starts with a letter or _', 'nama berupa huruf, angka dan _, diawali huruf atau _')}`);
@@ -16030,12 +16063,17 @@ function paramTool() {
       if (String(r.value).trim() === '' || !isFinite(+r.value)) bad.push(`${n}: ${L('value is not a number', 'nilai bukan angka')}`); });
     if (bad.length) return out.append(h('div', { class: 'warnbox bad' }, h('b', null, L('Parameters not saved; the model did not change.', 'Parameter tidak disimpan; model tidak berubah.')), h('ul', null, bad.map((x) => h('li', null, x)))));
     p.params = rows.map((r) => ({ name: String(r.name).trim(), value: +r.value, unit: String(r.unit || ''), note: String(r.note || '') }));
+    /* the old configuration name no longer describes the new values, so it is dropped, not kept as a sticker */
+    const dropped = before.name && before.differs ? before.name.name : null;
+    if (dropped) p.config = '';
     savePart(); rebuildPart(true);
     out.append(sourceLine(L('Parameters written into the part. Every step that names one rebuilt from the kernel; a step whose field is neither a number nor a declared name shows its own error and the rest of the model still builds.', 'Parameter ditulis ke part. Setiap langkah yang memakai nama itu dibangun ulang kernel; langkah yang kolomnya bukan angka atau nama terdaftar menampilkan errornya sendiri dan sisa model tetap dibangun.')));
+    if (dropped) out.append(h('div', { class: 'warnbox' }, L(`The values no longer match configuration “${dropped}”, so the part is no longer labelled with it. Save the new values as a configuration in Configurations.`, `Nilainya tidak lagi cocok dengan konfigurasi “${dropped}”, jadi part tidak lagi dilabeli itu. Simpan nilai baru sebagai konfigurasi di Konfigurasi.`)));
   };
   draw();
   return toolDlg('paramdlg', L('Parameters', 'Parameter'),
     h('p', { class: 'hint' }, L('A name that a feature field uses drives that field. Field values may be a number, a name (t), or a short expression (t*2, L-10). Changing a value rebuilds every step that uses it; a name that is not declared is an error on that step, not a guess.', 'Nama yang dipakai kolom fitur mengendalikan kolom itu. Nilai kolom boleh angka, nama (t), atau ekspresi pendek (t*2, L-10). Mengubah nilai membangun ulang setiap langkah yang memakainya; nama yang belum dideklarasikan menjadi error di langkah itu, bukan tebakan.')),
+    h('p', { class: 'tool-src', id: 'paramActive' }, activeConfig(p) ? L(`Active configuration: ${activeConfig(p).name}`, `Konfigurasi aktif: ${activeConfig(p).name}`) : L('No active configuration: these are the part’s own values.', 'Belum ada konfigurasi aktif: ini nilai part sendiri.')),
     box, h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', onclick: apply }, L('Apply and rebuild', 'Terapkan dan bangun ulang'))), out);
 }
 function configTool() {
@@ -16043,30 +16081,33 @@ function configTool() {
   if (!p) return say(para(L('Open a part first: Configurations store its parameter values.', 'Buka part dulu: Konfigurasi menyimpan nilai parameternya.'), 'm'));
   if (!Array.isArray(p.configs)) p.configs = [];
   const box = h('div', { class: 'pform', id: 'configRows' }), out = h('div', { class: 'tool-out', id: 'configOut' });
-  const name = h('input', { value: L('Configuration ', 'Konfigurasi ') + (p.configs.length + 1), 'aria-label': L('Configuration name', 'Nama konfigurasi') });
+  const name = h('input', { value: 'M', 'aria-label': L('Configuration name', 'Nama konfigurasi') });
   const draw = () => { box.innerHTML = '';
+    box.append(h('p', { class: 'tool-src', id: 'cfgActive' }, activeConfig(p) ? L(`Active configuration: ${activeConfig(p).name}`, `Konfigurasi aktif: ${activeConfig(p).name}`) : L('No active configuration.', 'Belum ada konfigurasi aktif.')));
     if (!p.configs.length) box.append(h('p', { class: 'hint' }, L('No configurations yet. Set the parameter values you want, then save them as a configuration.', 'Belum ada konfigurasi. Atur nilai parameter yang kamu mau, lalu simpan sebagai konfigurasi.')));
     p.configs.forEach((c, i) => {
       const used = Object.entries(c.values || {}).map(([k, v]) => `${k} ${v}`).join(' · ') || L('no parameters stored', 'tidak ada parameter tersimpan');
       box.append(h('div', { class: 'config-row', 'data-name': c.name },
-        h('b', null, c.name), h('span', { class: 'tool-src' }, used),
+        h('b', null, c.name), p.config === c.name ? h('span', { class: 'arg-badge rung-features', id: 'cfgOn' }, L('Active', 'Aktif')) : null, h('span', { class: 'tool-src' }, used),
         h('div', { class: 'gen-var' },
           h('button', { class: 'chip primary', onclick: async () => {
-            for (const [k, v] of Object.entries(c.values || {})) { const r = paramRows(p).find((x) => x.name === k); if (r) r.value = v; }
-            savePart(); await rebuildPart(true); out.innerHTML = '';
+            for (const r of paramRows(p)) { if (Object.prototype.hasOwnProperty.call(c.values || {}, r.name)) r.value = c.values[r.name]; }
+            p.config = String(c.name); savePart(); await rebuildPart(true); draw(); out.innerHTML = '';
             out.append(sourceLine(partInfo && partInfo.vol != null
               ? L(`“${c.name}” applied: volume ${f(partInfo.vol / 1000, 3)} cm³, size ${partInfo.size.map((x) => f(x, 1)).join(' × ')} mm (kernel).`, `“${c.name}” diterapkan: volume ${f(partInfo.vol / 1000, 3)} cm³, ukuran ${partInfo.size.map((x) => f(x, 1)).join(' × ')} mm (kernel).`)
               : L(`“${c.name}” applied, but the kernel built no solid: the steps say why.`, `“${c.name}” diterapkan, tetapi kernel tidak membangun solid: langkahnya menyebut kenapa.`)));
-          } }, L('Use it', 'Pakai')),
-          h('button', { class: 'chip', onclick: () => { p.configs.splice(i, 1); savePart(); draw(); } }, L('Remove', 'Hapus')))));
+          }           }, L('Use it', 'Pakai')),
+          h('button', { class: 'chip', onclick: () => { const was = p.config === c.name; p.configs.splice(i, 1); if (was) p.config = ''; savePart(); draw(); } }, L('Remove', 'Hapus')))));
     });
   };
-  const snapshot = () => { out.innerHTML = '';
-    const values = {}; paramRows(p).forEach((r) => { if (r.name) values[r.name] = +r.value; });
-    if (!Object.keys(values).length) return out.append(h('div', { class: 'warnbox' }, L('A configuration stores parameter values, and this part has none yet: add Parameters first.', 'Konfigurasi menyimpan nilai parameter, dan part ini belum punya: tambah Parameter dulu.')));
-    p.configs.push({ name: String(name.value || '').trim() || ('Configuration ' + (p.configs.length + 1)), values });
-    savePart(); name.value = L('Configuration ', 'Konfigurasi ') + (p.configs.length + 1); draw();
-    out.append(sourceLine(L('Saved from the part’s current parameter values. Switching to it writes those values back and rebuilds every step.', 'Disimpan dari nilai parameter part saat ini. Berpindah ke konfigurasi itu menulis nilainya kembali dan membangun ulang setiap langkah.')));
+  const snapshot = (as) => { out.innerHTML = '';
+    const nm = String(as || name.value || '').trim();
+    const has = paramRows(p).some((r) => String(r.name || '').trim());
+    if (!has) return out.append(h('div', { class: 'warnbox' }, L('A configuration stores parameter values, and this part has none yet: add Parameters first.', 'Konfigurasi menyimpan nilai parameter, dan part ini belum punya: tambah Parameter dulu.')));
+    const cfg = configSave(p, nm || 'Configuration 1');
+    if (!cfg) return out.append(h('div', { class: 'warnbox bad' }, L('Give the configuration a name.', 'Beri nama konfigurasi.')));
+    savePart(); draw();
+    out.append(sourceLine(L(`“${cfg.name}” saved from the part’s current values (${Object.entries(cfg.values).map(([k, v]) => `${k} ${v}`).join(', ')}). It is the active configuration; switching to it writes those values back and rebuilds every step.`, `“${cfg.name}” disimpan dari nilai part saat ini (${Object.entries(cfg.values).map(([k, v]) => `${k} ${v}`).join(', ')}). Itu jadi konfigurasi aktif; berpindah ke sana menulis nilainya kembali dan membangun ulang setiap langkah.`)));
   };
   const expBtn = h('button', { class: 'chip', onclick: () => dlText(JSON.stringify({ kind: 'idris-part', version: 1, saved: new Date().toISOString(), part: p }, null, 2), (p.name || 'part').replace(/[^\w.-]+/g, '_') + '.idris.json', 'application/json') }, L('Download .idris.json', 'Unduh .idris.json'));
   const inp = h('input', { type: 'file', accept: '.json,.idris.json,application/json', style: 'display:none' });
@@ -16078,9 +16119,10 @@ function configTool() {
     catch (e) { out.append(h('div', { class: 'warnbox bad' }, L('That file is not an IDRIS part: ', 'File itu bukan part IDRIS: ') + String((e && e.message) || e).slice(0, 200))); } });
   draw();
   return toolDlg('configdlg', L('Configurations', 'Konfigurasi'),
-    h('p', { class: 'hint' }, L('One part, several sets of sizes. A configuration stores the parameter values; using it writes them back and the part rebuilds from the kernel. Saved with the part and exported in its .idris.json.', 'Satu part, beberapa set ukuran. Konfigurasi menyimpan nilai parameter; memakainya menulis nilai itu kembali dan part dibangun ulang kernel. Tersimpan bersama part dan ikut di .idris.json.')),
-    h('div', { class: 'dr-f' }, h('span', null, L('New configuration name', 'Nama konfigurasi baru')), name),
-    box, h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', onclick: snapshot }, L('Save the current values as a configuration', 'Simpan nilai sekarang sebagai konfigurasi')), expBtn, h('button', { class: 'chip', onclick: () => inp.click() }, L('Import .idris.json', 'Impor .idris.json')), inp), out);
+    h('p', { class: 'hint' }, L('One part, several sets of sizes. A configuration stores the parameter values; using it writes them back and the part rebuilds from the kernel. S / M / L are the three sets a part usually ships in, saved from the values the part has now. Saved with the part and exported in its .idris.json, and the active one is named in the report and the BOM.', 'Satu part, beberapa set ukuran. Konfigurasi menyimpan nilai parameter; memakainya menulis nilai itu kembali dan part dibangun ulang kernel. S / M / L adalah tiga set yang biasanya dipakai sebuah part, disimpan dari nilai part saat ini. Tersimpan bersama part dan ikut di .idris.json, dan yang aktif disebut di laporan dan BOM.')),
+    h('div', { class: 'dr-f' }, h('span', null, L('Save the current values as', 'Simpan nilai sekarang sebagai')), name),
+    h('div', { class: 'gen-var' }, ['S', 'M', 'L'].map((k) => h('button', { class: 'chip', 'data-cfg': k, onclick: () => snapshot(k) }, L(`Save as ${k}`, `Simpan sebagai ${k}`)))),
+    box, h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', onclick: () => snapshot() }, L('Save the current values as a configuration', 'Simpan nilai sekarang sebagai konfigurasi')), expBtn, h('button', { class: 'chip', onclick: () => inp.click() }, L('Import .idris.json', 'Impor .idris.json')), inp), out);
 }
 function stepBytes(b64) { const s = atob(b64), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
 function bytesStep(buf) { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); }
@@ -16427,26 +16469,31 @@ function bomRows() {
     for (const c of a.comps) { const inf = (a.info || []).find((x) => x.cid === c.cid);
       const material = c.src === 'part' ? mat(c.part.material)[0] : L('standard part (catalog)', 'part standar (katalog)');
       const mass = c.src === 'part' && inf && inf.ok ? inf.vol / 1000 * mat(c.part.material)[1] : null;
-      const key = c.name + '|' + material, r = rows.get(key) || { name: c.name, qty: 0, material, mass: 0, allMass: true };
+      const conf = c.src === 'part' && c.part && c.part.config ? String(c.part.config) : '';
+      const key = c.name + '|' + material, r = rows.get(key) || { name: c.name, qty: 0, material, mass: 0, allMass: true, config: conf, mixed: false };
+      if (conf !== r.config) r.mixed = true;
       r.qty++; if (mass == null) r.allMass = false; else r.mass += mass; rows.set(key, r); }
-    return { source: L('the open assembly, measured by OpenCascade in this browser', 'assembly yang terbuka, diukur OpenCascade di browser ini'), rows: [...rows.values()] };
+    const list = [...rows.values()].map((r) => ({ ...r, config: r.mixed ? '' : r.config }));
+    return { source: L('the open assembly, measured by OpenCascade in this browser', 'assembly yang terbuka, diukur OpenCascade di browser ini'), rows: list, hasConfig: list.some((r) => r.config) };
   }
   if (typeof asmJob !== 'undefined' && asmJob && Array.isArray(asmJob.parts) && asmJob.parts.length) {
     return { source: L('the solver assembly job (masses where the solver reported them)', 'job assembly solver (massa bila solver melaporkannya)'),
-      rows: asmJob.parts.map((p) => ({ name: String(p.name || p.id || 'part'), qty: +p.qty || 1, material: String(p.material || p.fidelity || '—'), mass: isFinite(+p.mass_g) ? +p.mass_g : null, allMass: isFinite(+p.mass_g) })) };
+      rows: asmJob.parts.map((p) => ({ name: String(p.name || p.id || 'part'), qty: +p.qty || 1, material: String(p.material || p.fidelity || '—'), mass: isFinite(+p.mass_g) ? +p.mass_g : null, allMass: isFinite(+p.mass_g), config: String(p.configuration || p.config || '') })),
+      hasConfig: asmJob.parts.some((p) => p.configuration || p.config) };
   }
   return null;
 }
 async function asmBom() {
   const d = bomRows(); if (!d) return say(para(L('Insert components first (Insert Component), then Auto Assembly or Bill of Materials.', 'Masukkan komponen dulu (Insert Component), lalu Auto Assembly atau Bill of Materials.'), 'm'));
   const old = $('#bomdlg'); if (old) old.remove();
-  const table = h('table', { class: 'grid' }, h('thead', null, h('tr', null, ...['#', L('Part', 'Part'), L('Qty', 'Jml'), L('Material', 'Material'), L('Mass', 'Massa')].map((t) => h('th', null, t)))),
-    h('tbody', null, d.rows.map((r, i) => h('tr', null, h('td', null, String(i + 1)), h('td', { style: 'text-align:left' }, h('b', null, r.name)), h('td', null, String(r.qty)), h('td', { style: 'text-align:left' }, r.material), h('td', null, r.mass != null ? `${f(r.mass, 1)} g` : '—')))));
-  const csv = () => { const lines = ['item,name,qty,material,mass_g', ...d.rows.map((r, i) => [i + 1, '"' + r.name.replace(/"/g, '""') + '"', r.qty, '"' + r.material.replace(/"/g, '""') + '"', r.mass != null ? r.mass.toFixed(2) : ''].join(','))]; dlText(lines.join('\n'), 'idris-bom.csv', 'text/csv'); };
+  const table = h('table', { class: 'grid' }, h('thead', null, h('tr', null, ...['#', L('Part', 'Part'), L('Qty', 'Jml'), L('Configuration', 'Konfigurasi'), L('Material', 'Material'), L('Mass', 'Massa')].map((t) => h('th', null, t)))),
+    h('tbody', null, d.rows.map((r, i) => h('tr', null, h('td', null, String(i + 1)), h('td', { style: 'text-align:left' }, h('b', null, r.name)), h('td', null, String(r.qty)), h('td', null, r.config ? r.config : '—'), h('td', { style: 'text-align:left' }, r.material), h('td', null, r.mass != null ? `${f(r.mass, 1)} g` : '—')))));
+  const csv = () => { const lines = ['item,name,qty,configuration,material,mass_g', ...d.rows.map((r, i) => [i + 1, '"' + r.name.replace(/"/g, '""') + '"', r.qty, '"' + String(r.config || '').replace(/"/g, '""') + '"', '"' + r.material.replace(/"/g, '""') + '"', r.mass != null ? r.mass.toFixed(2) : ''].join(','))]; dlText(lines.join('\n'), 'idris-bom.csv', 'text/csv'); };
   const close = () => { const el = $('#bomdlg'); if (el) el.remove(); };
   const dlg = h('div', { class: 'libdlg', id: 'bomdlg', role: 'dialog', 'aria-modal': 'true', 'aria-label': L('Bill of Materials', 'Bill of Materials'), onclick: (e) => { if (e.target === dlg) close(); } },
     h('div', { class: 'lib-in tool-in' }, h('div', { class: 'lib-h' }, h('b', null, L('Bill of Materials', 'Bill of Materials')), h('button', { class: 'x', 'aria-label': L('Close', 'Tutup'), onclick: close }, '✕')),
       para(L('Item, quantity, material and mass. Source: ', 'Item, jumlah, material, dan massa. Sumber: ') + d.source + '.', 'm'), table,
+      d.hasConfig ? h('p', { class: 'hint' }, L('Configuration is the set of parameter values the part was built with; a part whose components mix configurations shows “—”.', 'Konfigurasi adalah set nilai parameter yang dipakai part; part yang komponennya mencampur konfigurasi menampilkan “—”.')) : null,
       h('p', { class: 'hint' }, L('Mass = kernel volume × the density of the material table; standard parts come from the solver catalog and are not weighed here.', 'Massa = volume kernel × densitas tabel material; part standar berasal dari katalog solver dan tidak ditimbang di sini.')),
       h('div', { class: 'pact' }, h('button', { class: 'chip', onclick: csv }, L('Download CSV', 'Unduh CSV')), h('button', { class: 'chip', onclick: () => window.print() }, L('Print', 'Cetak')))));
   document.body.append(dlg);
@@ -17084,7 +17131,8 @@ window.__idris = { state, parseText, viewer, frameFit, chat: (t) => chatAI(t), p
     start: () => assyStart(), insert: (p) => assyInsertPart(p), rebuild: (f2) => assyRebuild(f2), tryInfo: () => state.assy2 && state.assy2.info,
     review: { rung: (pt) => reviewRung(pt), numbers: (pt) => reviewNumbers(pt), assumptions: (pt) => reviewAssumptions(pt), failure: (pt) => reviewFailure(pt), unresolved: (parts) => reviewUnresolved(parts), locked: (parts) => reviewApproveLocked(parts), reason: (parts) => reviewApproveReason(parts), post: (a2, b) => asmReviewPost(a2, b), restart: () => asmRestart(), editSizes: (a2, pt) => asmEditSizes(a2, pt), redesign: (a2, pt) => asmRedesign(a2, pt), dims: (pt) => asmRedesignDims(pt), syncSkipped: (a2, d) => asmSyncSkipped(a2, d), startDesign: () => assemblyStart(), poll: (a2) => asmPoll(a2) },
     state: () => state.assy2, select: (cid) => { assySel = cid; renderCad(); }, tool: (k) => { asmTool = k; renderCad(); },
-    run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { dfmPart, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart } };
+    run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { dfmPart, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
+    paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows } };
 })();
 </script>
 </body>
