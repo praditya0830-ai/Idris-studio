@@ -2,7 +2,8 @@
  *
  * Runs against a real solver (GET /solvers) through ?api=…:
  *   Drop Test and Topology Optimisation are grey; their popover must quote `reason` and `needs` word for word.
- *   CFD opens pipe flow (2D/1D); the "Why full 3D CFD is not built yet" section must quote the cfd_3d entry.
+ *   Pipe Flow (1D) — the button that used to be called CFD — opens the pipe flow dialog; its
+ *   "Why full 3D CFD is not built yet" section must quote the cfd_3d entry.
  *
  *   SOLVER=http://127.0.0.1:8010 BASE_URL=http://127.0.0.1:3013/index.html node tests/s5-planned-reasons.spec.mjs
  */
@@ -55,9 +56,9 @@ for (const [label, name] of [['Drop Test', 'drop_test'], ['Topology Optimisation
   await page.waitForTimeout(250);
 }
 
-console.log('\nCFD (pipe flow dialog)');
+console.log('\nPipe Flow (1D) (pipe flow dialog)');
 const wantC = byName('cfd_3d');
-await page.evaluate(() => { const b = [...document.querySelectorAll('#xrib .xr-t')].find((x) => x.textContent.trim() === 'Pipe Flow'); if (b) b.click(); });
+await page.evaluate(() => { const b = [...document.querySelectorAll('#xrib .xr-t')].find((x) => x.textContent.trim() === 'Pipe Flow (1D)'); if (b) b.click(); });
 await page.waitForSelector('#pipedlg', { timeout: 8000 });
 await page.evaluate(() => { const d = document.querySelector('#cfd3dWhy'); if (d) d.open = true; });
 await page.waitForFunction(() => { const d = document.querySelector('#rpPlan-cfd_3d'); return d && !/Asking the solver/.test(d.textContent); }, null, { timeout: 15000 });

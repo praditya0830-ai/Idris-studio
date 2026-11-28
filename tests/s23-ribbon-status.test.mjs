@@ -51,14 +51,14 @@ const ok = (c, m) => { if (!c) throw new Error(m || 'expected true'); };
 const tool = (n) => all.find((t) => t.n === n);
 const grey = () => all.filter((t) => t.st !== 'on').map((t) => t.n).sort();
 
-check('the ribbon holds 145 tools, 142 runnable and 3 grey (the count the DOM shows)', () => {
-  ok(all.length === 145, 'tool count is ' + all.length);
-  ok(grey().length === 3, 'grey: ' + grey().join(', '));
+check('the ribbon holds 146 tools, 142 runnable and 4 grey (the count the DOM shows)', () => {
+  ok(all.length === 146, 'tool count is ' + all.length);
+  ok(grey().length === 4, 'grey: ' + grey().join(', '));
   ok(all.filter((t) => t.st === 'on').length === 142, 'runnable: ' + all.filter((t) => t.st === 'on').length);
 });
 
-check('the three grey tools are Thermal (3D), Topology Optimisation and Drop Test', () => {
-  ok(grey().join('|') === 'Drop Test|Thermal (3D)|Topology Optimisation', 'grey are: ' + grey().join(', '));
+check('the four grey tools are CFD (3D), Thermal (3D), Topology Optimisation and Drop Test', () => {
+  ok(grey().join('|') === 'CFD (3D)|Drop Test|Thermal (3D)|Topology Optimisation', 'grey are: ' + grey().join(', '));
 });
 
 check('a grey tool says why in the solver\u2019s or the build\u2019s own words', () => {
@@ -77,7 +77,7 @@ check('the 12 tools that used to be mk1 / gearbox / not-built now run, each with
   const want = {
     'Insert Component': 'asmInsert', 'Move / Rotate Component': 'asmMove', 'Standard Parts': 'asmBolt', 'Auto Assembly': 'asmAuto',
     'Interference Detection': 'interf', 'Design for Manufacturing': 'dfmPart', 'Thickness Analysis': 'dfmWall',
-    Calculators: 'calculators', Buckling: 'buckling', 'Pipe Flow': 'pipeFlow', Thermal: 'thermalAny',
+    Calculators: 'calculators', Buckling: 'buckling', 'Pipe Flow (1D)': 'pipeFlow', Thermal: 'thermalAny',
   };
   for (const [n, act] of Object.entries(want)) {
     const t = tool(n);
