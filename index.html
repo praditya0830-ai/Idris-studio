@@ -374,7 +374,7 @@ table.grid td.best{color:var(--ok);font-weight:500}
 .diag{display:grid;gap:4px;margin:6px 0}
 .input{border-top:1px solid var(--line);padding:8px 10px 10px;background:var(--panel);flex:none}
 .inbox{display:flex;align-items:flex-end;gap:6px;border:1px solid var(--line2);border-radius:6px;padding:4px 4px 4px 10px;background:var(--white)}
-.inbox:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px rgba(31,111,235,.12)}
+.inbox:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px rgba(31,111,235,.12)}.att{display:flex;flex-wrap:wrap;gap:6px;padding:0 0 8px}.att[hidden]{display:none}.att-chip{display:flex;align-items:center;gap:6px;max-width:100%;border:1px solid var(--line2);border-radius:7px;background:var(--chrome2);padding:4px 6px;font-size:11.5px;color:var(--text)}.att-chip img{width:30px;height:30px;object-fit:cover;border-radius:4px;flex:none}.att-chip .an{max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.att-chip .as{color:var(--muted);font-size:10.5px;white-space:nowrap}.att-chip .ax{background:none;border:0;color:var(--muted);font-size:14px;line-height:1;padding:0 2px;border-radius:4px;cursor:pointer}.att-chip .ax:hover{background:var(--white);color:var(--text)}.clip{width:28px;height:28px;border:0;border-radius:5px;background:none;color:var(--muted);display:grid;place-items:center;flex:none;cursor:pointer;margin-bottom:1px}.clip:hover{background:var(--chrome2);color:var(--text)}.clip svg{width:16px;height:16px}.input.drop{box-shadow:inset 0 0 0 2px var(--accent)}.bub .bimg{display:block;max-width:min(220px,100%);border-radius:7px;margin:0 0 5px}.bub .bfile{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--on-accent);background:rgba(255,255,255,.2);border-radius:6px;padding:4px 7px;margin:0 0 5px;max-width:220px}.bub .bfile .an{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bub .bfile .as{opacity:.8;white-space:nowrap}.attlist{list-style:none;margin:4px 0 0;padding:0;display:grid;gap:3px;font-size:12px;color:var(--muted)}
 .inbox textarea{flex:1;resize:none;background:none;border:0;outline:0;color:var(--text);font:inherit;font-size:13px;max-height:120px;padding:5px 0;line-height:1.4}
 .send{width:30px;height:30px;border-radius:5px;border:0;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;flex:none}
 .send:disabled{opacity:.4;cursor:default} .send svg{width:15px;height:15px}
@@ -1274,8 +1274,11 @@ if(t==="system")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"lig
       </div>
       <div class="chat" id="chat"></div>
       <div class="input">
+        <div class="att" id="attRow" hidden></div>
         <div class="inbox">
+          <button class="clip" id="attach" type="button" title="Attach a file or photo" aria-label="Attach a file or photo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
           <textarea id="inp" rows="1" placeholder="Ask IDRIS… e.g. “cube 50 mm”"></textarea>
+          <input type="file" id="fileIn" hidden multiple accept="image/*,.pdf,.txt,.csv,.tsv,.json,.md,.log,.gcode,.nc,.svg,.step,.stp,.stl,.dxf,.igs,.iges">
           <button class="send" id="send" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
         </div>
       </div>
@@ -2351,9 +2354,12 @@ const scrollDown = () => requestAnimationFrame(() => { chatEl.scrollTop = chatEl
 const markStale = () => document.querySelectorAll('.chips:not(.stale):not(.keep)').forEach((c) => c.classList.add('stale'));
 const AV = '<svg viewBox="0 0 24 24" fill="none" stroke="#7fd6ff" stroke-width="2" stroke-linejoin="round"><path d="M12 2.5 20.5 7.2v9.6L12 21.5 3.5 16.8V7.2z"/><path d="M12 12 20.5 7.2M12 12v9.5M12 12 3.5 7.2"/></svg>';
 
-function addUser(text) {
+function addUser(text, atts) {
   markStale();
-  chatEl.append(h('div', { class: 'msg user' }, h('div', { class: 'bub' }, text))); scrollDown();
+  const bub = h('div', { class: 'bub' });
+  (atts || []).forEach((a) => bub.append(attView(a)));
+  if (text) bub.append(h('div', null, text));
+  chatEl.append(h('div', { class: 'msg user' }, bub)); scrollDown();
 }
 function aiMsg() {
   markStale();
@@ -2466,13 +2472,17 @@ setTimeout(() => { aiUsageRefresh(); }, 1200);      // after the engine check: t
 
 /* ---------------------------------------------------------------- conversation */
 async function handleText(text, opt = {}) {
-  text = text.trim(); if (!text) return;
-  addUser(text);
+  text = text.trim();
+  const atts = opt.atts || [];
+  if (!text && !atts.length) return;
+  addUser(text, atts);
+  if (atts.length && !text) return attSummary(atts);
+  if (atts.length) say(para(attLine(atts), 'm'));
   const apx = appearanceCommand(text); if (apx) { say(para(apx, 'm')); return; }
   const refN = referenceNote(text), methN = methodNote(text);
   if ((refN || methN) && !Object.keys(parseText(text)).filter((k) => k !== 'goals').length) return;
   if (state.busy) { say(para(L('One moment — I am still working on the previous request.', 'Sebentar — permintaan sebelumnya masih diproses.'), 'm')); return; }
-  if (!opt.local && !state.chatOff) return chatAI(text);
+  if (!opt.local && !state.chatOff) return chatAI(text + attContext(atts));
   if (opt.local) return handleLocal(text);
   return chatFallback(text, L('This engine has no AI chat.', 'Mesin ini tidak punya chat AI.'), null);
 }
@@ -6218,7 +6228,98 @@ $('#cRep').onclick = () => {
 };
 
 /* ---------------------------------------------------------------- input wiring */
-function send() { const t = inp.value; if (!t.trim()) return; inp.value = ''; inp.style.height = 'auto'; handleText(t); }
+/* ---- Attachments: photos and files in the chat ----
+ * A queue of pending files sits above the composer. Sending moves them into the
+ * user bubble: photos keep a thumbnail, text-like files are read so their
+ * content travels with the message, everything else travels by name and size. */
+const ATT_MAX = 12 * 1024 * 1024, ATT_MAX_N = 6;
+const ATT_TEXT = /\.(txt|csv|tsv|json|md|log|gcode|nc|svg|ya?ml|ini)$/i;
+const attRow = $('#attRow'), attIn = $('#fileIn'), attBtn = $('#attach'), attWrap = document.querySelector('.input');
+const attQueue = [];
+let attSeq = 0;
+const fmtBytes = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+const attIsImg = (f) => /^image\//.test(f.type || '') || /\.(png|jpe?g|gif|webp|bmp|avif|heic)$/i.test(f.name || '');
+const attDim = (a) => a.w ? `${a.w}\u00d7${a.h} px` : fmtBytes(a.size);
+
+function attDraw() {
+  attRow.textContent = '';
+  attRow.hidden = !attQueue.length;
+  attQueue.forEach((a) => {
+    const chip = h('div', { class: 'att-chip' });
+    if (a.thumb) chip.append(h('img', { src: a.thumb, alt: '' }));
+    chip.append(h('span', { class: 'an', title: a.name }, a.name), h('span', { class: 'as' }, attDim(a)));
+    chip.append(h('button', { class: 'ax', type: 'button', 'aria-label': L('Remove', 'Hapus'),
+      onclick: () => { const i = attQueue.indexOf(a); if (i >= 0) attQueue.splice(i, 1); attDraw(); } }, '\u00d7'));
+    attRow.append(chip);
+  });
+}
+
+function attAdd(list) {
+  for (const fl of [...(list || [])]) {
+    if (attQueue.length >= ATT_MAX_N) { say(para(L(`Up to ${ATT_MAX_N} files per message.`, `Maksimal ${ATT_MAX_N} file per pesan.`), 'm')); break; }
+    if (fl.size > ATT_MAX) { say(para(L(`\u201c${fl.name}\u201d is over 12 MB, so I left it out.`, `\u201c${fl.name}\u201d lebih dari 12 MB, jadi tidak kusertakan.`), 'm')); continue; }
+    const a = { id: ++attSeq, name: fl.name || 'file', size: fl.size || 0, type: fl.type || '', img: attIsImg(fl), thumb: null, text: null, w: 0, h: 0 };
+    a.ready = new Promise((res) => {
+      if (!a.img && !ATT_TEXT.test(a.name)) return res(a);
+      const rd = new FileReader();
+      rd.onerror = () => res(a);
+      rd.onload = () => {
+        if (!a.img) { a.text = String(rd.result || '').slice(0, 40000); return res(a); }
+        a.thumb = rd.result;
+        const im = new Image();
+        im.onload = () => { a.w = im.naturalWidth; a.h = im.naturalHeight; res(a); };
+        im.onerror = () => res(a);
+        im.src = rd.result;
+      };
+      if (a.img) rd.readAsDataURL(fl); else rd.readAsText(fl);
+    });
+    attQueue.push(a);
+    a.ready.then(() => { if (attQueue.includes(a)) attDraw(); });
+  }
+  attDraw();
+}
+
+const attTake = () => attQueue.splice(0, attQueue.length);
+const attView = (a) => a.thumb
+  ? h('img', { class: 'bimg', src: a.thumb, alt: a.name, title: `${a.name} \u00b7 ${attDim(a)}` })
+  : h('div', { class: 'bfile' }, h('span', null, '\ud83d\udcc4'), h('span', { class: 'an' }, a.name), h('span', { class: 'as' }, fmtBytes(a.size)));
+const attLine = (atts) => L(`Reading ${atts.map((a) => a.name).join(', ')}\u2026`, `Membaca ${atts.map((a) => a.name).join(', ')}\u2026`);
+const attContext = (atts) => atts.filter((a) => a.text).map((a) => `\n\n[attached file: ${a.name}]\n${a.text.slice(0, 8000)}`).join('');
+
+function attSummary(atts) {
+  const box = h('ul', { class: 'attlist' }, atts.map((a) => h('li', null, a.img
+    ? L(`photo \u201c${a.name}\u201d \u2014 ${attDim(a)}, ${fmtBytes(a.size)}`, `foto \u201c${a.name}\u201d \u2014 ${attDim(a)}, ${fmtBytes(a.size)}`)
+    : L(`file \u201c${a.name}\u201d \u2014 ${fmtBytes(a.size)}${a.text ? `, read as text (${a.text.split('\n').length} lines)` : ''}`,
+        `file \u201c${a.name}\u201d \u2014 ${fmtBytes(a.size)}${a.text ? `, dibaca sebagai teks (${a.text.split('\n').length} baris)` : ''}`))));
+  const b = say(para(L('I received these:', 'Ini yang kuterima:'), 'm'), box);
+  if (atts.some((a) => a.img)) b.append(para(L(
+    'I keep the photo with this design, but the CAD kernel cannot measure pixels yet \u2014 give me the size (for example \u201cplate 120 \u00d7 80 \u00d7 10 mm\u201d) and I will build the part.',
+    'Fotonya kusimpan di desain ini, tapi kernel CAD belum bisa mengukur dari piksel \u2014 sebutkan ukurannya (mis. \u201cplat 120 \u00d7 80 \u00d7 10 mm\u201d) dan aku bangun part-nya.'), 'm'));
+  if (atts.some((a) => a.text)) b.append(para(L(
+    'The text in those files went with this message, so I can work from the numbers inside them.',
+    'Teks file itu ikut di pesan ini, jadi angka di dalamnya bisa kupakai.'), 'm'));
+  scrollDown();
+  return b;
+}
+
+attBtn.addEventListener('click', () => attIn.click());
+attIn.addEventListener('change', () => { attAdd(attIn.files); attIn.value = ''; });
+inp.addEventListener('paste', (e) => { const fs = e.clipboardData && e.clipboardData.files; if (fs && fs.length) { e.preventDefault(); attAdd(fs); } });
+['dragenter', 'dragover'].forEach((ev) => attWrap.addEventListener(ev, (e) => { e.preventDefault(); attWrap.classList.add('drop'); }));
+['dragleave', 'drop'].forEach((ev) => attWrap.addEventListener(ev, (e) => {
+  if (ev === 'dragleave' && e.relatedTarget && attWrap.contains(e.relatedTarget)) return;
+  e.preventDefault(); attWrap.classList.remove('drop');
+}));
+attWrap.addEventListener('drop', (e) => { const dt = e.dataTransfer; if (dt && dt.files && dt.files.length) attAdd(dt.files); });
+
+async function send() {
+  const t = inp.value, atts = attTake();
+  if (!t.trim() && !atts.length) return;
+  inp.value = ''; inp.style.height = 'auto';
+  attDraw();
+  if (atts.length) await Promise.all(atts.map((a) => a.ready));
+  handleText(t, atts.length ? { atts } : {});
+}
 sendBtn.addEventListener('click', send);
 inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
 inp.addEventListener('input', () => { inp.style.height = 'auto'; inp.style.height = Math.min(120, inp.scrollHeight) + 'px'; });
