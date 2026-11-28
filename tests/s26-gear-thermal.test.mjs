@@ -50,7 +50,8 @@ check('Gear Rating opens the one pair calculation and names its two pitting fact
   ok(/calculatorsTool\('gear_pair_iso6336'\)/.test(html), 'gearCalc is not wired to gear_pair_iso6336');
   ok(/id: 'gearSf'/.test(html), 'no gear summary block');
   ok(/S_H1/.test(html) && /S_H2/.test(html), 'the two safety factors are not named');
-  ok(/this solver rates pitting only/.test(html), 'bending must be reported as outside this solver, not hidden');
+  ok(html.includes('bending\\.pinion') && /SF bending, pinion \(S_F\)/.test(html), 'bending must be shown when the solver returns it');
+  ok(/not returned: give sigma_Flim1/.test(html), 'without a bending allowable the page must say so, not invent one');
 });
 check('Thermal sends the schema solvers/thermal_lumped.py declares', () => {
   const t = tool('Thermal');

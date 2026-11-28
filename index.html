@@ -16339,18 +16339,23 @@ function calculatorsTool(openId) {
       if (!res.ok || !d || d.ok === false || !d.outputs) return out.append(h('div', { class: 'warnbox bad' }, solverErr(res, 'POST /solve/' + cat.name) + (Array.isArray(d.errors) && d.errors.length ? ' ' + d.errors.join('; ') : '')));
       const oFlat = calcFlat(d.outputs || {});
       /* Gear Rating is a ribbon tool of its own: the safety factors an engineer looks for are named at the top,
-         with the solver's method, fidelity and limits. This solver rates pitting only (ISO 6336-2), so the
-         bending factor it does not return is said to be missing instead of being invented. */
+         with the solver's method, fidelity and limits. Bending is shown when the solver returns it (it needs
+         sigma_Flim1); when it does not, the line says so instead of inventing a factor. */
       if (calcKeep.id === 'gear_pair_iso6336') {
         const get = (re) => oFlat.find(([k, v]) => re.test(k) && typeof v === 'number');
         const sh1 = get(/(^|\.)S_H1$/i), sh2 = get(/(^|\.)S_H2$/i);
+        /* bending arrives only when the engineer gives sigma_Flim1: the solver then rates ISO 6336-3 too */
+        const sf1 = get(/^bending\.pinion\.S_F$/i), sf2 = get(/^bending\.wheel\.S_F$/i);
         const src = `${cat.method || d.method || 'ISO 6336'} · ${L('fidelity', 'fidelity')} ${d.fidelity || cat.fidelity || ''}${(cat.benchmarks || []).length ? ` · ${(cat.benchmarks || []).length} ${L('benchmark(s)', 'benchmark')}` : ''}`;
         const line = (lab, hit, note) => h('li', null, h('span', { class: 'cdot ' + (hit ? 'ok' : 'muted'), 'aria-hidden': 'true' }),
           h('div', null, h('b', null, lab + ': ' + (hit ? f(hit[1], 3) : L('not returned by the solver', 'tidak dikembalikan solver'))), h('span', null, note ? ' · ' + note : '')));
         out.append(h('ul', { class: 'gen-checks', id: 'gearSf' },
           line(L('SF contact, pinion (S_H1)', 'SF kontak, pinion (S_H1)'), sh1, sh1 ? sh1[0] : ''),
           line(L('SF contact, wheel (S_H2)', 'SF kontak, wheel (S_H2)'), sh2, sh2 ? sh2[0] : ''),
-          line(L('SF bending', 'SF bending'), null, L('this solver rates pitting only; tooth-root bending is in its limits, so no bending factor is shown', 'solver ini hanya menilai pitting; tooth-root bending ada di batasannya, jadi tidak ada faktor bending yang ditampilkan')),
+          ...(sf1 || sf2
+            ? [line(L('SF bending, pinion (S_F)', 'SF bending, pinion (S_F)'), sf1, sf1 ? sf1[0] : ''),
+               line(L('SF bending, wheel (S_F)', 'SF bending, wheel (S_F)'), sf2, sf2 ? sf2[0] : '')]
+            : [line(L('SF bending', 'SF bending'), null, L('not returned: give sigma_Flim1 and the solver rates tooth-root bending too (it rates pitting only without it)', 'tidak dikembalikan: isi sigma_Flim1 dan solver juga menilai tooth-root bending (tanpa itu hanya pitting)'))]),
           h('li', null, h('span', { class: 'cdot muted', 'aria-hidden': 'true' }), h('div', null, h('b', null, L('Source', 'Sumber')), h('span', null, ' · ' + src)))));
         const lim = [].concat(cat.limitations || []);
         if (lim.length) out.append(h('details', { class: 'gen-code', id: 'gearLimits' }, h('summary', null, L('What this rating does not cover (solver)', 'Apa yang tidak dicakup rating ini (solver)')), h('ul', null, lim.map((x) => h('li', null, String(x))))));

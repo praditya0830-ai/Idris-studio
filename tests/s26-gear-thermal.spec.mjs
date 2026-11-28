@@ -1,6 +1,7 @@
 /* S26 (brief 27 Nov, part 3): Gear Rating and Thermal in the real page, against solver-shaped mocks.
  *
- *   POST /solve/gear_pair_iso6336  nested outputs (contact.S_H1 / contact.S_H2), method, fidelity L0, limitations
+ *   POST /solve/gear_pair_iso6336  nested outputs (contact.S_H1 / contact.S_H2, bending.pinion.S_F), sigma_Flim1
+ *                                  posted, method, fidelity L0, limitations
  *   POST /solve/thermal_lumped     thickness_mm, surface_area_m2, k_W_mK, T_hot_C, T_cold_C, per-side h or
  *                                  correlation_<side>, and an answer labelled "lumped / 1D, not 3D FEA"
  *
@@ -21,13 +22,14 @@ const calls = { gear: [], therm: [] };
 const send = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }); res.end(JSON.stringify(obj || {})); };
 const SOLVERS = { solvers: [{
   name: 'gear_pair_iso6336', domain: 'machine_elements', fidelity: 'L0', fidelity_meaning: 'screening, closed-form ISO 6336',
-  summary: 'Re-rate an existing spur or helical gear pair for pitting (ISO 6336-2).', method: 'ISO 6336-1:2019 Method B',
+  summary: 'Re-rate an existing spur or helical gear pair for pitting (ISO 6336-2) and, when a bending allowable is given, tooth-root bending (ISO 6336-3), showing every factor, so an engineer can compare it with their own tool.', method: 'ISO 6336-1:2019 Method B',
   benchmarks: [{ id: 'iso-tr-6336-30-example-1' }],
-  limitations: ['K_Hβ is an input (not yet computed from shaft deflection)', 'pitting only: tooth-root bending of this pair not in this solver'],
+  limitations: ['K_Hβ is an input (not yet computed from shaft deflection)', 'bending (when sigma_Flim1 is given) is ISO 6336-3 composed from the same loads; its S_F is not the printed value of ISO/TR 6336-30 Annex A'],
   schema: { mn: { type: 'number', unit: 'mm', required: true }, z1: { type: 'integer', required: true }, z2: { type: 'integer', required: true },
     b: { type: 'number', unit: 'mm', required: true }, torque_1_nm: { type: 'number', unit: 'N·m', required: true },
     n1_rpm: { type: 'number', unit: 'rpm', required: true }, K_Hbeta: { type: 'number', required: true },
-    sigma_Hlim1: { type: 'number', unit: 'MPa', required: true }, alpha_n_deg: { type: 'number', default: 20 } },
+    sigma_Hlim1: { type: 'number', unit: 'MPa', required: true }, alpha_n_deg: { type: 'number', default: 20 },
+    sigma_Flim1: { type: 'number', unit: 'MPa' }, Y_NT1: { type: 'number', default: 1 }, S_Fmin: { type: 'number', default: 1 } },
   example: { mn: 8, z1: 17, z2: 103, b: 100 } }] };
 const server = createServer((req, res) => {
   if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'content-type', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS' }); return res.end(); }
@@ -40,7 +42,11 @@ const server = createServer((req, res) => {
       calls.gear.push(j);
       return send(res, 200, { ok: true, solver_version: '0.44.0', method: 'ISO 6336-1:2019 Method B', fidelity: 'L0',
         outputs: { loads: { F_t: 127352.0, v: 2.664 }, contact: { sigma_H1: 1301.35, S_H1: 1.02853, S_H2: 1.08696 },
-          factors: { Z_H: 2.39533, K_v: 1.003 }, warnings: [] },
+          factors: { Z_H: 2.39533, K_v: 1.003 }, warnings: [],
+          bending: { sigma_Flim1_MPa: 500, Y_eps: 0.72, Y_beta: 0.75, K: 1.168,
+            pinion: { z_used: 19, Y_F: 2.9, Y_S: 1.63, sigma_F0_MPa: 1180.2, sigma_F_MPa: 1378.5, sigma_FP_MPa: 1000, S_F: 2.0721 },
+            wheel: { z_used: 115, Y_F: 2.2, Y_S: 1.7, sigma_F0_MPa: 780.1, sigma_F_MPa: 911.0, sigma_FP_MPa: 1000, S_F: 2.3078 },
+            S_Fmin: 1.0, ok: true } },
         checks: [{ name: 'S_H1', value: 1.02853, limit: 1.0, pass: true }],
         warnings: [], not_checked: ['shaft deflection'] });
     }
@@ -88,15 +94,16 @@ await simTab();
 await clickTool('Gear Rating ISO 6336');
 await page.waitForSelector('#calcdlg');
 await page.waitForSelector('#calc_mn', { timeout: 15000 });
-for (const [id, v] of [['mn', '8'], ['z1', '17'], ['z2', '103'], ['b', '100'], ['torque_1_nm', '9000'], ['n1_rpm', '360'], ['K_Hbeta', '1.16'], ['sigma_Hlim1', '1500']]) await page.locator('#calc_' + id).fill(v);
+for (const [id, v] of [['mn', '8'], ['z1', '17'], ['z2', '103'], ['b', '100'], ['torque_1_nm', '9000'], ['n1_rpm', '360'], ['K_Hbeta', '1.16'], ['sigma_Hlim1', '1500'], ['sigma_Flim1', '500']]) await page.locator('#calc_' + id).fill(v);
 await page.getByRole('button', { name: 'Solve' }).click();
 await page.waitForSelector('#gearSf', { timeout: 20000 });
 const gear = await page.evaluate(() => ({ sf: document.querySelector('#gearSf').textContent.replace(/\s+/g, ' '), limits: (document.querySelector('#gearLimits') || {}).textContent || '', all: document.querySelector('#calcdlg').textContent.replace(/\s+/g, ' ') }));
-check('Gear Rating posts the pair\'s sizes to gear_pair_iso6336', calls.gear.length === 1 && calls.gear[0].mn === 8 && calls.gear[0].z1 === 17 && calls.gear[0].K_Hbeta === 1.16, JSON.stringify(calls.gear));
+check('Gear Rating posts the pair\'s sizes to gear_pair_iso6336', calls.gear.length === 1 && calls.gear[0].mn === 8 && calls.gear[0].z1 === 17 && calls.gear[0].K_Hbeta === 1.16 && calls.gear[0].sigma_Flim1 === 500, JSON.stringify(calls.gear));
 check('SF contact is named for pinion and wheel with the solver numbers', /SF contact, pinion \(S_H1\): 1\.029/.test(gear.sf) && /SF contact, wheel \(S_H2\): 1\.087/.test(gear.sf), gear.sf);
-check('bending is reported as outside this solver, not invented', /SF bending: not returned by the solver/.test(gear.sf) && /pitting only/.test(gear.sf), gear.sf);
+check('bending is named with the solver numbers when it is returned', /SF bending, pinion \(S_F\): 2\.072/.test(gear.sf) && /SF bending, wheel \(S_F\): 2\.308/.test(gear.sf), gear.sf);
+check('the bending path is the solver\u2019s, not invented', /bending\.pinion\.S_F/.test(gear.all), gear.all.slice(0, 300));
 check('the source and fidelity L0 are shown with them', /ISO 6336/.test(gear.sf) && /fidelity L0/.test(gear.sf), gear.sf);
-check('the solver limitations are shown', /tooth-root bending/.test(gear.limits), gear.limits);
+check('the solver limitations are shown', /ISO\/TR 6336-30 Annex A/.test(gear.limits), gear.limits);
 check('nested outputs are shown with their path', /contact\.S_H1/.test(gear.all) && /loads\.F t/.test(gear.all), gear.all.slice(0, 300));
 await page.screenshot({ path: 'docs/s26-gear-rating-1366x768.png' });
 await page.setViewportSize({ width: 1280, height: 800 });
