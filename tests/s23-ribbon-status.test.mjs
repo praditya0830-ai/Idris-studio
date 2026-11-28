@@ -51,30 +51,33 @@ const ok = (c, m) => { if (!c) throw new Error(m || 'expected true'); };
 const tool = (n) => all.find((t) => t.n === n);
 const grey = () => all.filter((t) => t.st !== 'on').map((t) => t.n).sort();
 
-check('the ribbon holds 144 tools, 142 runnable and 2 grey (the count the DOM shows)', () => {
-  ok(all.length === 144, 'tool count is ' + all.length);
-  ok(grey().length === 2, 'grey: ' + grey().join(', '));
+check('the ribbon holds 145 tools, 142 runnable and 3 grey (the count the DOM shows)', () => {
+  ok(all.length === 145, 'tool count is ' + all.length);
+  ok(grey().length === 3, 'grey: ' + grey().join(', '));
   ok(all.filter((t) => t.st === 'on').length === 142, 'runnable: ' + all.filter((t) => t.st === 'on').length);
 });
 
-check('the only grey tools are Topology Optimisation and Drop Test', () => {
-  ok(grey().join('|') === 'Drop Test|Topology Optimisation', 'grey are: ' + grey().join(', '));
+check('the three grey tools are Thermal (3D), Topology Optimisation and Drop Test', () => {
+  ok(grey().join('|') === 'Drop Test|Thermal (3D)|Topology Optimisation', 'grey are: ' + grey().join(', '));
 });
 
-check('both grey tools have a solver `planned` id for the popover to quote', () => {
+check('a grey tool says why in the solver\u2019s or the build\u2019s own words', () => {
   const a = html.indexOf('const SOLVER_PLANNED = {'), b = html.indexOf('};', a);
   const map = html.slice(a, b);
-  for (const t of all.filter((x) => x.st !== 'on')) {
+  for (const t of all.filter((x) => x.st !== 'on' && /drop|topo/.test(x.ic))) {
     ok(new RegExp('\\b' + t.ic + ':').test(map), `${t.n} (icon ${t.ic}) has no SOLVER_PLANNED entry: ` + map);
   }
   ok(/topology_simp_3d/.test(map) && /drop_test/.test(map), 'the solver ids are not the planned ones');
+  /* the FEA-worker sentence is the one the build gives for the three tools it cannot run */
+  ok(/const FEA_WHY = 'needs the FEA worker \(CalculiX\), not deployed yet'/.test(html), 'the FEA worker reason is not in the page word for word');
+  ok(/if \(t\.why\) return t\.why/.test(html), 'ribWhy must use a tool\u2019s own reason first');
 });
 
 check('the 12 tools that used to be mk1 / gearbox / not-built now run, each with its own action', () => {
   const want = {
     'Insert Component': 'asmInsert', 'Move / Rotate Component': 'asmMove', 'Standard Parts': 'asmBolt', 'Auto Assembly': 'asmAuto',
     'Interference Detection': 'interf', 'Design for Manufacturing': 'dfmPart', 'Thickness Analysis': 'dfmWall',
-    Calculators: 'calculators', Buckling: 'buckling', 'Pipe Flow': 'pipeFlow',
+    Calculators: 'calculators', Buckling: 'buckling', 'Pipe Flow': 'pipeFlow', Thermal: 'thermalAny',
   };
   for (const [n, act] of Object.entries(want)) {
     const t = tool(n);
@@ -84,6 +87,8 @@ check('the 12 tools that used to be mk1 / gearbox / not-built now run, each with
   }
   ok(tool('Topology Optimisation').st !== 'on', 'Topology Optimisation must stay grey');
   ok(tool('Drop Test').st !== 'on', 'Drop Test must stay grey');
+  ok(tool('Thermal (3D)').st !== 'on', 'Thermal (3D) must stay grey');
+  ok(tool('Thermal').act === 'thermalAny', 'Thermal must route the part/gearbox thermal door');
 });
 
 check('every runnable tool has an action, and every action has a dispatcher in the page', () => {

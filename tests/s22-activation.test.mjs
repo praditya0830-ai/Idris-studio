@@ -71,7 +71,7 @@ const tool = (n) => RIBBON.flatMap((r) => r[3]).flatMap((g) => g[1]).find((t) =>
 
 console.log('\nBatch A/B/C · the ribbon');
 
-for (const [name, act] of [['Gear Rating ISO 6336', 'gearCalc'], ['Thermal', 'thermCalc'], ['Parameters', 'paramTool'],
+for (const [name, act] of [['Gear Rating ISO 6336', 'gearCalc'], ['Thermal', 'thermalAny'], ['Parameters', 'paramTool'],
   ['Configurations', 'configTool'], ['Import STEP', 'impStep'], ['Dimensions & Notes', 'dwgNotes'], ['Export PDF / DXF', 'expPdf']]) {
   check(`${name} is an ordinary active tool that routes to ${act}`, () => {
     const t = tool(name);
