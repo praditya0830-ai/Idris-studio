@@ -12330,8 +12330,9 @@ function feaContour(out) {
   viewer.setField({ positions: P, indices: Uint32Array.from(out.surf.indices), displacement: D }); const hi = out.p995 || out.vmax || 1; viewer.setFieldScalar(out.vm, 0, hi, false); viewer.showField(true);
   const lg = $('#legend'); lg.hidden = false; lg.innerHTML = '';
   const stops = Array.from({ length: 11 }, (_, i) => turboJS(i / 10)).reverse(), ticks = Array.from({ length: 6 }, (_, i) => hi - hi * i / 5);
-  lg.append(h('div', { class: 'lg-t' }, 'von Mises (MPa)'), h('div', { class: 'lg-b' }, h('div', { class: 'lg-bar', style: `background:linear-gradient(${stops.join(',')})` }), h('div', { class: 'lg-ticks' }, ticks.map((t, i) => h('span', null, (i === 0 && out.p995 ? '≥ ' : '') + f(t, 1))))),
-    out.p995 ? h('div', { class: 'lg-s' }, L('Scale top = 99.5th percentile', 'Puncak skala = persentil 99,5')) : null);
+  lg.append(h('div', { class: 'lg-t' }, 'von Mises (MPa)'), h('div', { class: 'lg-b' }, h('div', { class: 'lg-bar', style: `background:linear-gradient(${stops.join(',')})` }), h('div', { class: 'lg-ticks' }, ticks.map((t, i) => h('span', null, (i === 0 && out.p995 ? '≥ ' : '') + f(t, 1))))));
+  /* append(null) would print the word "null" under the bar, so the optional note is appended only when it exists */
+  if (out.p995) lg.append(h('div', { class: 'lg-s' }, L('Scale top = 99.5th percentile', 'Puncak skala = persentil 99,5')));
 }
 function feaHideContour() { viewer.showField(false); const lg = $('#legend'); if (lg) lg.hidden = true; }
 async function feaGo() {
