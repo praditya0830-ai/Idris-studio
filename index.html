@@ -13463,10 +13463,21 @@ function renderJob() {
   const vp = $('#viewport'); let box = $('#jobPanel'); const job = designJob;
   if (!job) { if (box) box.remove(); return; }
   if (!box) { box = h('div', { id: 'jobPanel', class: 'job-panel', role: 'region', 'aria-label': L('Design job', 'Job desain') }); vp.append(box); }
+/** The estimate before a design is a class and a range, never a limit (Arya's rules, 29 Nov 2026).
+ *  The design is not cut at the estimate: it is information the engineer can read and keep working through. */
+function estText(est) {
+  if (!est) return '';
+  const lo = est.minutes_low != null ? est.minutes_low : (est.estimate_s != null ? est.estimate_s / 60 : null);
+  if (lo == null) return '';
+  const hi = est.minutes_high != null ? est.minutes_high : lo;
+  const range = lo === hi ? f(lo, 0) : `${f(lo, 0)}-${f(hi, 0)}`;
+  return L(`estimate ~${range} min, not a limit`, `perkiraan ~${range} menit, bukan batas`);
+}
+
   box.innerHTML = '';
   const last = {}; job.events.forEach((e) => { if (+e.round === job.round || e.step === 'plan') last[e.step] = e; });
   const head = h('div', { class: 'job-h' }, h('b', null, job.status === 'running' ? L('IDRIS is designing', 'IDRIS sedang mendesain') : job.status === 'done' ? L('Design job finished', 'Job desain selesai') : L('Design job stopped', 'Job desain berhenti')),
-    h('span', null, [job.round ? L(`round ${job.round}`, `ronde ${job.round}`) : '', job.elapsed != null ? `${f(job.elapsed, 0)} s` : '', job.estimate && job.estimate.estimate_s && job.status === 'running' ? L(`estimate ${f(job.estimate.estimate_s / 60, 0)} min`, `perkiraan ${f(job.estimate.estimate_s / 60, 0)} menit`) : ''].filter(Boolean).join(' · ')),
+    h('span', null, [job.round ? L(`round ${job.round}`, `ronde ${job.round}`) : '', job.elapsed != null ? `${f(job.elapsed, 0)} s` : '', job.estimate && job.status === 'running' ? estText(job.estimate) : ''].filter(Boolean).join(' · ')),
     h('button', { class: 'chip', onclick: () => { if (job.status === 'running') { job.status = 'failed'; job.error = L('Stopped watching (the job may still run on the server).', 'Berhenti memantau (job mungkin masih jalan di server).'); } else { designJob = null; } renderJob(); } }, job.status === 'running' ? L('Stop watching', 'Berhenti pantau') : L('Close', 'Tutup')));
   box.append(head, h('ol', { class: 'job-tl' }, JOB_STEPS.map(([k, lab]) => { const e = last[k]; return h('li', { class: statusDot(e && e.status), title: e ? `${e.message || ''}${e.source ? ' · ' + e.source : ''}` : L('not reached yet', 'belum dicapai') }, lab); })));
   if (job.stepNow) box.append(h('p', { class: 'job-now' }, job.stepNow + '…'));
@@ -15026,8 +15037,8 @@ function renderAsm() {
   const plan = a.plan;
   if (plan && a.stage === 'confirm') {
     const parts = plan.parts || [], est = a.estimate || {};
-    box.append(h('p', null, L(`${parts.length} parts: ${est.parts_to_design ?? '?'} to design${est.standard_parts != null ? `, ${est.standard_parts} standard from the library` : ''}. Estimated time: about ${(est.estimate_s ?? est.eta_s) ? f((est.estimate_s ?? est.eta_s) / 60, 0) : '?'} min. You can keep working; each part shows as it finishes.`,
-      `${parts.length} part: ${est.parts_to_design ?? '?'} didesain${est.standard_parts != null ? `, ${est.standard_parts} standar dari library` : ''}. Perkiraan waktu: sekitar ${(est.estimate_s ?? est.eta_s) ? f((est.estimate_s ?? est.eta_s) / 60, 0) : '?'} menit. Kamu tetap bisa bekerja; tiap part muncul saat selesai.`)));
+    box.append(h('p', null, L(`${parts.length} parts: ${est.parts_to_design ?? '?'} to design${est.standard_parts != null ? `, ${est.standard_parts} standard from the library` : ''}. Estimated time: about ${est.minutes_low != null ? (est.minutes_low === est.minutes_high ? f(est.minutes_low, 0) : `${f(est.minutes_low, 0)}-${f(est.minutes_high, 0)}`) : ((est.estimate_s ?? est.eta_s) ? f((est.estimate_s ?? est.eta_s) / 60, 0) : '?')} min, and not a limit: the parts are built one at a time until they are right. You can keep working; each part shows as it finishes.`,
+      `${parts.length} part: ${est.parts_to_design ?? '?'} didesain${est.standard_parts != null ? `, ${est.standard_parts} standar dari library` : ''}. Perkiraan waktu: sekitar ${est.minutes_low != null ? (est.minutes_low === est.minutes_high ? f(est.minutes_low, 0) : `${f(est.minutes_low, 0)}-${f(est.minutes_high, 0)}`) : ((est.estimate_s ?? est.eta_s) ? f((est.estimate_s ?? est.eta_s) / 60, 0) : '?')} menit, dan itu bukan batas: part dibangun satu per satu sampai benar. Kamu tetap bisa bekerja; tiap part muncul saat selesai.`)));
     box.append(h('table', { class: 'grid' }, h('thead', null, h('tr', null, ...[L('Part', 'Part'), L('Qty', 'Jml'), L('Role', 'Fungsi')].map((t) => h('th', null, t)))),
       h('tbody', null, parts.map((pt) => h('tr', null, h('td', { style: 'text-align:left' }, String(pt.name), pt.standard ? h('em', { class: 'badge ok', style: 'margin-left:4px' }, L('standard', 'standar')) : null), h('td', null, String(pt.qty ?? 1)), h('td', { style: 'text-align:left' }, String(pt.role || '')))))));
     if ((plan.interfaces || []).length) box.append(h('details', { class: 'gen-code', open: true }, h('summary', null, L('Sizes where parts meet (fixed once for both sides)', 'Ukuran sambungan (ditetapkan sekali untuk kedua sisi)')),
