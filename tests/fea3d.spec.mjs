@@ -34,7 +34,6 @@ const errors = [];
 let pass = 0; const fails = [];
 const check = async (name, fn) => { try { await fn(); pass++; console.log('  ok   ' + name); } catch (e) { fails.push([name, e]); console.log('  FAIL ' + name + '\n       ' + (e && e.message)); } };
 const ok = (c, what) => { if (!c) throw new Error(what); };
-const panelText = () => page.evaluate(() => document.querySelector('#fea3dBody').innerText);
 
 const browser = await chromium.launch({ args: ['--no-sandbox', '--disable-gpu', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
 const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
@@ -42,6 +41,25 @@ const page = await ctx.newPage();
 page.setDefaultTimeout(60000);
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
 page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push('console: ' + m.text().slice(0, 180)); });
+
+/* Read the panel as rendered: innerText drops collapsed <details> (the benchmark tables live there) and
+ * applies text-transform, so walk the text nodes and normalise the whitespace instead. */
+const PANEL_TEXT = `(() => {
+  const out = [];
+  const walk = (n) => { for (const c of n.childNodes) {
+    if (c.nodeType === 3) out.push(c.nodeValue);
+    else if (c.nodeType === 1) { if (/^(DIV|P|LI|TR|BR|SUMMARY|TD|TH|H1|H2|H3|B|SPAN|LABEL)$/.test(c.tagName)) out.push(' '); walk(c); out.push(' '); }
+  } };
+  walk(document.querySelector('#fea3dBody'));
+  return out.join('').replace(/\\s+/g, ' ').trim();
+})()`;
+const panelText = () => page.evaluate(PANEL_TEXT);
+/* the dock is 300 px tall, so the cards land below the fold: scroll the panel to them for the shot. The contour
+ * itself is not visible here — this page has no variant model in the viewer for the field to sit on. */
+const showResults = async () => {
+  await page.evaluate(() => { const b = document.querySelector('#fea3dBody'); b.scrollTop = b.scrollHeight; });
+  await page.waitForTimeout(400);
+};
 
 await page.route('**/fea3d/**', (route) => {
   const u = route.request().url();
@@ -68,6 +86,18 @@ await page.evaluate(() => {
   I.state.stl[I.state.runId + ':0'] = { mode: 'assembly', parts: [{ name: 'Box 60×40×20', buf: b }] };
   document.querySelector('[data-dtab="fea3d"]').click();
 });
+
+/* The app hides the results dock while no design run is open (syncGearboxPanels) and re-hides it on later
+ * renders; this page has no design run. So the spec opens the dock and collapses the two side panes with the
+ * page's own classes (what the edge toggles do). That is layout only: every number below still comes from the
+ * worker fixtures and the real panel. */
+await page.waitForSelector('#f3goStat', { state: 'attached', timeout: 30000 });
+await page.evaluate(() => {
+  const c = document.querySelector('#center');
+  const open = () => { if (c.classList.contains('dock-hidden') || c.classList.contains('dock-closed')) c.classList.remove('dock-hidden', 'dock-closed'); };
+  open(); new MutationObserver(open).observe(c, { attributes: true, attributeFilter: ['class'] });
+  document.body.classList.add('hide-tree', 'hide-chat');
+});
 await page.waitForSelector('#f3goStat', { timeout: 30000 });
 
 await check('the panel names the worker and the binaries behind it', async () => {
@@ -83,32 +113,36 @@ await check('both analyses are offered, with their benchmark gate results', asyn
   ok(!(await page.locator('#f3goTherm').isDisabled()), 'Thermal is disabled');
   const t = await panelText();
   ok(/validated/.test(t), 'no validated badge');
+  ok(/Benchmarks behind this badge \(3\/3 passed\)/.test(t), 'static gate count');
   ok(/cantilever_tip_deflection/.test(t) && /nafems_le10/.test(t), 'static benchmarks missing');
+  ok(/Benchmarks behind this badge \(5\/5 passed\)/.test(t), 'thermal gate count');
   ok(/wall_two_films/.test(t) && /fin_rod_tip_temperature/.test(t), 'thermal benchmarks missing');
   ok(/pass/.test(t), 'no gate verdict');
 });
 
 await check('a static solve prints the worker’s own numbers', async () => {
   await page.click('#f3goStat');
-  await page.waitForFunction(() => /1\.44/.test(document.querySelector('#fea3dBody').innerText), null, { timeout: 30000 });
-  const t = (await panelText()).replace(/\n/g, ' ');
+  await page.waitForFunction((src) => /Max von Mises/.test(eval(src)), PANEL_TEXT, { timeout: 30000 });
+  const t = await panelText();
   ok(/Max von Mises 1\.44 MPa/.test(t), 'max von Mises');
-  ok(/Max displacement 0\.000283 mm/.test(t), 'displacement, not a rounded zero: ' + t.slice(0, 300));
-  ok(/Safety factor 162\.9/.test(t), 'safety factor');
-  ok(/error 0\.000 % pass/.test(t), 'equilibrium');
+  ok(/Max displacement 0\.000283 mm/.test(t), 'displacement, not a rounded zero');
+  ok(/Safety factor 162\.99/.test(t), 'safety factor');
+  ok(/Equilibrium: reactions vs load, error 0\.000 % pass/.test(t), 'equilibrium');
   ok(/2041 C3D10 elements at 5\.00 mm/.test(t), 'mesh line');
   ok(/does not cover/.test(t) && /fatigue/.test(t) && /contact/.test(t), 'limitations list');
+  await showResults();
   await page.screenshot({ path: OUT + '/s30-fea3d-static-1366.png' });
 });
 
 await check('a thermal solve prints its own numbers', async () => {
   await page.click('#f3goTherm');
-  await page.waitForFunction(() => /79\.2|79\.3/.test(document.querySelector('#fea3dBody').innerText), null, { timeout: 30000 });
-  const t = (await panelText()).replace(/\n/g, ' ');
+  await page.waitForFunction((src) => /Hot spot/.test(eval(src)), PANEL_TEXT, { timeout: 30000 });
+  const t = await panelText();
   ok(/Hot spot 80\.0 °C/.test(t), 'hot spot');
-  ok(/Cold spot 79\.2/.test(t), 'cold spot');
-  ok(/ΔT 0\.7/.test(t), 'delta T');
-  ok(/Energy balance/.test(t) && /pass/.test(t), 'energy balance');
+  ok(/Cold spot 79\.3 °C/.test(t), 'cold spot');
+  ok(/ΔT 0\.7 °C/.test(t), 'delta T');
+  ok(/Energy balance: error 0\.000 % pass/.test(t), 'energy balance');
+  await showResults();
   await page.screenshot({ path: OUT + '/s30-fea3d-thermal-1366.png' });
 });
 
