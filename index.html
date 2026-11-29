@@ -17420,7 +17420,8 @@ function f3results() {
   const stat = out.analysis === 'static_linear';
   const cards = stat ? [
     f3card('Max von Mises', f(out.max_von_mises_mpa, 2), 'MPa'),
-    f3card('Max displacement', f(out.max_disp_mm, 3), 'mm'),
+    /* a stiff 60 mm steel box moves 0.000283 mm; at three decimals that reads as a suspicious 0.000, so small values keep three significant digits */
+    f3card('Max displacement', f(out.max_disp_mm, Math.abs(out.max_disp_mm) < 0.001 ? 6 : Math.abs(out.max_disp_mm) < 0.01 ? 5 : 3), 'mm'),
     out.safety_factor && out.safety_factor.value != null ? f3card('Safety factor', f(out.safety_factor.value, 2), '', out.safety_factor.pass === false) : null,
   ] : [
     f3card('Hot spot', f(out.max_temperature_c, 1), '°C'),
