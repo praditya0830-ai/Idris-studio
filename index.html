@@ -6116,7 +6116,7 @@ function lpProperties() {
       });
       if (sel.note) wrap.append(h('p', { class: 'lphint' }, sel.note));
     } else {
-      wrap.append(lpRow(L('Part', 'Part'), p.name), lpRow(L('Material', 'Material'), (PMAT[p.material] || PMAT.aluminium)[0], L('standard', 'standar')),
+      wrap.append(lpRow(L('Part', 'Part'), p.name), lpRow(L('Material', 'Material'), pmatName(p.material), L('standard', 'standar')),
         lpRow(L('Feature steps', 'Langkah fitur'), p.features.length));
       if (partInfo && partInfo.surface) { wrap.append(lpRow(L('Surface area', 'Luas permukaan'), f(partInfo.area / 100, 2) + ' cm²'), lpRow(L('Size', 'Ukuran'), partInfo.size.map((x) => f(x, 1)).join(' × ') + ' mm'));
         wrap.append(h('p', { class: 'lphint' }, L('A surface body has no volume or mass until you Thicken it (Surface → Thicken).', 'Body surface belum punya volume atau massa sampai ditebalkan (Surface → Thicken).'))); }
@@ -6687,6 +6687,16 @@ function kernel() {
 const PART_KEY = 'idris-part';
 const SW_AT = new WeakMap();
 const PMAT = { aluminium: ['Aluminium 6061-T6', 2.70], steel: ['Structural steel S235', 7.85], stainless: ['Stainless 304 (annealed)', 8.00], titanium: ['Titanium Ti-6Al-4V', 4.43], brass: ['Brass CW614N', 8.47], pla: ['PLA (FDM, 100 % infill)', 1.24], abs: ['ABS (FDM, 100 % infill)', 1.05], nylon: ['Nylon PA12 (SLS/FDM)', 1.01] };   /* v67: = solver table v0.39 */
+/* Rule 3 / review item B: a grade the engine knows by its standard name maps to its density family, so the name
+   shown is the grade the engineer wrote. A material neither table knows is shown as unknown - never as S235 or
+   aluminium - and its mass stays empty instead of being computed with another material's density. */
+const PMAT_ALIAS = { 'X5CrNi18-10': 'stainless', '1.4301': 'stainless', 'AISI 304': 'stainless', '304': 'stainless', '42CrMo4': 'steel', '1.7225': 'steel', 'AISI 4140': 'steel', '4140': 'steel', 'AlMgSi1 F31': 'aluminium', 'EN AW-6082 T6': 'aluminium', '6082': 'aluminium', 'S235JRG1': 'steel', 'S235JR': 'steel', 'S355J0': 'steel', 'S355J2': 'steel' };
+const PMAT_ALIAS_SRC = { 'X5CrNi18-10': 'EN 10088-1 / EN 10027-2: 1.4301 (AISI 304)', '1.4301': 'EN 10088-1 / EN 10027-2: X5CrNi18-10 (AISI 304)', '42CrMo4': 'EN 10083-3 / EN 10027-2: 1.7225 (AISI 4140)', '1.7225': 'EN 10083-3 / EN 10027-2: 42CrMo4 (AISI 4140)', 'AlMgSi1 F31': 'EN 573-3 / EN 515: EN AW-6082 T6 (temper F31 = T6)', 'EN AW-6082 T6': 'EN 573-3 / EN 515: AlMgSi1 F31', 'S235JRG1': 'EN 10025-2 S235JR with a guaranteed impact test', 'S235JR': 'EN 10025-2', 'S355J0': 'EN 10025-2 (355 MPa minimum yield; S235 values are not used)', 'S355J2': 'EN 10025-2' };
+function pmatKey(name) { const k = String(name == null ? '' : name); if (PMAT[k]) return k; const a = PMAT_ALIAS[k]; return a && PMAT[a] ? a : null; }
+function pmatName(name) { const k = pmatKey(name); if (k) return name && name !== k ? `${name} (${PMAT[k][0]})` : PMAT[k][0]; return name ? L(`unknown material (${name})`, `material tidak dikenal (${name})`) : L('no material', 'tanpa material'); }
+function pmatRho(name) { const k = pmatKey(name); return k ? PMAT[k][1] : null; }
+function pmatSrc(name) { if (PMAT_ALIAS_SRC[name]) return PMAT_ALIAS_SRC[name]; const k = pmatKey(name); return (k && PMAT_SRC && PMAT_SRC[k]) || null; }
+function pmatOptions() { return [...Object.entries(PMAT).map(([k, [n, rho]]) => [k, `${n} · ${rho} g/cm³`]), ...Object.entries(PMAT_ALIAS).map(([k]) => [k, `${k} · ${PMAT[PMAT_ALIAS[k]][0]} density · ${PMAT[PMAT_ALIAS[k]][1]} g/cm³`])]; }
 /* ISO 261 coarse threads → common tap-drill sizes (ISO 2306) */
 const TAP = { M3: 2.5, M4: 3.3, M5: 4.2, M6: 5.0, M8: 6.8, M10: 8.5, M12: 10.2, M16: 14.0 };
 let partSel = null, partArm = null, partBusy = false, partInfo = null, partSeq = 0;
@@ -8372,11 +8382,11 @@ async function rebuildPart(fit) {
       if (cam) { [viewer.yaw, viewer.pitch, viewer.dist, viewer.target] = cam; viewer.dirty = true; }
       $('#vempty').classList.add('hide'); }
     else { viewer.clear(); $('#vempty').classList.remove('hide'); }
-    partInfo = out.body ? (() => { const R = out.R, more = out.bodies || [], vol = R.measureVolume(out.body) + more.reduce((a, x) => a + R.measureVolume(x), 0), area = R.measureArea(out.body) + more.reduce((a, x) => a + R.measureArea(x), 0), bl = [out.body, ...more].map((x) => x.boundingBox.bounds), b = [bl[0][0].map((v, i) => Math.min(v, ...bl.map((q2) => q2[0][i]))), bl[0][1].map((v, i) => Math.max(v, ...bl.map((q2) => q2[1][i])))], mat = PMAT[state.part.material] || PMAT.aluminium;
+    partInfo = out.body ? (() => { const R = out.R, more = out.bodies || [], vol = R.measureVolume(out.body) + more.reduce((a, x) => a + R.measureVolume(x), 0), area = R.measureArea(out.body) + more.reduce((a, x) => a + R.measureArea(x), 0), bl = [out.body, ...more].map((x) => x.boundingBox.bounds), b = [bl[0][0].map((v, i) => Math.min(v, ...bl.map((q2) => q2[0][i]))), bl[0][1].map((v, i) => Math.max(v, ...bl.map((q2) => q2[1][i])))], mat = pmatKey(state.part.material) ? [pmatName(state.part.material), pmatRho(state.part.material)] : [pmatName(state.part.material), null];
       /* P1d: a welded frame is steel, so its kernel mass uses 7.85 kg/dm³ and carries the simplified-section label */
       const weld = weldSectionSummary(state.part.features), rho = weld ? 7.85 : mat[1];
       return { vol, area, size: [0, 1, 2].map((k) => b[1][k] - b[0][k]), mass: vol / 1000 * rho, rho, weld, mat, sheet: out.sheet || null }; })()
-      : (out.surfs && out.surfs.length ? (() => { const R = out.R, area = out.surfs.reduce((a, x) => a + R.measureArea(x), 0), b = out.surfs[0].boundingBox.bounds, mat = PMAT[state.part.material] || PMAT.aluminium;
+      : (out.surfs && out.surfs.length ? (() => { const R = out.R, area = out.surfs.reduce((a, x) => a + R.measureArea(x), 0), b = out.surfs[0].boundingBox.bounds, mat = pmatKey(state.part.material) ? [pmatName(state.part.material), pmatRho(state.part.material)] : [pmatName(state.part.material), null];
         /* a surface has an area, not a volume: reporting 0 cm3 and 0 g would be numbers that are not true */
         return { surface: true, area, size: [0, 1, 2].map((k) => b[1][k] - b[0][k]), vol: null, mass: null, rho: mat[1], mat, sheet: null }; })() : null);
   } catch (e) {
@@ -10320,8 +10330,8 @@ function renderPartCad() {
       pform(fsel.type, edit, () => { fsel.p = { ...edit }; if (narrow()) setChat(false); setLpTab('tree'); rebuildPart(); }, L('Update & rebuild', 'Perbarui & bangun ulang'), () => { partSel = null; renderCad(); setLpTab('tree'); }));
   } else if (partSel === 'mass') {
     /* S11-B3: Mass Properties has its own panel: kernel volume and area, mass = volume × density, and where the density comes from. */
-    const mat = PMAT[state.part.material] || PMAT.aluminium;
-    const src = (typeof PMAT_SRC !== 'undefined' && PMAT_SRC[state.part.material]) || L('IDRIS material table (typical value, not a certified lot)', 'Tabel material IDRIS (nilai tipikal, bukan sertifikat lot)');
+    const mat = pmatKey(state.part.material) ? [pmatName(state.part.material), pmatRho(state.part.material)] : [pmatName(state.part.material), null];
+    const src = pmatSrc(state.part.material) || L('IDRIS material table (typical value, not a certified lot)', 'Tabel material IDRIS (nilai tipikal, bukan sertifikat lot)');
     pr.append(h('h2', null, h('span', null, L('Mass Properties', 'Properti Massa')), h('span', { class: 'phd' }, h('small', null, 'OpenCascade'))));
     if (I && I.surface) pr.append(kvs([[L('Surface area', 'Luas permukaan'), `${f(I.area / 100, 2)} cm²`],
       [L('Size X × Y × Z', 'Ukuran X × Y × Z'), I.size.map((x) => f(x, 2)).join(' × ') + ' mm']]),
@@ -10330,7 +10340,7 @@ function renderPartCad() {
       [L('Size X × Y × Z', 'Ukuran X × Y × Z'), I.size.map((x) => f(x, 2)).join(' × ') + ' mm'], [L('Density', 'Densitas'), `${I.rho != null ? I.rho : mat[1]} g/cm³ · ${I.rho === 7.85 ? L('steel (structural members)', 'baja (structural member)') : mat[0]}`], [L('Mass', 'Massa'), `${f(I.vol / 1000 * (I.rho != null ? I.rho : mat[1]), 1)} g`]]),
       I.weld ? h('p', { class: 'hint' }, weldMassNote(I.weld)) : document.createTextNode(''),
       h('div', { class: 'pform' }, h('label', null, h('span', null, L('Material (drives the density)', 'Material (menentukan densitas)')),
-        h('select', { onchange: (e) => { state.part.material = e.target.value; rebuildPart(); }, 'aria-label': L('Material', 'Material') }, Object.entries(PMAT).map(([k, [n, rho]]) => h('option', { value: k, selected: k === state.part.material }, `${n} · ${rho} g/cm³`))))),
+        h('select', { onchange: (e) => { state.part.material = e.target.value; rebuildPart(); }, 'aria-label': L('Material', 'Material') }, [{ value: '', label: pmatKey(state.part.material) ? null : pmatName(state.part.material) }, ...pmatOptions().map(([k, label]) => ({ value: k, label }))].map((o) => o.label == null ? null : h('option', { value: o.value, selected: o.value === state.part.material }, o.label))))),
       h('p', { class: 'hint' }, L('Volume and area come from the OpenCascade kernel in this browser. Mass = volume × density. Density source: ', 'Volume dan luas dari kernel OpenCascade di browser ini. Massa = volume × densitas. Sumber densitas: ') + src + '.'));
     else pr.append(para(L('Build a body first.', 'Bangun body dulu.'), 'm'));
   } else if (partSel === 'measure' || cadTab === 'check') {
@@ -10393,7 +10403,7 @@ function syncGearboxPanels() {
         h('div', { class: 'tact' }, h('button', { class: 'chip', onclick: () => partTool('shape') }, L('New part', 'Part baru'))))];
       const pl = loadParts().filter((x) => !part || x.id !== part.id);
       const partKids = pl.length ? pl.map((x) => h('button', { class: 'titem', onclick: () => { savePart(); startPart(JSON.parse(JSON.stringify(x))); }, title: L('Open this part', 'Buka part ini') },
-          h('span', { class: 'two' }, h('span', { class: 'nm' }, x.name), h('span', { class: 'tg' }, `${x.features.length} ${L(x.features.length === 1 ? 'step' : 'steps', 'langkah')} · ${(PMAT[x.material] || PMAT.aluminium)[0]}`))))
+          h('span', { class: 'two' }, h('span', { class: 'nm' }, x.name), h('span', { class: 'tg' }, `${x.features.length} ${L(x.features.length === 1 ? 'step' : 'steps', 'langkah')} · ${pmatName(x.material)}`))))
         : [h('div', { class: 'tempty' }, L('Parts you build are kept here.', 'Part yang kamu buat tersimpan di sini.'))];
       const lists = [tnode('parts', 'box', L('Saved parts', 'Part tersimpan'), partKids, pl.length || null), tnode('saved', 'hist', 'Saved studies', studyTreeKids(), state.studies.length || null)];
       if (part) t.append(...lists);
@@ -10460,7 +10470,7 @@ async function partFromSentence(text) {
   if (state.part) { savePart(); state.part = np; partSel = 0; partArm = null; await rebuildPart(true); }
   else { startPart(np); for (let i = 0; i < 300 && (partBusy || !partInfo); i++) await new Promise((r) => setTimeout(r, 100)); }
   if (prev) say(para(L(`“${prev}” stays in Saved parts (design tree).`, `“${prev}” tetap ada di Part tersimpan (pohon desain).`), 'm'));
-  const I = partInfo, sz = FEAT.shape.label(p), mat = PMAT[state.part.material];
+  const I = partInfo, sz = FEAT.shape.label(p), mat = pmatKey(state.part.material) ? [pmatName(state.part.material), pmatRho(state.part.material)] : null;
   if (!I) return;
   say(h('div', { class: 'tipbox' }, h('div', { class: 'tiph' }, h('span', { class: 'tipk' }, L('Built', 'Dibangun')), h('b', null, sz + ' mm')),
     kvs([[L('Volume', 'Volume'), `${f(I.vol / 1000, 2)} cm³`], [L('Size', 'Ukuran'), I.size.map((x) => f(x, 1)).join(' × ') + ' mm'],
@@ -11114,7 +11124,7 @@ function genChecks0(p, r) {
   if (!rec && g.kind === 'interface') out.push(['warn', L('Strength', 'Kekuatan'), L('Not checked. Safety part.', 'Belum dicek. Bagian keselamatan.')]);
   return out;
 }
-function genMass(p, r) { const m = PMAT[p.material]; return m && r ? r.vol / 1000 * m[1] : null; }
+function genMass(p, r) { const rho = pmatRho(p.material); return rho && r ? r.vol / 1000 * rho : null; }
 function renderGenCad() {
   const p = state.part, g = p.gen, r = genRes, kd = GEN_KIND[g.kind] || GEN_KIND.functional, cr = $('#cadCrumb'); cr.innerHTML = '';
   cr.append(h('b', null, 'IDRIS'), h('span', { class: 'sl' }, '/'), h('span', { class: 'pj' }, p.name), h('span', { class: 'sl' }, '/'), h('b', null, L(kd[0], kd[1])));
@@ -11141,7 +11151,7 @@ function renderGenCad() {
     /* S11-ACE-3: sizes live in the Parameters panel on the right, not mixed into this tree. */
     h('details', { class: 'gen-code' }, h('summary', null, L('Show the CAD code', 'Lihat kode CAD')), h('pre', null, g.code)));
   if (g.kind !== 'styling') lf.append(h('div', { class: 'cmat' }, h('span', null, L('Material', 'Material')),
-    h('select', { onchange: (e) => { p.material = e.target.value; savePart(); renderCad(); }, 'aria-label': L('Material', 'Material') }, Object.entries(PMAT).map(([k, [n, rho]]) => h('option', { value: k, selected: k === p.material }, `${n} · ${rho} g/cm³`))),
+    h('select', { onchange: (e) => { p.material = e.target.value; savePart(); renderCad(); }, 'aria-label': L('Material', 'Material') }, [{ value: '', label: pmatKey(p.material) ? null : pmatName(p.material) }, ...pmatOptions().map(([k, label]) => ({ value: k, label }))].map((o) => o.label == null ? null : h('option', { value: o.value, selected: o.value === p.material }, o.label))),
     r ? h('span', null, L(`Mass ${f(genMass(p, r), 1)} g${g.process === 'fdm' ? ' at 100 % infill (a normal print weighs less)' : ''} — kernel volume × typical density`, `Massa ${f(genMass(p, r), 1)} g${g.process === 'fdm' ? ' pada infill 100 % (cetakan biasa lebih ringan)' : ''} — volume kernel × densitas tipikal`)) : null));
   lf.append(h('div', { class: 'pdoc' }, h('button', { class: 'linkbtn', onclick: () => renamePart() }, L('Rename part', 'Ganti nama part')), ' · ', h('button', { class: 'linkbtn', onclick: () => leavePart() }, L('Close part', 'Tutup part'))));
   /* right: parameters, checks, export */
@@ -11219,7 +11229,7 @@ function genFromAI(cad) {
   if (typeof cad.code !== 'string' || !cad.code.trim()) return say(para(L('The AI sent no CAD code.', 'AI tidak mengirim kode CAD.')));
   genPending = null;
   const kind = GEN_KIND[cad.kind] ? cad.kind : 'functional';
-  const np = { id: Date.now().toString(36) + 'a', name: String(cad.title || 'AI part').slice(0, 60), material: PMAT[cad.material] ? cad.material : 'aluminium', features: [],
+  const np = { id: Date.now().toString(36) + 'a', name: String(cad.title || 'AI part').slice(0, 60), material: cad.material || 'aluminium', features: [],
     gen: { recipe: null, kind, process: cad.process === 'fdm' ? 'fdm' : cad.process || null, code: cad.code, params, read_by: String(cad.read_by || 'AI'), expect: Array.isArray(cad.expect) ? cad.expect : [] } };
   if (state.part) savePart();
   startPart(np);
@@ -12418,7 +12428,7 @@ async function feaExploreGo() {
       row.status = 'solving'; feaExplore.stage = L(`Variant ${i + 1}/${list.length}: FEA`, `Varian ${i + 1}/${list.length}: FEA`); renderCad();
       const s2 = { ...s, supports: s.supports.map((x, k) => ({ ...x, face: sIds[k] })), loads: s.loads.map((x, k) => ({ ...x, face: lIds[k] })) };
       const out = await feaSolve({ ...p, gen: { ...g } }, mesh, s2);
-      Object.assign(row, { status: 'done', sf: out.sf, vmax: out.p995 ?? out.vmax, dmax: out.dmax, mass: PMAT[p.material] ? r.vol / 1000 * PMAT[p.material][1] : null, code: v.code || null, vals });
+      Object.assign(row, { status: 'done', sf: out.sf, vmax: out.p995 ?? out.vmax, dmax: out.dmax, mass: pmatRho(p.material) ? r.vol / 1000 * pmatRho(p.material) : null, code: v.code || null, vals });
     } catch (e) { row.status = 'failed'; row.err = String(e.message || e).slice(0, 160); }
   }
   /* rank: failing the target goes last with its reason; the rest by mass (lighter first) */
@@ -12634,7 +12644,7 @@ feaExploreGo = async function () {
         row.status = 'solving'; feaExplore.stage = L(`Round ${round}, variant ${i + 1}/${list.length}: FEA`, `Putaran ${round}, varian ${i + 1}/${list.length}: FEA`); renderCad();
         const s2 = { ...s, supports: s.supports.map((x, k) => ({ ...x, face: sIds[k] })), loads: s.loads.map((x, k) => ({ ...x, face: lIds[k] })) };
         const out = await feaSolve({ ...p, gen: { ...g } }, mesh, s2);
-        const mass = out.mass != null ? out.mass : PMAT[p.material] ? r.vol / 1e6 * PMAT[p.material][1] : null;
+        const mass = out.mass != null ? out.mass : pmatRho(p.material) ? r.vol / 1e6 * pmatRho(p.material) : null;
         Object.assign(row, { status: 'done', sf: out.sf, vmax: out.p995 ?? out.vmax, dmax: out.dmax, mass, code: v.code || null, vals });
         Object.assign(res, { status: 'checked', min_safety_factor: out.sf, mass_kg: mass, max_displacement_mm: out.dmax });
       } catch (e) { row.status = 'failed'; row.err = String(e.message || e).slice(0, 160); res.reason = row.err; }
@@ -12944,7 +12954,7 @@ const conceptKey = (p, v) => `${p.id}:${v.name}:${v.code.length}:${JSON.stringif
 function conceptNumbers(p, v, r) {
   const g = p.gen, pseudo = { ...p, gen: { ...g, params: v.params, code: v.code, expect: v.expect || [] } };
   let ok = 0, n = 0; try { const cs = genChecks0(pseudo, r); n = cs.length; ok = cs.filter((c) => c[0] === 'ok').length; } catch (e) { /* checks skipped */ }
-  const dens = PMAT[p.material] ? PMAT[p.material][1] : null;
+  const dens = pmatRho(p.material);
   return { vol: r.vol, mass: dens ? r.vol / 1000 * dens : null, size: [0, 1, 2].map((k) => r.bounds[1][k] - r.bounds[0][k]), valid: r.valid, solids: r.solids, ok, n };
 }
 /* S11-ACE-1: concept fixes run one at a time and survive a busy server. The solver allows 12 chat calls a
@@ -13127,7 +13137,7 @@ function conceptCards(p) {
 { const rg = renderGenCad; renderGenCad = function () { rg.apply(this, arguments); const p = state.part, g = p && p.gen, lf = $('#cadLeft'); if (!g || !lf) return;
     const src = lf.querySelector('.gen-src:not(.conc)'); if (!src) return;
     (g.warnings || []).forEach((w) => src.append(h('div', { class: 'warnbox' }, w)));
-    if (PMAT_SRC[p.material]) src.append(para(L('Density: ', 'Densitas: ') + PMAT_SRC[p.material], 'm')); }; }
+    if (pmatSrc(p.material)) src.append(para(L('Density: ', 'Densitas: ') + pmatSrc(p.material), 'm')); }; }
 
 /* ---- v0.34.2: cast iron, with the source of its density */
 PMAT.cast_iron = ['Cast iron (grey, EN-GJL-250)', 7.2];
@@ -13685,7 +13695,7 @@ async function partReport(p) {
        exactly this part; no configuration is null, not an invented "Default" */
     configuration: cfg ? { name: cfg.name, values: cfg.values } : null,
     cad: { title: p.name, process: g.process || null, configuration: cfg ? cfg.name : null, params: (g.params || []).map((q) => ({ k: q.k, label: q.en, value: +q.v, unit: q.unit, source: q.src === 'user' ? 'user' : q.src === 'table' ? 'standard table' : 'default' })) },
-    material: mat ? { name: mat[0], density_kg_m3: mat[1] * 1000, density_source: PMAT_SRC[p.material] || 'IDRIS Studio material table (typical value)' } : p.material,
+    material: mat && mat[1] != null ? { name: mat[0], density_kg_m3: mat[1] * 1000, density_source: pmatSrc(p.material) || 'IDRIS Studio material table (typical value)' } : p.material,
     measurements, checks: p.gen && genRes ? genChecks(p, genRes) : [],
     part_check: last ? { state: fr.state, reason: fr.reason, sf: last.sf, von_mises_p995_mpa: last.p995, von_mises_max_mpa: last.vmax, max_displacement_mm: last.dmax, df: last.df, at: last.at || null, secs: last.secs == null ? null : last.secs, src: last.src || 'POST /part-check', age: feaAgeText(last.at) } : { state: 'none' },
     rank: g.conceptRank && g.conceptRank.status === 'done' ? { ranking: (g.variants || []).filter((v) => v.rank).map((v) => ({ name: v.name, score: v.rank.score, values: { SF: v.fea && v.fea.sf, mass_g: v.kres && v.kres.mass } })) } : null,
@@ -13833,7 +13843,7 @@ function treeFailedCard(p, bad) {
     }
     if (state.part) savePart();
     const part = { id: Date.now().toString(36) + 't', name: String(cad.title || 'Part').slice(0, 60),
-      material: PMAT[cad.material] ? cad.material : 'aluminium',
+      material: cad.material || 'aluminium',
       features: steps,
       tree: { from: 'solver feature recipe', read_by: String(cad.read_by || 'IDRIS feature recipe (validated)'),
         numbers: Array.isArray(cad.numbers) ? cad.numbers : [], missing: Array.isArray(cad.missing) ? cad.missing : [],
@@ -14406,7 +14416,7 @@ function drawingSheet(p, vw, circles = [], ui = false, planes = [], geo = null, 
   const lab = { front: 'Front view', top: 'Top view', left: 'Left view' };
   VN.forEach((v) => { const pl = place[v]; tx(pl.x, pl.y + pl.v.box.h * k + mg(v, 'bottom') + 1.5, lab[v], 2.5, { fill: '#333' }); });
   /* ---- title block (ISO 7200) ---- */
-  const mat = PMAT[p.material], mass = mat ? GS.vol / 1000 * mat[1] : null, today = new Date().toISOString().slice(0, 10);
+  const mat = pmatKey(p.material) ? [pmatName(p.material), pmatRho(p.material)] : [pmatName(p.material), null], mass = pmatRho(p.material) ? GS.vol / 1000 * pmatRho(p.material) : null, today = new Date().toISOString().slice(0, 10);
   const docNo = opt.docNo || 'IDR-' + String(p.id || Date.now().toString(36)).toUpperCase();
   const tbL = (x1, y1, x2, y2, w = LW.thin) => ln(x1, y1, x2, y2, 'TITLE', w);
   const X0 = TB.x, Y0 = TB.y, X1 = TB.x + TB.w, Y1 = TB.y + TB.h;
@@ -15962,7 +15972,7 @@ async function dfmHoles(p) {
 async function dfmPart(focus) {
   const p = state.part; if (!p) return say(para(L('Open a part first.', 'Buka part dulu.'), 'm'));
   const mesh = partMeshOrSay(); if (!mesh) return;
-  const holes = await dfmHoles(p), procSel = h('select', { class: 'visin' }, DFM_PROC.map(([k, lab]) => h('option', { value: k }, lab))), matTxt = (PMAT[p.material] || [p.material])[0];
+  const holes = await dfmHoles(p), procSel = h('select', { class: 'visin' }, DFM_PROC.map(([k, lab]) => h('option', { value: k }, lab))), matTxt = pmatName(p.material);
   procSel.value = focus === 'draft' ? 'cast' : (p.gen && DFM_PROC.some(([k]) => k === p.gen.process) ? p.gen.process : (p.dfmProc || 'cnc'));
   const out = h('div', { class: 'tool-out' });
   const run = async () => { p.dfmProc = procSel.value; savePart(); out.innerHTML = ''; out.append(para(L('Measuring the mesh…', 'Mengukur mesh…'), 'm'));
@@ -16768,7 +16778,7 @@ async function partSection() {
 }
 
 function bomRows() {
-  const mat = (k) => PMAT[k] || PMAT.aluminium;
+  const mat = (k) => (pmatKey(k) ? [pmatName(k), pmatRho(k)] : [pmatName(k), null]);
   const a = state.assy2;
   if (a && a.comps && a.comps.length) {
     const rows = new Map();

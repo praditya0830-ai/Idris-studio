@@ -26,8 +26,13 @@ const src = html.slice(a, b);
 const PMAT = { aluminium: ['Aluminium 6061-T6', 2.70], steel: ['Structural steel S235', 7.85] };
 const f = (n, d = 0) => Number(n).toFixed(d);
 const L = (en) => en;
-const S6 = new Function('PMAT', 'f', 'genRes', 'L',
-  `${src}\nreturn { s6Section, s6Hatch, s6Inside, s6Loops, s6Vec, s6AngleDeg, s6PickArc, s6Oblique, s6Avoid, s6TextRect, drawingSheet };`)(PMAT, f, {}, L);
+// pmatKey/pmatName/pmatRho are the material helpers of the main block (review item B): an unknown material is
+// named as unknown and has no density.
+const pmatKey = (k) => (PMAT[k] ? k : null);
+const pmatName = (k) => (pmatKey(k) ? PMAT[k][0] : (k ? 'unknown material (' + k + ')' : 'no material'));
+const pmatRho = (k) => (pmatKey(k) ? PMAT[k][1] : null);
+const S6 = new Function('PMAT', 'f', 'genRes', 'L', 'pmatRho', 'pmatKey', 'pmatName',
+  `${src}\nreturn { s6Section, s6Hatch, s6Inside, s6Loops, s6Vec, s6AngleDeg, s6PickArc, s6Oblique, s6Avoid, s6TextRect, drawingSheet };`)(PMAT, f, {}, L, pmatRho, pmatKey, pmatName);
 
 const oc = await ocmod({ locateFile: (x) => new URL('../kernel/' + x, import.meta.url).href });
 R.setOC(oc);
