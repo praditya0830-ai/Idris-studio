@@ -609,7 +609,7 @@ body.cad.hide-tree .crail{left:40px}
 .crail .rl{font-size:9.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);text-align:center;padding:6px 0 2px;border-top:1px solid var(--line);margin-top:4px}
 /* checks bar */
 body.cad .cchecks{display:flex;position:absolute;left:0;right:0;bottom:0;z-index:3;flex-wrap:wrap;align-items:center;gap:6px 18px;padding:8px 16px;background:var(--white);border-top:1px solid var(--line);font-size:12px}
-.cchecks>b{font-weight:600} .cchecks ul{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px 18px}
+.cchecks>b{font-weight:600} .cchecks ul{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px 18px;min-width:0;flex:1 1 100%}
 .cchecks li{display:flex;align-items:center;gap:7px;white-space:nowrap} .cchecks li span{color:var(--muted)} .cchecks li b{font-weight:600}
 .cdot{width:8px;height:8px;border-radius:50%;background:var(--dim);flex:none} .cdot.ok{background:var(--ok)} .cdot.warn{background:var(--warn)} .cdot.bad{background:var(--bad)} .cdot.run{background:var(--accent)}
 .cchecks .u{margin-left:auto;font-family:var(--mono);color:var(--muted)}
@@ -1093,6 +1093,11 @@ body.sketching #lppEdit{display:block;height:100%;overflow-y:auto}
 .f3tbl td.n{text-align:right;font-variant-numeric:tabular-nums;color:var(--text)}
 .f3err{border:1px solid var(--warn);border-radius:6px;padding:7px 9px;font-size:11.5px;color:var(--warn)}
 .f3ul{margin:2px 0 0;padding-left:16px;font-size:11px;color:var(--muted)}
+/* the Checks bar sits between the tree and the chat at every width; at 1024 px the chat is 400 px wide and the
+   bar used to run underneath it, which cut the Strength line off the screen */
+body.cad .cchecks{left:calc(var(--treeW,280px) + 24px);right:424px;max-width:none}
+body.cad.hide-tree .cchecks{left:12px}
+body.cad.hide-chat .cchecks{right:12px}
 </style>
 <script>/* apply saved appearance before first paint (full logic: applyAppearance) */
 try{var a=JSON.parse(localStorage.getItem("idris-appearance")||"null")||{},t=a.mode||localStorage.getItem("idris-theme")||"system";
@@ -3113,7 +3118,8 @@ function setBusy(b) {
   ['#cSf', '#cEnv', '#cMat', '#cRpm'].forEach((s) => { $(s).disabled = b || !state.data; });
   $('#cCmp').disabled = b || state.variants.length < 2;
   $('#cStl').disabled = b || state.sel == null || !state.stl[state.runId + ':' + state.sel];
-  $('#cRep').disabled = b || !state.variants.length;
+  /* a part has its own report (kernel measurements, checks, FEA); a gearbox study has the variant report */
+  $('#cRep').disabled = b || !(state.variants.length || state.part);
   $('#cNew').disabled = $('#cDemo').disabled = b;
   void has;
 }
@@ -4596,8 +4602,8 @@ function factorCard(v) {
 
 /* ---- shared solver runner: 404 = solver not deployed; long solves come back as a job to poll */
 class SolverUnavailable extends Error {}
-async function callSolver(endpoint, body, rec) {
-  let r = await fetch(API + endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+async function callSolver(endpoint, body, rec, signal) {
+  let r = await fetch(API + endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
   if (r.status === 404) throw new SolverUnavailable();
   let d = await r.json().catch(() => null);
   if (d && d.solver_version) state.solverVersion = d.solver_version;
@@ -4605,7 +4611,7 @@ async function callSolver(endpoint, body, rec) {
   while (d.status && d.status !== 'done' && d.job_id) {
     rec.stage = d.stage || (d.status === 'queued' ? 'Queued' : 'Solving'); rec.progress = d.progress; renderAnalysis();
     await new Promise((ok) => setTimeout(ok, 2000));
-    r = await fetch(API + endpoint + '/' + encodeURIComponent(d.job_id)); d = await r.json().catch(() => null);
+    r = await fetch(API + endpoint + '/' + encodeURIComponent(d.job_id), { signal }); d = await r.json().catch(() => null);
     if (!r.ok || !d || d.success === false || d.status === 'failed') throw new Error((d && d.error) || 'HTTP ' + r.status);
     if (performance.now() - rec.t0 > 15 * 60000) throw new Error('The analysis took longer than 15 minutes.');
   }
@@ -4723,9 +4729,9 @@ async function runAnalysis(kind, override) {
   const body = analysisBody(kind, v, o);
   if (override && (state.anKind !== kind || state.dtab !== 'fea')) { state.anKind = kind; setDtab('fea'); }
   const rec = anSet(kind, { status: 'running', stage: 'Sending to the engine', t0: performance.now(), opts: o });
-  state.busy = true; setBusy(true); renderAnalysis();
+  state.busy = true; setBusy(true); state.anAbort = new AbortController(); renderAnalysis();
   try {
-    const res = await callSolver(AN[kind].endpoint, body, rec);
+    const res = await callSolver(AN[kind].endpoint, body, rec, state.anAbort.signal);
     rec.stage = 'Downloading results'; renderAnalysis();
     const R0 = viewer.model ? viewer.model.radius : 100;
     if (kind === 'review') {
@@ -4764,9 +4770,13 @@ async function runAnalysis(kind, override) {
     try { rememberAnalysis(kind, rec); } catch (e2) { /* storage is best effort */ }
     try { const tn = analysisTone(kind, rec); Sound.play(tn); tabNotice((tn === 'fail' ? '✗ ' : tn === 'warn' ? '⚠ ' : '✓ ') + AN[kind].label); } catch (e2) { /* decoration */ }
   } catch (e) {
-    if (e instanceof SolverUnavailable) rec.status = 'unavailable';
+    /* the time is kept on every ending: cancelled and failed runs are timed too, so the panel never shows "running"
+       for a request that is over, and the duration of a stopped run is still on record */
+    rec.secs = (performance.now() - rec.t0) / 1000;
+    if (rec.cancelled || (e && e.name === 'AbortError')) { rec.status = 'cancelled'; rec.error = L('Stopped by you', 'Dihentikan olehmu'); }
+    else if (e instanceof SolverUnavailable) rec.status = 'unavailable';
     else { rec.status = 'error'; rec.error = e.message === 'Failed to fetch' ? "Couldn't reach the engine." : e.message; }
-  } finally { state.busy = false; setBusy(false); renderAnalysis(); applyField(); }
+  } finally { state.anAbort = null; state.busy = false; setBusy(false); renderAnalysis(); applyField(); }
 }
 
 /* ---------------------------------------------------------------- IDRIS advisor
@@ -5335,6 +5345,7 @@ function renderAnalysis() {
       return h('li', { class: i < cur ? 'done' : i === cur ? 'act' : 'wait' }, h('span', { class: 'ic' }), s2 + (i === cur && rec.progress != null ? ` · ${Math.round(rec.progress * 100)}%` : '')); })),
       h('div', { class: 'hint2' }, (state.anTimes && state.anTimes[kind] ? L(`Last ${AN[kind].label.toLowerCase()} run took ${fi(state.anTimes[kind])} s. `, `Analisis ${AN[kind].label.toLowerCase()} terakhir butuh ${fi(state.anTimes[kind])} s. `) : '') +
         L(`Elapsed ${mm}:${ss} of the 60 s target.`, `Berjalan ${mm}:${ss} dari target 60 s.`)),
+      h('div', { class: 'gen-var', style: 'margin-top:4px' }, h('button', { class: 'chip', onclick: () => { rec.cancelled = true; if (state.anAbort) state.anAbort.abort(); } }, L('Cancel', 'Batal'))),
       el > 60 ? h('div', { class: 'warnbox' }, h('b', null, L('Over the 60-second target', 'Melewati target 60 detik')),
         h('div', null, L('The engine is slower than it should be — usually the free server waking up or busy. The result will still appear here; you can keep working meanwhile. This time is recorded for the team.',
           'Engine lebih lambat dari seharusnya — biasanya server gratis sedang bangun atau sibuk. Hasilnya tetap akan muncul di sini; kamu bisa lanjut bekerja. Waktu ini dicatat untuk tim.'))) : null],
@@ -5342,6 +5353,9 @@ function renderAnalysis() {
     clearTimeout(state._runTick); state._runTick = setTimeout(() => { if (rec.status === 'running' && state.dtab === 'fea' && anRec() === rec) renderAnalysis(); }, 1000);
   } else if (rec && rec.status === 'unavailable') {
     cards.push(card('Solver not available yet', [para(`The ${AN[kind].label} solver is not deployed on this engine yet (POST ${AN[kind].endpoint}). The panel is ready; it will run as soon as the solver team ships the endpoint.`, 'm')]));
+  } else if (rec && rec.status === 'cancelled') {
+    cards.push(card('Cancelled', [para(L(`Stopped after ${f(rec.secs, 1)} s. Nothing here is used as a result; run it again when you are ready.`, `Dihentikan setelah ${f(rec.secs, 1)} s. Tidak ada yang dipakai sebagai hasil; jalankan lagi saat siap.`), 'm'),
+      h('button', { class: 'chip', onclick: () => runAnalysis(kind) }, L('Run again', 'Jalankan lagi'))]));
   } else if (rec && rec.status === 'error') {
     cards.push(card('Analysis failed', [h('div', { class: 'err' }, rec.error), h('button', { class: 'chip', onclick: () => runAnalysis(kind) }, 'Retry')]));
   } else if (rec && rec.status === 'done') {
@@ -6255,6 +6269,7 @@ function buildReport() {
   ];
 }
 $('#cRep').onclick = () => {
+  if (state.part) return partReport(state.part);
   if (!state.variants.length) return;
   const rep = $('#report'); rep.innerHTML = ''; rep.append(...buildReport().filter(Boolean));
   setTimeout(() => window.print(), 50);
@@ -10236,7 +10251,18 @@ function renderPartCad() {
     h('li', null, h('span', { class: 'cdot ' + (partBusy ? 'run' : bad.length ? 'bad' : I ? 'ok' : ''), 'aria-hidden': 'true' }), h('b', null, L('Model', 'Model')),
       h('span', null, partBusy ? L('rebuilding…', 'membangun ulang…') : bad.length ? L(`${bad.length} feature(s) failed — see the tree`, `${bad.length} fitur gagal — lihat pohon`) : I ? (I.surface ? L(`surface · ${p.features.filter((f) => !f.off).length} features · no volume yet`, `surface · ${p.features.filter((f) => !f.off).length} fitur · belum ada volume`) : L(`solid · ${p.features.filter((f) => !f.off).length} features`, `solid · ${p.features.filter((f) => !f.off).length} fitur`)) : L('empty', 'kosong'))),
     I ? h('li', null, h('span', { class: 'cdot ok', 'aria-hidden': 'true' }), h('b', null, L('Size', 'Ukuran')), h('span', null, I.size.map((x) => f(x, 1)).join(' × ') + ' mm')) : null,
-    h('li', null, h('span', { class: 'cdot warn', 'aria-hidden': 'true' }), h('b', null, L('Strength', 'Kekuatan')), h('span', null, L('not checked: parts have no loads yet', 'belum dicek: part belum punya beban')))),
+    (() => {
+      /* a strength result keeps its provenance (when, where, which loads) and is never shown as a pass once the
+         part or the load case has changed under it */
+      const st2 = feaResultState(p), l = p.fea && p.fea.last;
+      if (st2.state === 'fresh' && l) return h('li', { title: L(`${l.src || 'POST /part-check'}${l.secs != null ? ` · solved in ${f(l.secs, 1)} s` : ''}${l.at ? ` · ${feaAgeText(l.at)} ago` : ''}`, `${l.src || 'POST /part-check'}${l.secs != null ? ` · dihitung ${f(l.secs, 1)} s` : ''}${l.at ? ` · ${feaAgeText(l.at)} lalu` : ''}`) },
+        h('span', { class: 'cdot ' + (l.sf != null && l.sf >= l.df ? 'ok' : 'bad'), 'aria-hidden': 'true' }), h('b', null, L('Strength', 'Kekuatan')),
+        h('span', null, L(`SF ${f(l.sf, 2)} vs ${l.df}${l.at ? ` · ${feaAgeText(l.at)} ago` : ''}`, `SF ${f(l.sf, 2)} vs ${l.df}${l.at ? ` · ${feaAgeText(l.at)} lalu` : ''}`)));
+      if (st2.state === 'stale') return h('li', { title: L(`The part or its loads changed after the last solve${l && l.at ? ` (${feaAgeText(l.at)} ago)` : ''}; the old numbers are not used as a pass.`, `Part atau bebannya berubah setelah hitungan terakhir${l && l.at ? ` (${feaAgeText(l.at)} lalu)` : ''}; angka lama tidak dipakai sebagai lolos.`) },
+        h('span', { class: 'cdot warn', 'aria-hidden': 'true' }), h('b', null, L('Strength — out of date', 'Kekuatan — basi')),
+        h('span', null, L('run Part Stress again', 'jalankan Part Stress lagi')));
+      return h('li', null, h('span', { class: 'cdot warn', 'aria-hidden': 'true' }), h('b', null, L('Strength', 'Kekuatan')), h('span', null, L('not checked: run Simulation · FEA → Part Stress', 'belum dicek: jalankan Simulation · FEA → Part Stress')));
+    })()),
     h('span', { class: 'u' }, 'mm · g'));
   requestAnimationFrame(() => { $('#viewport').style.setProperty('--ckH', ck.offsetHeight + 'px'); });
   /* left: one column — design title, feature tree, then Properties of the selected step/part */
@@ -10611,14 +10637,14 @@ const RIBBON = [
       /* the block above minus the part already closes a hole that ends inside the block */, T('Core / Cavity', 'comb', 'on', 'Split a block around the part into core and cavity with the kernel: block margin, parting plane Z, both volumes reported on the step. The part itself is not changed.', 'Bagi blok di sekeliling part menjadi core dan cavity dengan kernel: margin blok, bidang pisah Z, kedua volume dilaporkan di langkahnya. Part-nya sendiri tidak berubah.', 'Tooling Split', P('mold')),
       T('Shrinkage Scale', 'scale', 'on', 'Scale the part by the mould shrinkage: the kernel scales the body by (1 + s) about a point you choose, and the step reports the volume and the size before and after. The factor comes from the material table (marked typical, with its range) or from what you type.', 'Skala part dengan susut cetak: kernel menskalakan body sebesar (1 + s) terhadap titik yang kamu pilih, dan langkahnya melaporkan volume serta ukuran sebelum dan sesudah. Faktornya dari tabel material (ditandai tipikal, dengan rentangnya) atau dari angka yang kamu ketik.', '', P('shrink'))]]]],
   ['asm', 'Assembly', 'Assembly', [
-    ['Components', [T('Insert Component', 'part', 'mk1', 'Bring saved parts into one assembly.', 'Masukkan part tersimpan ke satu assembly.', 'Place, Insert'),
-      T('Move / Rotate Component', 'move', 'mk1', 'Drag a part in the assembly.', 'Geser atau putar part di assembly.', 'Free Move'),
+    ['Components', [T('Insert Component', 'part', 'on', 'Bring saved parts, Library parts or ISO bolts into one assembly.', 'Masukkan part tersimpan, part Library, atau baut ISO ke satu assembly.', 'Place, Insert', 'asmInsert'),
+      T('Move / Rotate Component', 'move', 'on', 'Type position X, Y, Z and rotation about Z for the selected component.', 'Ketik posisi X, Y, Z dan putaran sumbu Z untuk komponen terpilih.', 'Free Move', 'asmMove'),
       T('Component Pattern', 'lpat', 'on', 'Repeat the selected component as real solids: a linear pitch in X and Y, or a count around a centre in Z. Every copy is built by the kernel, the copies are checked against each other by common volume, and the envelope is measured; copies that overlap are refused with the volume they share.', 'Ulangi komponen terpilih sebagai solid nyata: jarak linear di X dan Y, atau jumlah salinan mengelilingi pusat di Z. Setiap salinan dibangun kernel, salinan dicek satu sama lain lewat volume irisan, dan selubungnya diukur; salinan yang bertumpuk ditolak dengan volume irisan itu.', 'Pattern Component', 'asmPattern'),
       T('Mirror Components', 'mirror', 'on', 'Mirror the selected component about the YZ, XZ or XY plane through the origin. The copy is the kernel\u2019s own mirrored solid and must keep the volume of its source; the envelope of the two is measured.', 'Cerminkan komponen terpilih terhadap bidang YZ, XZ, atau XY lewat titik nol. Salinannya solid cermin dari kernel sendiri dan harus tetap bervolume sama dengan asalnya; selubung keduanya diukur.', 'Mirror Part', 'asmMirror'),
-      T('Standard Parts', 'bolt', 'mk1', 'ISO bolts, nuts, washers, bearings, seals from a library.', 'Baut, mur, ring, bearing, seal ISO dari library.', 'Toolbox, Content Center, McMaster')]],
+      T('Standard Parts', 'bolt', 'on', 'ISO 4762 bolts from the solver catalog (head, lengths). Nuts, washers and bearings follow.', 'Baut ISO 4762 dari katalog solver (kepala, panjang). Mur, ring, dan bearing menyusul.', 'Toolbox, Content Center, McMaster', 'asmBolt')]],
     ['Mates', [T('Mate', 'mate', 'on', 'Mate the selected component onto the part under it: the two holes line up concentric and the faces flush. The kernel checks the result by pushing a probe rod of the hole diameter through both holes (it must hit 0 mm\u00b3) and a rod 2 mm larger (it must hit material, so the hole is really drilled).', 'Mate komponen terpilih ke part di bawahnya: dua lubang menjadi konsentris dan muka rata. Kernel mengecek hasilnya dengan menusukkan batang probe seukuran lubang menembus kedua lubang (harus 0 mm\u00b3) dan batang 2 mm lebih besar (harus mengenai material, jadi lubangnya benar-benar ada).', 'Joint, Constrain, Assemble', 'asmMate'),
-      T('Auto Assembly', 'auto', 'mk1', 'IDRIS places the parts with mates (bolt in hole, shaft in bore), finds interference and size mismatches with the kernel, fixes what is clear and asks you when a size must change, e.g. “the hole is for M5 but the bolt is M6: make the hole Ø6.6 or use M5?”', 'IDRIS memasang part dengan mate (baut ke lubang, poros ke bore), menemukan interferensi dan ukuran yang tidak cocok dengan kernel, memperbaiki yang jelas, dan bertanya saat ukuran harus berubah, mis. “lubangnya untuk M5 tapi bautnya M6: lubang jadi Ø6,6 atau pakai M5?”', 'SmartMates, As-built Joint', null, null, true)]],
-    ['Review', [T('Interference Detection', 'intf', 'gb', 'Find parts that overlap.', 'Temukan part yang saling tumpang tindih.', 'Interference, Clash', 'gbCheck', ALT_GB),
+      T('Auto Assembly', 'auto', 'on', 'IDRIS places the parts with mates (bolt in hole, shaft in bore), finds interference and size mismatches with the kernel, fixes what is clear and asks you when a size must change, e.g. “the hole is for M5 but the bolt is M6: make the hole Ø6.6 or use M5?”', 'IDRIS memasang part dengan mate (baut ke lubang, poros ke bore), menemukan interferensi dan ukuran yang tidak cocok dengan kernel, memperbaiki yang jelas, dan bertanya saat ukuran harus berubah, mis. “lubangnya untuk M5 tapi bautnya M6: lubang jadi Ø6,6 atau pakai M5?”', 'SmartMates, As-built Joint', 'asmAuto', null, true)]],
+    ['Review', [T('Interference Detection', 'intf', 'on', 'Common volume between every pair of components (OpenCascade), or the gearbox assembly review.', 'Volume irisan antar setiap pasang komponen (OpenCascade), atau review assembly gearbox.', 'Interference, Clash', 'interf', ALT_GB),
       T('Exploded View', 'explode', 'on', 'Slide the assembly components apart along Z with a distance slider; their real positions do not change.', 'Geser komponen assembly terpisah sepanjang Z dengan slider jarak; posisi aslinya tidak berubah.', 'Explode', 'asmExplode'),
       T('Bill of Materials', 'bom', 'on', 'Parts list from the assembly: name, quantity, material and mass from the kernel.', 'Daftar part dari assembly: nama, jumlah, material, dan massa dari kernel.', 'BOM, Parts List', 'asmBom'),
       T('Motion Study', 'motion', 'on', 'Turn the part through the travel in the number of steps you give and let the kernel fuse those poses into the swept envelope: its volume, how much it grows over the part, and how far it reaches in X, Y and Z — the clearance the travel needs. The part itself does not move. (To find the first contact against another component, that is Collision Detection.)', 'Putar part melalui lintasan dalam jumlah langkah yang kamu beri dan biarkan kernel menyatukan pose-pose itu jadi selubung sapuan: volumenya, pertambahannya terhadap part, dan sejauh mana ia mencapai X, Y, Z — ruang bebas yang dibutuhkan lintasan. Part-nya sendiri tidak bergerak. (Untuk mencari sentuhan pertama terhadap komponen lain, itu Collision Detection.)', 'Motion Link, Kinematics', { part: 'motion' }),
@@ -10628,7 +10654,7 @@ const RIBBON = [
       T('Mass Properties', 'mass', 'on', 'Volume and area from the kernel, mass = volume × density, with the density and its source shown.', 'Volume dan luas dari kernel, massa = volume × densitas, dengan densitas dan sumbernya ditampilkan.', 'Physical Properties', 'mass'),
       T('Section View', 'section', 'on', 'Cut the model open on XY, XZ or YZ at an offset. The section is the kernel’s own solid, not a picture.', 'Potong model pada XY, XZ, atau YZ di offset tertentu. Potongannya solid kernel sendiri, bukan gambar.', 'Section Analysis', 'sectionAny')]],
     ['Analysis', [      T('Edit Sizes on the Model', 'edit', 'on', 'Change one size of any step in the tree and the kernel rebuilds from that step: pick the step, the size and the new value, and the note names the step, the size and what it was. The same edit also drives a sketch size, which Smart Dimension sets.', 'Ubah satu ukuran dari langkah mana pun di pohon dan kernel membangun ulang dari langkah itu: pilih langkah, ukuran, dan nilai barunya, dan catatannya menyebut langkah, ukuran, dan nilai sebelumnya. Edit yang sama juga bisa mengatur ukuran sketch, seperti Smart Dimension.', 'Direct Edit, Press Pull, Parameters', { part: 'sizes' }),
-      T('Design for Manufacturing', 'dfm', 'gb', 'Tool access, wall thickness, standard parts.', 'Akses pahat, tebal dinding, part standar.', 'DFMXpress, Manufacturability', 'gbCheck', ALT_GB),
+      T('Design for Manufacturing', 'dfm', 'on', 'Tool access, wall thickness, standard parts.', 'Akses pahat, tebal dinding, part standar.', 'DFMXpress, Manufacturability', 'dfmPart'),
       T('Draft Analysis', 'draft', 'on', 'Share of the surface with less than 1° draft to the pull direction (+Z), for casting.', 'Porsi permukaan dengan draft kurang dari 1° terhadap arah tarik (+Z), untuk pengecoran.', '', 'dfmDraft'),
       T('Thickness Analysis', 'thick', 'no', 'Find thin and thick regions.', 'Temukan bagian tipis dan tebal.', 'Wall Thickness'),
       T('Curvature / Zebra', 'curv', 'on', 'Surface quality from the kernel mesh: the curvature map colours every vertex by its discrete Gaussian curvature (angle defect over mixed area) and reports the range and the share of the surface above the threshold; the isophote bands turn the same normals into stripes against a fixed direction, so a kink or a wobble in the surface bends them. Both are painted on the triangulation the kernel returned.', 'Kualitas surface dari mesh kernel: peta kelengkungan mewarnai tiap titik dengan kelengkungan Gauss diskret (defisit sudut atas luas campuran) dan melaporkan rentang serta porsi permukaan di atas ambang; pita isophote mengubah normal yang sama menjadi garis terhadap arah tetap, jadi patahan atau gelombang permukaan membengkokkan pitanya. Keduanya dilukis di triangulasi yang dikembalikan kernel.', 'Zebra Stripes, Curvature Analysis', { part: 'curv' })]]]],
@@ -10639,11 +10665,11 @@ const RIBBON = [
       T('Thermal', 'therm', 'on', 'Lumped 1D thermal of the open part (POST /solve/thermal_lumped): area and thickness from the kernel, h typed by you or picked from the solver’s table. The result says lumped / 1D, not 3D FEA.', 'Termal lumped 1D untuk part yang terbuka (POST /solve/thermal_lumped): luas dan tebal dari kernel, h kamu ketik atau pilih dari tabel solver. Hasilnya menyebut lumped / 1D, bukan FEA 3D.', 'Heat Transfer', 'thermalAny'),
       T('Thermal (3D)', 'therm', 'no', 'Steady 3D temperature field of the part on the FEA worker.', 'Medan suhu 3D tunak part di FEA worker.', 'Heat Transfer, Thermal Simulation'),
       T('Bearing Life & Fatigue', 'fatigue', 'on', 'ISO 281 modified rating life L_nm of a catalogue deep-groove bearing (calculator S4). Inside a gearbox it runs the solver’s shaft and bearing check instead; the solver used is named in the result.', 'Umur rating termodifikasi L_nm ISO 281 untuk bearing deep-groove dari katalog (kalkulator S4). Di dalam gearbox, yang jalan adalah cek poros dan bearing dari solver; solver yang dipakai ditulis di hasil.', 'Fatigue', 'bearingAny')]],
-    ['Advanced', [T('Calculators', 'calc', 'no', 'Engineering calculators built from the solver’s own schema: pressure vessel, bolted joint, bearing life, oil viscosity, mesh GCI and more.', 'Kalkulator teknik dari skema solver sendiri: bejana tekan, sambungan baut, umur bantalan, viskositas oli, GCI mesh, dan lainnya.', 'Engineering Reference'),
+    ['Advanced', [T('Calculators', 'calc', 'on', 'Engineering calculators built from the solver’s own schema: pressure vessel, bolted joint, bearing life, oil viscosity, mesh GCI and more.', 'Kalkulator teknik dari skema solver sendiri: bejana tekan, sambungan baut, umur bantalan, viskositas oli, GCI mesh, dan lainnya.', 'Engineering Reference', 'calculators'),
       T('Topology Optimisation', 'topo', 'no', 'Remove material that carries no load.', 'Buang material yang tidak menahan beban.', 'Generative Design, Shape Optimization'),
       T('CFD', 'cfd', 'no', 'Air and fluid flow.', 'Aliran udara dan fluida.', 'Flow Simulation'),
       T('CFD (3D)', 'cfd', 'no', 'Steady 3D flow field of the part or duct on the flow worker.', 'Medan aliran 3D tunak part atau saluran di flow worker.', 'Flow Simulation, CFD 3D'),
-      T('Buckling', 'buck', 'no', 'Collapse load of thin parts.', 'Beban runtuh part tipis.', ''),
+      T('Buckling', 'buck', 'on', 'Collapse load of the open part (POST /solve/buckling_beam): length, section and end conditions from you, E from the material table with its source.', 'Beban runtuh part yang terbuka (POST /solve/buckling_beam): panjang, penampang, dan kondisi ujung dari kamu, E dari tabel material dengan sumbernya.', '', 'buckling'),
       T('Drop Test', 'drop', 'no', 'Impact on the floor.', 'Benturan ke lantai.', 'Explicit Dynamics')]]]],
   ['draw', 'Drawing', 'Gambar', [
     ['Drawing', [T('Working Drawings (A3)', 'draw', 'on', 'A3 drawing: the open part from the kernel, or the gearbox shop files from the solver.', 'Gambar A3: part yang terbuka dari kernel, atau file bengkel gearbox dari solver.', 'Make Drawing, Standard 3 View', 'drawingAny'),
@@ -10691,6 +10717,7 @@ function ribAct(a, name) {
   if (a === 'expStep' || a === 'expStl') { if (partShape) return exportPart(a === 'expStep' ? 'step' : 'stl'); return say(para(L('Build a part first, then export it.', 'Bangun part dulu, lalu ekspor.'), 'm')); }
   if (a === 'rename') { if (state.part) return renamePart(); return say(para(L('Open a part first.', 'Buka part dulu.'), 'm')); }
   if (a === 'sheetMetalBend' || a === 'sheetMetalFlat') return sheetMetalEdit(a === 'sheetMetalFlat' ? 'flat' : 'bend');
+  if (a === 'buckling') { if (!state.part) return say(para(L('Open a part first.', 'Buka part dulu.'), 'm')); return bucklingTool(); }
   const g = gbRunner(a); if (g) return g();
 }
 function ribRunnable(t) { return t.st === 'on' || (t.st === 'gb' && !!gbRunner(t.act)); }
@@ -11058,8 +11085,8 @@ function overhangArea(mesh, zmin) {
     if (nz / l < lim && Math.max(v[a + 2], v[b + 2], v[c + 2]) > zmin + 0.05) A += l / 2; }
   return A;
 }
-function genChecks(p, r) { const all = genChecks0(p, r), fl = p.fea && p.fea.last && p.fea.last.key === feaKey(p);
-  return fl ? all.filter((c) => !(c[0] === 'warn' && /^(Strength|Kekuatan)$/.test(c[1]))) : all; }
+function genChecks(p, r) { const all = genChecks0(p, r), fresh = feaResultState(p).state === 'fresh';
+  return fresh ? all.filter((c) => !(c[0] === 'warn' && /^(Strength|Kekuatan)$/.test(c[1]))) : all; }
 function genChecks0(p, r) {
   const g = p.gen, P = genParamVals(g), out = [], rec = GEN_RECIPES[g.recipe];
   out.push([r.valid === true ? 'ok' : r.valid === false ? 'bad' : 'warn', L('Valid solid', 'Solid valid'), r.valid === true ? L('Closed, valid B-rep (OpenCascade check).', 'B-rep tertutup dan valid (cek OpenCascade).') : r.valid === false ? L('The kernel reports an invalid solid: do not export it for production.', 'Kernel melaporkan solid tidak valid: jangan diekspor untuk produksi.') : L('Validity could not be checked.', 'Validitas tidak bisa dicek.')]);
@@ -11075,8 +11102,14 @@ function genChecks0(p, r) {
     out.push([A < 0.5 ? 'ok' : 'warn', L('Overhang', 'Overhang'), A < 0.5 ? L(`No surface steeper than ${FDM.overhang}° overhang: prints without supports as shown.`, `Tidak ada permukaan dengan overhang lebih dari ${FDM.overhang}°: bisa dicetak tanpa support seperti posisi ini.`)
       : L(`${f(A, 1)} cm² overhangs more than ${FDM.overhang}°: needs supports, or turn the part.`, `${f(A, 1)} cm² overhang lebih dari ${FDM.overhang}°: butuh support, atau putar posisi part.`)]);
   }
-  const fl = p.fea && p.fea.last && p.fea.last.key === feaKey(p) ? p.fea.last : null;
-  if (fl) out.push([fl.sf != null && fl.sf >= fl.df ? 'ok' : 'bad', L(`Strength (FEA, ${fl.label})`, `Kekuatan (FEA, ${fl.label})`), L(`SF ${fl.sf != null ? f(fl.sf, 2) : '—'} vs design factor ${fl.df}${fl.p995 != null ? ` · von Mises p99.5 ${f(fl.p995, 1)} MPa` : ''} · ${f(fl.dmax, 3)} mm, for the supports and loads you set.`, `SF ${fl.sf != null ? f(fl.sf, 2) : '—'} vs design factor ${fl.df}${fl.p995 != null ? ` · von Mises p99,5 ${f(fl.p995, 1)} MPa` : ''} · ${f(fl.dmax, 3)} mm, untuk tumpuan dan beban yang kamu atur.`)]);
+  const fr = feaResultState(p), fl = fr.state === 'fresh' ? p.fea.last : null;
+  const flNum = (x) => L(`SF ${x.sf != null ? f(x.sf, 2) : '—'} vs design factor ${x.df}${x.p995 != null ? ` · von Mises p99.5 ${f(x.p995, 1)} MPa` : ''}${x.vmax != null && x.p995 == null ? ` · von Mises max ${f(x.vmax, 1)} MPa` : ''} · ${f(x.dmax, 3)} mm`, `SF ${x.sf != null ? f(x.sf, 2) : '—'} vs desain faktor ${x.df}${x.p995 != null ? ` · von Mises p99,5 ${f(x.p995, 1)} MPa` : ''}${x.vmax != null && x.p995 == null ? ` · von Mises maks ${f(x.vmax, 1)} MPa` : ''} · ${f(x.dmax, 3)} mm`);
+  if (fl) out.push([fl.sf != null && fl.sf >= fl.df ? 'ok' : 'bad', L(`Strength (FEA, ${fl.label})`, `Kekuatan (FEA, ${fl.label})`),
+    L(`${flNum(fl)}, for the supports and loads you set. Source ${fl.src || 'POST /part-check'}${fl.secs != null ? `, solved in ${f(fl.secs, 1)} s` : ''}${fl.at ? `, ${feaAgeText(fl.at)} ago` : ''}.`,
+      `${flNum(fl)}, untuk tumpuan dan beban yang kamu atur. Sumber ${fl.src || 'POST /part-check'}${fl.secs != null ? `, dihitung ${f(fl.secs, 1)} s` : ''}${fl.at ? `, ${feaAgeText(fl.at)} lalu` : ''}.`)]);
+  else if (fr.state === 'stale') out.push(['warn', L('Strength (FEA) — out of date', 'Kekuatan (FEA) — basi'),
+    L(`The last solve was ${flNum((p.fea && p.fea.last) || {})}${p.fea && p.fea.last && p.fea.last.at ? `, ${feaAgeText(p.fea.last.at)} ago` : ''} — for ${fr.reason === 'loads' ? 'the loads before they changed' : 'the part before this edit'}. It is not used as a pass; run Simulation · FEA → Part Stress again.`,
+      `Hitungan terakhir ${flNum((p.fea && p.fea.last) || {})}${p.fea && p.fea.last && p.fea.last.at ? `, ${feaAgeText(p.fea.last.at)} lalu` : ''} — untuk ${fr.reason === 'loads' ? 'beban sebelum diubah' : 'part sebelum diedit'}. Tidak dipakai sebagai lolos; jalankan Simulation · FEA → Part Stress lagi.`)]);
   else if (rec && rec.kind === 'functional' && g.process !== 'fdm') out.push(['warn', L('Strength', 'Kekuatan'), L('Not checked yet — Simulation · FEA → Part Stress.', 'Belum dicek — Simulation · FEA → Part Stress.')]);
   if (!rec && g.kind === 'interface') out.push(['warn', L('Strength', 'Kekuatan'), L('Not checked. Safety part.', 'Belum dicek. Bagian keselamatan.')]);
   return out;
@@ -12154,6 +12187,20 @@ function stdForm(pt) {
  * Loads are never guessed: a load face needs a force the engineer types. Results carry the solver's label (screening). */
 let feaOpen = false, feaPick = null, feaMesh = null, feaRun = null, feaShow = false, feaExplore = null;
 const feaKey = (p) => JSON.stringify(p.gen ? { c: p.gen.code, v: p.gen.params.map((q) => q.v) } : p.features.map((x) => [x.type, x.p, x.off]));
+/* A solver result describes the geometry and the loads it was asked about. These read that back from `s.last`:
+ * the geometry key, the load case, the endpoint and the time it was solved. A result that no longer matches is not
+ * thrown away (its numbers are still the record of what was run) but it is never shown as a pass. */
+const feaLoadKey = (s) => JSON.stringify({ supports: ((s && s.supports) || []).length, loads: (((s && s.loads) || [])).map((x) => [+x.fx || 0, +x.fy || 0, +x.fz || 0]) });
+function feaResultState(p) {
+  const fl = p && p.fea && p.fea.last;
+  if (!fl) return { state: 'none', reason: null, at: null, secs: null };
+  const at = fl.at || null, secs = fl.secs == null ? null : fl.secs;
+  if (fl.key !== feaKey(p)) return { state: 'stale', reason: 'geometry', at, secs };
+  /* records written before this field existed have no load case; they are from the same geometry and are kept */
+  if (fl.loads && fl.loads !== feaLoadKey(p.fea)) return { state: 'stale', reason: 'loads', at, secs };
+  return { state: 'fresh', reason: null, at, secs };
+}
+const feaAgeText = (t, now) => { if (!t) return null; const s2 = Math.max(0, Math.round((((now == null ? Date.now() : now)) - t) / 1000)); return s2 < 90 ? `${s2} s` : s2 < 5400 ? `${Math.round(s2 / 60)} min` : `${(s2 / 3600).toFixed(1)} h`; };
 function feaMeshNow() {
   const p = state.part; if (!p) return null;
   if (p.gen) { const m = genRes && genRes.mesh; if (!m) return null; return { v: m.v, t: m.t, fg: m.fg || [] }; }
@@ -12292,10 +12339,12 @@ async function feaGo() {
   const rqG = typeof feaReq === 'function' ? feaReq(p) : { supports: [], loads: [] };
   if ((!s.supports.length && !rqG.supports.length) || (!s.loads.length && !rqG.loads.length)) return say(para(L('Pick at least one support face and one load face first.', 'Pilih minimal satu muka tumpuan dan satu muka beban dulu.'), 'm'));
   const noF = s.loads.find((x) => !(+x.fx || +x.fy || +x.fz)); if (noF) return say(para(L('Every load face needs a force (N). IDRIS does not guess loads.', 'Setiap muka beban butuh gaya (N). IDRIS tidak menebak beban.'), 'm'));
-  feaRun = { status: 'running', stage: L('Sending to the solver', 'Mengirim ke solver') }; renderCad();
+  feaRun = { status: 'running', stage: L('Sending to the solver', 'Mengirim ke solver'), t0: performance.now() }; renderCad();
   try { const out = await feaSolve(p, feaMesh, s, (st) => { feaRun.stage = st; renderCad(); }); if (state.part !== p) return;
-    feaRun = { status: 'done', out }; feaShow = true; feaContour(out);
-    s.last = { sf: out.sf, p995: out.p995, vmax: out.vmax, dmax: out.dmax, df: +s.sf || 2, key: feaKey(p), label: out.res.label || 'screening' }; savePart(); }
+    const secs = (performance.now() - feaRun.t0) / 1000;
+    feaRun = { status: 'done', out, secs }; feaShow = true; feaContour(out);
+    s.last = { sf: out.sf, p995: out.p995, vmax: out.vmax, dmax: out.dmax, df: +s.sf || 2, key: feaKey(p), label: out.res.label || 'screening',
+      at: Date.now(), secs, src: 'POST /part-check', loads: feaLoadKey(s) }; savePart(); }
   catch (e) { feaRun = { status: e.notReady ? 'notready' : 'error', err: e.message }; }
   renderCad();
 }
@@ -12394,9 +12443,10 @@ function feaExploreView() {
 { const set = (n, st, act, en, id) => { const t = RIB_ALL.find((x) => x.n === n); if (t) Object.assign(t, { st, act, en, id }); };
   set('Part Stress (FEA)', 'on', 'partFea', 'Pick support and load faces on the open part, type the forces, and the solver runs static FEA (POST /part-check): von Mises, displacement, safety factor, mesh convergence.', 'Pilih muka tumpuan dan beban di part yang terbuka, ketik gayanya, lalu solver menjalankan FEA statik (POST /part-check): von Mises, defleksi, safety factor, konvergensi mesh.');
   const ra4 = ribAct; ribAct = function (act) { if (act === 'partFea') { if (!state.part || !(partShape || genRes)) return say(para(L('Open or build a part first, then run Part Stress (FEA).', 'Buka atau bangun part dulu, lalu jalankan Part Stress (FEA).'), 'm')); feaOpen = true; feaPick = 'support'; feaShowSetup(); return renderCad(); } return ra4.apply(this, arguments); };
-  const rp = renderPartCad; renderPartCad = function () { const r = rp.apply(this, arguments); const p = state.part;
-    if (p && !p.gen && p.fea && p.fea.last && p.fea.last.key === feaKey(p)) { const fl = p.fea.last, ul = document.querySelector('#cchecks ul');
-      if (ul) ul.append(h('li', { title: L('Static FEA for the supports and loads you set', 'FEA statik untuk tumpuan dan beban yang kamu atur') }, h('span', { class: 'cdot ' + (fl.sf != null && fl.sf >= fl.df ? 'ok' : 'bad'), 'aria-hidden': 'true' }), h('b', null, L('Strength', 'Kekuatan')), h('span', null, `SF ${fl.sf != null ? f(fl.sf, 2) : '—'} · ${fl.label}`))); }
+  /* the Checks bar itself now prints the strength line with its age and source (feaResultState), so this wrapper
+     only refreshes the Part Stress panel; it no longer appends a second, provenance-free Strength line */
+  const rp = renderPartCad; renderPartCad = function () {
+    const r = rp.apply(this, arguments); const p = state.part;
     if (feaOpen && p) feaPanel(); return r; };
   const sp2 = startPart; startPart = function () { feaOpen = false; feaPick = null; feaMesh = null; feaRun = null; feaExplore = null; feaShow = false; feaHideContour(); return sp2.apply(this, arguments); };
   const lp = leavePart; leavePart = function () { feaOpen = false; feaPick = null; feaMesh = null; feaRun = null; feaExplore = null; feaShow = false; feaHideContour(); return lp.apply(this, arguments); };
@@ -13252,8 +13302,10 @@ function briefChips(j, box) {
 const JOB_STEPS = [['plan', 'Plan'], ['code', 'Code'], ['build', 'Build'], ['measure', 'Measure'], ['dfm', 'DFM'], ['review', 'Review'], ['fea', 'FEA'], ['repair', 'Repair']];
 let designJob = null;
 const budgetHit = (st, d) => st === 429 || /daily ai budget/i.test(String((d && (d.error || d.answer || d.detail)) || ''));
-async function apiJSON(path, body, ms = 30000) {
+async function apiJSON(path, body, ms = 30000, ext) {
   const ctrl = new AbortController(), to = setTimeout(() => ctrl.abort(), ms);
+  /* an outside AbortController (Cancel, a closing panel) stops the same request as the timeout does */
+  if (ext) { if (ext.aborted) ctrl.abort(); else ext.addEventListener('abort', () => ctrl.abort(), { once: true }); }
   try { const r = await fetch(API + path, body === undefined ? { signal: ctrl.signal } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctrl.signal });
     let d = null; try { d = await r.json(); } catch (e) { d = null; }
     return { status: r.status, ok: r.ok, d }; }
@@ -13577,28 +13629,73 @@ function refsBox(rf) {
     try { return await rg.apply(this, arguments); } finally { viewer.setParts = sp; } }; }
 
 /* ---- 4: report */
+/* REPORT-BUILD start: the part report is written here, from the numbers that exist in this browser, so it works
+ * without the solver endpoint too. Every row names where its number came from; nothing is filled in. */
+const repEsc = (x) => String(x == null ? '' : x).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const repNum = (x, d) => x == null || x === '' || !isFinite(x) ? '—' : (+x).toFixed(d);
+function reportHTML(b) {
+  const m = b.measurements, mat = b.material, pc = b.part_check, rows = [];
+  if (m) {
+    rows.push(['Size X × Y × Z', `${repNum(m.x, 2)} × ${repNum(m.y, 2)} × ${repNum(m.z, 2)} mm`]);
+    rows.push(['Volume', m.volume_mm3 == null ? '—' : `${repNum(m.volume_mm3, 2)} mm³`]);
+    if (m.area_mm2 != null) rows.push(['Surface area', `${repNum(m.area_mm2, 2)} mm²`]);
+    rows.push(['Mass', m.mass_g == null ? '—' : `${repNum(m.mass_g, 2)} g`]);
+    if (m.valid != null) rows.push(['Valid solid', m.valid ? 'yes (kernel check)' : 'no (kernel check)']);
+  }
+  const meas = m ? `<table><tbody>${rows.map(([k, v]) => `<tr><th>${repEsc(k)}</th><td>${repEsc(v)}</td></tr>`).join('')}</tbody></table>
+    <p class="src">Measured by: ${repEsc(m.source)}.${m.mass_g != null && mat && mat.density_source ? ` Mass = kernel volume × ${repEsc(mat.density_source)}.` : ''}</p>` : '<p>No kernel measurement was available for this part.</p>';
+  const matRow = mat ? (typeof mat === 'string' ? `<p>Material: ${repEsc(mat)} (no density in the material table).</p>`
+    : `<p>Material: <b>${repEsc(mat.name)}</b> · density ${repNum(mat.density_kg_m3, 0)} kg/m³ · source: ${repEsc(mat.density_source)}.</p>`) : '';
+  const chk = (b.checks || []).length ? `<table><thead><tr><th>Check</th><th>Status</th><th>Detail</th></tr></thead><tbody>${b.checks.map((c) => `<tr><td>${repEsc(c[1])}</td><td class="${c[0] === 'ok' ? 'ok' : c[0] === 'bad' ? 'bad' : 'warn'}">${c[0] === 'ok' ? 'pass' : c[0] === 'bad' ? 'fail' : 'note'}</td><td>${repEsc(c[2])}</td></tr>`).join('')}</tbody></table>` : '<p>No checks were run on this part in this session.</p>';
+  let fea;
+  if (!pc || pc.state === 'none') fea = '<p>Not checked. Simulation · FEA → Part Stress runs the solver and its result appears here.</p>';
+  else if (pc.state === 'stale') fea = `<p class="warn"><b>The last solve is out of date.</b> ${repEsc(pc.reason === 'loads' ? 'The load case changed after it ran' : 'The part changed after it ran')}${pc.at ? ` (${repEsc(pc.age || '')} ago)` : ''}. Its numbers are printed below as a record only; they are not used as a pass.</p>
+    <table><tbody><tr><th>Safety factor (old)</th><td>${repNum(pc.sf, 2)}</td></tr><tr><th>von Mises p99.5 (old)</th><td>${pc.p995 == null ? '—' : repNum(pc.p995, 1) + ' MPa'}</td></tr><tr><th>Max displacement (old)</th><td>${repNum(pc.dmax, 3)} mm</td></tr></tbody></table>`;
+  else fea = `<table><tbody><tr><th>Safety factor</th><td>${repNum(pc.sf, 2)} vs design factor ${repNum(pc.df, 1)}</td></tr><tr><th>von Mises p99.5</th><td>${pc.p995 == null ? '—' : repNum(pc.p995, 1) + ' MPa'}</td></tr><tr><th>Max displacement</th><td>${repNum(pc.dmax, 3)} mm</td></tr><tr><th>Supports / load faces</th><td>${pc.supports == null ? '—' : pc.supports} / ${pc.loads == null ? '—' : pc.loads}</td></tr></tbody></table>
+    <p class="src">Source: ${repEsc(pc.src || 'POST /part-check')}${pc.secs != null ? `, solved in ${repNum(pc.secs, 1)} s` : ''}${pc.at ? `, ${repEsc(pc.age || '')} ago` : ''}.</p>`;
+  const nc = (b.not_checked || []).length ? `<h2>Not checked by IDRIS</h2><ul>${b.not_checked.map((x) => `<li>${repEsc(x)}</li>`).join('')}</ul>` : '';
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>IDRIS report — ${repEsc(b.title)}</title><style>
+body{font:12pt/1.45 system-ui,sans-serif;color:#111;max-width:180mm;margin:16mm auto;padding:0 6mm}h1{font-size:18pt;margin:0 0 2pt}h2{font-size:12pt;margin:16pt 0 5pt;border-bottom:1px solid #999;padding-bottom:2pt}.meta,.src{color:#555;font-size:9pt}.src{margin:4pt 0 0}table{width:100%;border-collapse:collapse;font-size:10pt;margin:6pt 0}th,td{border-bottom:1px solid #ccc;padding:4pt 6pt;text-align:left;vertical-align:top}th{width:42%;background:#f2f2f2}td.ok{color:#1a7f37}td.warn{color:#9a6700}td.bad{color:#b42318}.warn{border-left:3px solid #9a6700;padding-left:8pt}.disc{margin-top:18pt;font-size:8.5pt;color:#555;border-left:2px solid #999;padding-left:8pt}@media print{body{margin:0}}
+</style></head><body>
+<h1>IDRIS Design Studio — ${repEsc(b.title)}</h1>
+<p class="meta">Part report · ${repEsc(b.date || new Date().toISOString().slice(0, 10))} · built from the numbers this browser measured and the solver answers it received</p>
+<h2>Measurements</h2>${meas}
+${matRow}
+<h2>Checks</h2>${chk}
+<h2>Static stress (FEA)</h2>${fea}
+${nc}
+<p class="disc">Geometry, volume, area and mass are measured by OpenCascade in this browser. Solver numbers (stress, displacement, modal, thermal) are named with the endpoint that produced them. Anything not listed under Checks was not checked, and nothing here is a certification.</p>
+</body></html>`;
+}
+function downloadHTML(html, name) {
+  const u = URL.createObjectURL(new Blob([html], { type: 'text/html' })), a = h('a', { href: u, download: name || 'idris-report.html' });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000);
+}
+/* REPORT-BUILD end */
 async function partReport(p) {
   /* B9: a feature-tree part has no g.code, but it still has kernel numbers and a material, so it gets its report too. */
-  const g = p.gen || {}, w = window.open('', '_blank'); if (w) w.document.write('<p style="font:14px sans-serif">IDRIS is writing the report…</p>');
-  const mat = PMAT[p.material] || null, s = p.fea || {}, fr = feaRun && feaRun.status === 'done' ? feaRun.out : null;
+  const g = p.gen || {}, mat = PMAT[p.material] || null, s = p.fea || {};
   const sz = genRes ? [0, 1, 2].map((k) => +(genRes.bounds[1][k] - genRes.bounds[0][k]).toFixed(3)) : partInfo ? partInfo.size.map((x) => +x.toFixed(3)) : null;
   const cfg = typeof activeConfig === 'function' ? activeConfig(p) : null;
+  const fr = feaResultState(p), last = s.last || null;
+  const measurements = genRes && sz ? { x: sz[0], y: sz[1], z: sz[2], volume_mm3: +genRes.vol.toFixed(3), mass_g: mat ? +(genRes.vol / 1000 * mat[1]).toFixed(2) : null, valid: genRes.valid, source: 'OpenCascade kernel in the browser' }
+    : partInfo && sz ? { x: sz[0], y: sz[1], z: sz[2], volume_mm3: partInfo.surface ? null : +partInfo.vol.toFixed(3), mass_g: partInfo.surface ? null : (mat ? +(partInfo.vol / 1000 * mat[1]).toFixed(2) : null), area_mm2: partInfo.surface ? +partInfo.area.toFixed(3) : undefined, valid: null, source: 'OpenCascade kernel in the browser (feature tree)' } : null;
   const body = { request: g.request || '', title: p.name,
     /* the report names the configuration the numbers were built with, and its values, so a reader can rebuild
        exactly this part; no configuration is null, not an invented "Default" */
     configuration: cfg ? { name: cfg.name, values: cfg.values } : null,
     cad: { title: p.name, process: g.process || null, configuration: cfg ? cfg.name : null, params: (g.params || []).map((q) => ({ k: q.k, label: q.en, value: +q.v, unit: q.unit, source: q.src === 'user' ? 'user' : q.src === 'table' ? 'standard table' : 'default' })) },
     material: mat ? { name: mat[0], density_kg_m3: mat[1] * 1000, density_source: PMAT_SRC[p.material] || 'IDRIS Studio material table (typical value)' } : p.material,
-    measurements: genRes ? { x: sz[0], y: sz[1], z: sz[2], volume_mm3: +genRes.vol.toFixed(3), mass_g: mat ? +(genRes.vol / 1000 * mat[1]).toFixed(2) : null, valid: genRes.valid, source: 'OpenCascade kernel in the browser' }
-      : partInfo ? { x: sz[0], y: sz[1], z: sz[2], volume_mm3: partInfo.surface ? null : +partInfo.vol.toFixed(3), mass_g: partInfo.surface ? null : (mat ? +(partInfo.vol / 1000 * mat[1]).toFixed(2) : null), area_mm2: partInfo.surface ? +partInfo.area.toFixed(3) : undefined, valid: null, source: 'OpenCascade kernel in the browser (feature tree)' } : null,
-    part_check: fr ? { sf: fr.sf, von_mises_max_mpa: fr.vmax, max_displacement_mm: fr.dmax, solver: 'fea_part_3d', loads: (s.loads || []).length + feaReq(p).loads.length, supports: (s.supports || []).length + feaReq(p).supports.length } : null,
+    measurements, checks: p.gen && genRes ? genChecks(p, genRes) : [],
+    part_check: last ? { state: fr.state, reason: fr.reason, sf: last.sf, von_mises_p995_mpa: last.p995, von_mises_max_mpa: last.vmax, max_displacement_mm: last.dmax, df: last.df, at: last.at || null, secs: last.secs == null ? null : last.secs, src: last.src || 'POST /part-check', age: feaAgeText(last.at) } : { state: 'none' },
     rank: g.conceptRank && g.conceptRank.status === 'done' ? { ranking: (g.variants || []).filter((v) => v.rank).map((v) => ({ name: v.name, score: v.rank.score, values: { SF: v.fea && v.fea.sf, mass_g: v.kres && v.kres.mass } })) } : null,
     references: g.references || null, not_checked: g.not_checked || [] };
-  try { const res = await apiJSON('/report/part', body, 60000); const d = res.d || {};
-    if (!res.ok || !d.html) throw new Error(res.status === 404 ? L('this solver has no POST /report/part yet', 'solver ini belum punya POST /report/part') : d.error || `HTTP ${res.status}`);
-    if (w) { w.document.open(); w.document.write(d.html); w.document.close(); }
-    else { const u = URL.createObjectURL(new Blob([d.html], { type: 'text/html' })), a = h('a', { href: u, download: d.filename || 'idris-report.html' }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000); } }
-  catch (e) { if (w) w.close(); say(h('div', { class: 'warnbox bad' }, L('The report could not be made: ', 'Laporan tidak bisa dibuat: ') + e.message)); }
+  /* The browser report is the product: it is the only one that carries the kernel measurements. The solver's
+     POST /report/part answer does not measure the part and is not used to replace these numbers. */
+  const html = reportHTML(body);
+  const name = 'IDRIS-' + String(p.name || 'part').replace(/[^\w.-]+/g, '_') + '-report.html';
+  downloadHTML(html, name);
+  say(para(L(`Report downloaded: ${name} — built in this browser from the kernel volume, area and mass, the checks, and the solver result with its endpoint and time. Every number says where it came from.`, `Laporan terunduh: ${name} — dibuat di browser ini dari volume, luas, dan massa kernel, cek-nya, serta hasil solver dengan endpoint dan waktunya. Setiap angka menyebut sumbernya.`), 'm'));
 }
 
 /* ---- 8: solvers and benchmarks */
@@ -15916,20 +16013,64 @@ function dfmWallMap(mesh, sf) {
 }
 
 /* ---------- natural frequencies of the part ---------- */
+/* Modal / Frequency lifecycle, in one place so the tests see the code that ships. A solve is idle → running →
+ * done | failed | cancelled. The elapsed time is measured from the request start and kept on every ending, not
+ * only on success, and the request is aborted when its panel closes. */
+function modalPhase(rec, nowMs) {
+  const r = rec || { status: 'idle' }, running = r.status === 'running';
+  /* t0 comes from performance.now(), so the clock read here must come from the same one, not from Date.now() */
+  const now = nowMs == null ? (typeof performance !== 'undefined' ? performance.now() : Date.now()) : nowMs;
+  const secs = r.secs != null ? r.secs : running && r.t0 ? Math.max(0, (now - r.t0) / 1000) : null;
+  const LAB = { idle: ['not run', 'belum dijalankan'], running: ['running', 'berjalan'], done: ['done', 'selesai'], failed: ['failed', 'gagal'], cancelled: ['cancelled', 'dibatalkan'] };
+  const lab = LAB[r.status] || LAB.idle;
+  return { status: r.status || 'idle', secs, label: lab[0], labelId: lab[1] };
+}
 async function modalPart() {
   const p = state.part; if (!p) return say(para(L('Open a part first.', 'Buka part dulu.'), 'm'));
   const mesh = partMeshOrSay(); if (!mesh) return;
   const s = feaSetup(p); if (!mesh.map) mesh.map = feaTriFace(mesh);
-  const out = h('div', { class: 'tool-out' }), minF = h('input', { type: 'number', min: 0, step: 'any', class: 'visin', placeholder: L('optional', 'opsional'), value: p.modalMin || '' }), nm = h('select', { class: 'visin' }, [3, 6, 9, 12].map((n) => h('option', { value: n }, n))); nm.value = '6';
-  const run = async () => {
+  const out = h('div', { class: 'tool-out' }), minF = h('input', { type: 'number', min: 0, step: 'any', class: 'visin', placeholder: L('optional', 'opsional'), value: p.modalMin || '' }), nm = h('select', { class: 'visin' }, [3, 6, 9, 12].map((n) => h('option', { value: n }, n)));
+  nm.value = String((p.modal && p.modal.n_modes) || 6);
+  const rec = { status: 'idle', t0: 0, secs: null, err: null };
+  let ctrl = null, tick = null;
+  const status = h('div', { class: 'hint', 'aria-live': 'polite' });
+  const runBtn = h('button', { class: 'chip primary', onclick: () => run() }, L('Solve', 'Hitung'));
+  const cancelBtn = h('button', { class: 'chip', hidden: true, onclick: () => cancel() }, L('Cancel', 'Batal'));
+  const paint = () => {
+    const ph = modalPhase(rec), secs = ph.secs == null ? null : f(ph.secs, 1);
+    cancelBtn.hidden = ph.status !== 'running'; runBtn.disabled = ph.status === 'running';
+    status.textContent =
+      ph.status === 'running' ? L(`Solving ${nm.value} modes · ${f(ph.secs || 0, 0)} s elapsed. Cancel stops the request; nothing is saved.`, `Menghitung ${nm.value} mode · ${f(ph.secs || 0, 0)} s berjalan. Batal menghentikan request; tidak ada yang disimpan.`)
+        : ph.status === 'done' ? L(`Done in ${secs} s · source POST /solve/modal_part_3d.`, `Selesai dalam ${secs} s · sumber POST /solve/modal_part_3d.`)
+        : ph.status === 'cancelled' ? L(`Cancelled after ${secs} s · nothing was saved.`, `Dibatalkan setelah ${secs} s · tidak ada yang disimpan.`)
+        : ph.status === 'failed' ? L(`Failed after ${secs} s · ${rec.err}`, `Gagal setelah ${secs} s · ${rec.err}`)
+        : p.modal ? L(`Last solve: ${f(p.modal.lowest_hz, 1)} Hz, ${p.modal.n_modes || '?'} modes, ${f(p.modal.secs || 0, 1)} s${p.modal.at ? `, ${feaAgeText(p.modal.at)} ago` : ''}${p.modal.key === feaKey(p) ? '.' : ' — the part has changed since; solve again.'}`, `Hasil terakhir: ${f(p.modal.lowest_hz, 1)} Hz, ${p.modal.n_modes || '?'} mode, ${f(p.modal.secs || 0, 1)} s${p.modal.at ? `, ${feaAgeText(p.modal.at)} lalu` : ''}${p.modal.key === feaKey(p) ? '.' : ' — part sudah berubah; hitung lagi.'}`)
+        : L('Not run yet. Solve sends this part’s mesh, supports and material to the solver.', 'Belum dijalankan. Solve mengirim mesh, tumpuan, dan material part ini ke solver.');
+  };
+  function cancel() {
+    if (rec.status !== 'running') return;
+    rec.status = 'cancelled'; rec.secs = (performance.now() - rec.t0) / 1000;
+    if (ctrl) ctrl.abort(); if (tick) { clearInterval(tick); tick = null; } ctrl = null; paint();
+  }
+  async function run() {
+    if (rec.status === 'running') return;
     if (!s.supports.length) { out.innerHTML = ''; return out.append(h('div', { class: 'warnbox' }, L('Pick at least one support face first (Part Stress → Pick support faces). The frequencies depend on how the part is held; nothing is assumed.', 'Pilih minimal satu muka tumpuan dulu (Part Stress → Pilih muka tumpuan). Frekuensi bergantung cara part ditahan; tidak ada yang diasumsikan.')), h('div', { class: 'gen-var' }, h('button', { class: 'chip', onclick: () => { $('#modaldlg').remove(); partTool('fea'); } }, L('Open Part Stress setup', 'Buka pengaturan Part Stress')))); }
-    p.modalMin = minF.value; savePart(); out.innerHTML = ''; out.append(para(L('Solving the eigenproblem…', 'Menghitung masalah eigen…'), 'm'));
+    p.modalMin = minF.value; savePart(); out.innerHTML = '';
+    Object.assign(rec, { status: 'running', t0: performance.now(), secs: null, err: null });
+    ctrl = new AbortController(); paint(); tick = setInterval(paint, 1000);
     const body = { positions: Array.from(mesh.v, (x) => +x.toFixed(4)), indices: Array.from(mesh.t), material: p.material, supports: s.supports.map((x) => ({ where: feaWhere(mesh, mesh.map, x.face) })), n_modes: +nm.value };
     if (+minF.value > 0) body.min_frequency_hz = +minF.value;
-    const res = await apiJSON('/solve/modal_part_3d', body, 240000).catch((e) => ({ status: 0, d: { error: e.message } }));
+    let res;
+    try { res = await apiJSON('/solve/modal_part_3d', body, 240000, ctrl.signal); }
+    catch (e) { res = { status: 0, d: { error: e && e.name === 'AbortError' ? L('stopped', 'dihentikan') : e.message } }; }
+    if (tick) { clearInterval(tick); tick = null; }
+    ctrl = null;
+    if (rec.status === 'cancelled') return;
+    rec.secs = (performance.now() - rec.t0) / 1000;
     out.innerHTML = ''; const d = res.d || {}, o = d.outputs || {};
-    if (!res.ok || !d.ok || !Array.isArray(o.frequencies_hz)) return out.append(h('div', { class: 'warnbox bad' }, solverErr(res, 'POST /solve/modal_part_3d')));
-    p.modal = { lowest_hz: o.lowest_hz, at: Date.now() }; savePart();
+    if (!res.ok || !d.ok || !Array.isArray(o.frequencies_hz)) { rec.status = 'failed'; rec.err = solverErr(res, 'POST /solve/modal_part_3d'); paint(); return out.append(h('div', { class: 'warnbox bad' }, rec.err)); }
+    rec.status = 'done'; paint();
+    p.modal = { lowest_hz: o.lowest_hz, at: Date.now(), secs: rec.secs, n_modes: +nm.value, key: feaKey(p) }; savePart();
     const chk = (d.checks || []).find((c) => /frequency/i.test(c.name || ''));
     out.append(h('table', { class: 'tool-tab' }, h('tr', null, h('th', null, L('Mode', 'Mode')), h('th', null, 'Hz'), h('th', null, '')),
       ...o.frequencies_hz.map((hz, i) => h('tr', null, h('td', null, String(i + 1)), h('td', null, f(hz, 1)), h('td', null, o.modes && o.modes[i] && o.surface ? h('button', { class: 'chip', onclick: () => modalShow(o, i) }, L('Show shape', 'Lihat bentuk')) : '')))));
@@ -15940,10 +16081,13 @@ async function modalPart() {
     if ((o.not_checked || []).length) out.append(h('div', { class: 'notchk' }, h('b', null, L('Not checked by IDRIS', 'Tidak dicek oleh IDRIS')), h('ul', null, o.not_checked.map((x) => h('li', null, String(x))))));
     if (chk) out.append(sourceLine(`${chk.name}: ${chk.pass ? 'pass' : 'fail'}`));
   };
-  toolDlg('modaldlg', L('Natural frequencies of the part', 'Frekuensi alami part'),
+  const dlg = toolDlg('modaldlg', L('Natural frequencies of the part', 'Frekuensi alami part'),
     h('p', { class: 'hint' }, L(`Solver modal analysis on this part’s mesh, held at the ${s.supports.length} support face(s) picked in Part Stress (fully clamped). Only the structure’s own frequencies: no damping, no forced response.`, `Analisis modal solver pada mesh part ini, ditahan di ${s.supports.length} muka tumpuan yang dipilih di Part Stress (jepit penuh). Hanya frekuensi struktur sendiri: tanpa redaman, tanpa respons paksa.`)),
-    h('div', { class: 'gen-var' }, h('label', { class: 'visov' }, L('Modes', 'Mode'), nm), h('label', { class: 'visov' }, L('Minimum Hz', 'Hz minimum'), minF), h('button', { class: 'chip primary', onclick: run }, L('Solve', 'Hitung'))), out);
-  if (s.supports.length) run(); else run();
+    h('div', { class: 'gen-var' }, h('label', { class: 'visov' }, L('Modes', 'Mode'), nm), h('label', { class: 'visov' }, L('Minimum Hz', 'Hz minimum'), minF), runBtn, cancelBtn), status, out);
+  /* Closing the panel ends the request: a solver call must not outlive the window that asked for it. */
+  const mo = new MutationObserver(() => { if (!dlg.isConnected) { cancel(); mo.disconnect(); } });
+  mo.observe(document.body, { childList: true, subtree: true });
+  paint();
 }
 function modalShow(o, i) {
   const P = swapYZ(Float32Array.from(o.surface.positions)), D = swapYZ(Float32Array.from(o.modes[i].displacement || [])); if (D.length !== P.length) return;
