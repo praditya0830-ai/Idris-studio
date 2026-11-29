@@ -17365,6 +17365,7 @@ function f3therm(surf) {
     h('div', { class: 'lg-ticks' }, ticks.map((t) => h('span', null, f(t, 1))))),
     h('div', { class: 'lg-s' }, `Scale ${f(lo, 1)} … ${f(hi, 1)} °C`));
 }
+function f3key() { return state.runId + ':' + state.sel; }
 async function f3run(kind) {
   if (F3.busy) return;
   const g = f3geo();
@@ -17387,11 +17388,15 @@ async function f3run(kind) {
     body.loads = [{ face: top, film: { h_w_m2k: hh, sink_c: 20 } }];
   }
   F3.busy = true; F3.err = null; F3.res = null; F3.kind = kind; F3.elapsed = 0; F3.t0 = performance.now();
+  F3.resKey = f3key();
+  /* A cold Cloud Run container plus the gate can take 30 s; 300 s is the hard stop, and Cancel ends it early. */
+  const ctl = new AbortController(); F3.abort = ctl;
+  const limit = setTimeout(() => ctl.abort(), 300000);
   renderFea3d();
   const tick = setInterval(() => { if (!F3.busy) return; F3.elapsed = (performance.now() - F3.t0) / 1000; const e = $('#f3elapsed'); if (e) e.textContent = f(F3.elapsed, 1) + ' s'; }, 250);
   try {
     const r = await fetch(API + (kind === 'static' ? '/fea3d/static' : '/fea3d/thermal'), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal });
     const out = await r.json().catch(() => null);
     if (!out) throw new Error('The engine answered HTTP ' + r.status + ' without a JSON body.');
     if (out.deployed === false) throw new Error(out.reason || 'The FEA worker is not deployed yet.');
@@ -17402,8 +17407,13 @@ async function f3run(kind) {
     } else if (kind === 'thermal' && out.surface && out.surface.temperature) {
       f3therm(out.surface);
     }
-  } catch (e) { F3.err = e.message; F3.res = null; }
-  finally { clearInterval(tick); F3.busy = false; renderFea3d(); }
+  } catch (e) {
+    F3.err = e.name === 'AbortError'
+      ? 'Stopped: either 300 s passed without an answer or you pressed Cancel. Nothing was saved.'
+      : e.message;
+    F3.res = null;
+  }
+  finally { clearTimeout(limit); F3.abort = null; clearInterval(tick); F3.busy = false; renderFea3d(); }
 }
 function f3results() {
   const out = F3.res; if (!out) return null;
@@ -17436,8 +17446,11 @@ function renderFea3d() {
   if (F3.busy) {
     body.innerHTML = '';
     body.append(h('div', { class: 'f3' }, h('div', { class: 'f3h' }, h('b', null, '3D FEA — CalculiX'), h('span', null, 'solving on the worker')),
-      h('div', { class: 'f3st' }, h('span', { class: 'spin' }), h('span', null, F3.kind === 'static' ? 'Meshing and solving the static case…' : 'Meshing and solving the thermal case…')),
-      h('div', { class: 'f3note' }, 'Cold start: if the worker has been idle, the container takes up to ~30 s to wake before the solve begins. Elapsed ', h('b', { id: 'f3elapsed' }, f(F3.elapsed, 1) + ' s'))));
+      h('div', { class: 'f3st' }, h('span', { class: 'spin' }), h('span', null, L('Starting the FEA worker (up to ~60 s)…', 'Menyalakan FEA worker (sampai ~60 detik)…')),
+        h('b', { id: 'f3elapsed' }, f(F3.elapsed, 1) + ' s'), h('span', { class: 'f3note' }, '/ 300 s')),
+      h('div', { class: 'f3row' }, h('button', { class: 'f3btn alt', onclick: () => { if (F3.abort) F3.abort.abort(); } }, L('Cancel', 'Batalkan'))),
+      h('div', { class: 'f3note' }, L('Cold start: an idle container has to pull the image and run its benchmark gate before it can mesh. The request is abandoned at 300 s, not left spinning.',
+        'Cold start: container yang menganggur harus menarik image dan menjalankan gate benchmark sebelum bisa meshing. Permintaan dihentikan di 300 s, bukan berputar tanpa akhir.'))));
     return;
   }
   if (!F3.caps) {
@@ -17476,6 +17489,12 @@ function renderFea3d() {
       h('button', { class: 'f3btn', id: 'f3goTherm', disabled: canTherm && g ? null : 'disabled', title: canTherm ? '' : why(anTherm), onclick: () => f3run('thermal') }, 'Solve thermal'),
       h('button', { class: 'f3btn alt', onclick: () => { viewer.showField(false); const lg = $('#legend'); if (lg) lg.hidden = true; } }, 'Hide contour')),
     h('div', { class: 'f3note' }, 'Support: the face at minimum Z, fully fixed. Load: the face at maximum Z — pressure pressing in, or a film to a 20 °C room. Both are defaults; the payload the worker accepts is documented in fea_worker/README.md.'),
+    h('div', { class: 'f3row' }, ['modal', 'topology', 'drop_test', 'cfd_3d'].map((n) => {
+      const a = (caps.analyses || {})[n] || {};
+      return h('span', { class: 'f3badge no', title: a.reason || (dep ? 'not built in this worker yet' : (caps.reason || 'the worker is not deployed')) }, n.replace('_3d', ' 3D').replace('_', ' ') + ': ' + L('unavailable', 'belum tersedia'));
+    })),
+    F3.res && F3.resKey && F3.resKey !== f3key() ? h('div', { class: 'f3err' }, L('This result is stale: it was solved on a different model than the one open now. Solve again before reading it.',
+      'Hasil ini basi: dihitung dari model yang berbeda dengan yang terbuka sekarang. Jalankan lagi sebelum dibaca.')) : null,
     F3.err ? h('div', { class: 'f3err' }, F3.err) : null,
     res,
     h('div', { class: 'f3note' }, 'Everything above is what the worker measured: equilibrium or energy balance, convergence at two element sizes, and the list of physics it does not model. A greyed button means the worker cannot do it yet, and the tooltip says why.')));
