@@ -17381,7 +17381,7 @@ async function f3run(kind) {
   if (kind === 'static') {
     const p = Math.abs(+((($('#f3p') || {}).value) || 1)) || 1;
     body.constraints = [{ face: base, dofs: [1, 2, 3] }];
-    body.loads = [{ face: top, pressure_mpa: -p }];   // negative = pressing into the top face
+    body.loads = [{ face: top, pressure_mpa: p }];    // positive = pressing into the top face (CalculiX *DLOAD P)
   } else {
     const t = +((($('#f3t') || {}).value) || 80), hh = Math.abs(+((($('#f3h') || {}).value) || 10)) || 10;
     body.constraints = [{ face: base, temperature_c: t }];
