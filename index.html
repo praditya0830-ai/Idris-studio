@@ -1064,6 +1064,35 @@ body.sketching #lppEdit{display:block;height:100%;overflow-y:auto}
   body.cad .cchecks{left:var(--ovL);right:calc(var(--ovR) + 96px);max-width:none}
   body.cad.hide-tree .cchecks{left:12px}
 }
+/* 3D FEA (CalculiX) panel — a real solve, so every number shown here comes from the worker */
+.f3{display:grid;gap:10px;padding:10px 12px;overflow:auto}
+.f3h{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.f3h b{font-size:13px}
+.f3h span{color:var(--muted);font-size:11.5px}
+.f3st{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);flex-wrap:wrap}
+.f3dot{width:8px;height:8px;border-radius:50%;background:var(--dim);flex:none}
+.f3dot.ok{background:var(--ok)} .f3dot.no{background:var(--warn)}
+.f3row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.f3row label{font-size:11.5px;color:var(--muted);display:flex;gap:4px;align-items:center}
+.f3row input,.f3row select{background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:5px;padding:4px 6px;font-size:12px;width:78px}
+.f3row select{width:auto}
+.f3btn{background:var(--accent);color:#fff;border:0;border-radius:6px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer}
+.f3btn:disabled{background:var(--chrome2);color:var(--dim);cursor:not-allowed}
+.f3btn.alt{background:var(--chrome2);color:var(--text);border:1px solid var(--line2)}
+.f3badge{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:1px 8px;font-size:10.5px;font-weight:600;border:1px solid var(--line2);color:var(--muted)}
+.f3badge.ok{color:var(--ok);border-color:var(--ok)} .f3badge.no{color:var(--warn);border-color:var(--warn)}
+.f3note{font-size:11.5px;color:var(--muted);line-height:1.45}
+.f3cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}
+.f3card{border:1px solid var(--line);border-radius:7px;padding:7px 9px;background:var(--panel)}
+.f3card .k{font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.f3card .v{font-size:15px;font-weight:600}
+.f3card .u{font-size:10.5px;color:var(--muted);margin-left:2px}
+.f3card.bad{border-color:var(--warn)} .f3card.bad .v{color:var(--warn)}
+.f3tbl{width:100%;border-collapse:collapse;font-size:11px}
+.f3tbl th,.f3tbl td{text-align:left;padding:2px 6px;border-bottom:1px solid var(--hair);color:var(--muted)}
+.f3tbl td.n{text-align:right;font-variant-numeric:tabular-nums;color:var(--text)}
+.f3err{border:1px solid var(--warn);border-radius:6px;padding:7px 9px;font-size:11.5px;color:var(--warn)}
+.f3ul{margin:2px 0 0;padding-left:16px;font-size:11px;color:var(--muted)}
 /* the Checks bar sits between the tree and the chat at every width; at 1024 px the chat is 400 px wide and the
    bar used to run underneath it, which cut the Strength line off the screen */
 body.cad .cchecks{left:calc(var(--treeW,280px) + 24px);right:424px;max-width:none}
@@ -1257,6 +1286,7 @@ if(t==="system")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"lig
           <button class="on" data-dtab="sim">Gear check</button>
           <button data-dtab="study">Design study</button>
           <button data-dtab="fea">Analysis</button>
+          <button data-dtab="fea3d" title="Real 3D FEA: CalculiX + gmsh on the FEA worker">3D FEA</button>
           <span class="dsub" id="dockSub">no variant selected</span>
           <button class="hidedock" id="dockHide" title="Hide the results panel" aria-label="Hide results"><svg class="i"><use href="#i-x"/></svg></button>
           <button class="tog" id="dockTog" aria-label="Collapse results"><svg class="i"><use href="#i-chev"/></svg></button>
@@ -1264,6 +1294,7 @@ if(t==="system")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"lig
         <div class="dbody" id="simBody"></div>
         <div class="dbody" id="studyBody" hidden></div>
         <div class="dbody" id="feaBody" hidden></div>
+        <div class="dbody" id="fea3dBody" hidden></div>
       </div>
     </section>
 
@@ -2239,6 +2270,8 @@ function setDtab(t) {
   state.dtab = t;
   document.querySelectorAll('.dtabs [data-dtab]').forEach((b) => b.classList.toggle('on', b.dataset.dtab === t));
   $('#simBody').hidden = t !== 'sim'; $('#studyBody').hidden = t !== 'study'; $('#feaBody').hidden = t !== 'fea';
+  const f3 = $('#fea3dBody'); if (f3) f3.hidden = t !== 'fea3d';
+  if (t === 'fea3d' && typeof renderFea3d === 'function') renderFea3d();
   setDock(true);
   if (typeof applyField === 'function' && state.an) { renderAnalysis(); applyField(); }
 }
@@ -17394,6 +17427,223 @@ async function manufacturingPanel() {
     const t = String(text || '').trim().toLowerCase();
     if (/^(manufacturing|sambungan|produksi|joining)$/.test(t)) { addUser(text); return manufacturingPanel(); }
     return ht2.apply(this, arguments); }; }
+
+/* ---------------------------------------------------------------- 3D FEA (CalculiX)
+ * The only panel in this file whose numbers come from a solver instead of a screen-level model. It calls the engine's
+ * /fea3d/* routes, which proxy the Cloud Run worker (CalculiX + gmsh); the worker token stays on the engine, never in
+ * this page. When the worker is not deployed the buttons stay grey and the reason is shown, which is what
+ * /capabilities is for. Geometry is the STL of the variant on screen, so the solve is on the part the engineer is
+ * looking at rather than on a box that only resembles it. */
+const F3 = { caps: null, capsErr: null, busy: false, res: null, kind: 'static', err: null, elapsed: 0 };
+window.__fea3d = F3;
+
+function f3b64(buf) {
+  const bytes = new Uint8Array(buf); let s = ''; const CH = 0x8000;
+  for (let i = 0; i < bytes.length; i += CH) s += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+  return btoa(s);
+}
+/** Bounds of a binary STL, so the default support and load faces sit on the real part rather than on a guess. */
+function f3bounds(buf) {
+  try {
+    const dv = new DataView(buf);
+    if (buf.byteLength < 84) return null;
+    const n = dv.getUint32(80, true);
+    if (n <= 0 || 84 + n * 50 > buf.byteLength) return null;
+    const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < n; i++) { const o = 84 + i * 50 + 12;
+      for (let v = 0; v < 3; v++) for (let k = 0; k < 3; k++) { const x = dv.getFloat32(o + v * 12 + k * 4, true); if (x < mn[k]) mn[k] = x; if (x > mx[k]) mx[k] = x; } }
+    if (!isFinite(mn[0])) return null;
+    return { mn, mx, tris: n };
+  } catch (e) { return null; }
+}
+function f3geo() {
+  if (state.sel == null) return null;
+  const rec = state.stl[state.runId + ':' + state.sel];
+  const part = rec && rec.parts && rec.parts[0];
+  if (!part || !part.buf) return null;
+  const b = f3bounds(part.buf);
+  if (!b) return null;
+  return { b64: f3b64(part.buf), b, name: part.name || 'model', tris: b.tris };
+}
+async function f3caps(force) {
+  if (F3.caps && !force) return F3.caps;
+  try {
+    const r = await fetch(API + '/fea3d/capabilities');
+    const out = await r.json();
+    F3.caps = out && typeof out === 'object' ? out : { deployed: false, reason: 'the engine sent no capabilities' };
+  } catch (e) { F3.capsErr = e.message; F3.caps = { deployed: false, reason: 'could not reach the engine: ' + e.message }; }
+  return F3.caps;
+}
+function f3badge(an) {
+  if (!an) return h('span', { class: 'f3badge' }, 'unknown');
+  if (!an.available) return h('span', { class: 'f3badge no', title: an.reason || '' }, 'not available');
+  return an.validated
+    ? h('span', { class: 'f3badge ok', title: 'the benchmark gate ran in the worker and passed' }, 'validated')
+    : h('span', { class: 'f3badge no', title: an.reason || 'the gate did not run in this build' }, 'not benchmarked');
+}
+function f3bench(an) {
+  const rows = (an && an.benchmarks) || [];
+  if (!rows.length) return null;
+  return h('details', null, h('summary', { class: 'f3note' }, `Benchmarks behind this badge (${rows.filter((r) => r.passed).length}/${rows.length} passed)`),
+    h('table', { class: 'f3tbl' }, h('thead', null, h('tr', null, ['Case', 'Reference', 'Measured', 'Error', 'Gate'].map((t) => h('th', null, t)))),
+      h('tbody', null, rows.map((r) => h('tr', null, h('td', { title: r.description || '' }, r.name),
+        h('td', { class: 'n' }, `${f(r.reference, 2)} ${r.unit || ''}`), h('td', { class: 'n' }, `${f(r.measured, 2)} ${r.unit || ''}`),
+        h('td', { class: 'n' }, r.error_pct == null ? '—' : f(r.error_pct, 2) + ' %'),
+        h('td', null, r.passed ? 'pass' : 'fail'))))));
+}
+function f3card(k, v, u, bad) {
+  return h('div', { class: 'f3card' + (bad ? ' bad' : '') }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v, u ? h('span', { class: 'u' }, u) : null));
+}
+function f3therm(surf) {
+  const P = Float32Array.from(surf.positions);
+  for (let i = 0; i < P.length; i += 3) { const y = P[i + 1]; P[i + 1] = P[i + 2]; P[i + 2] = -y; }
+  viewer.setField({ positions: P, indices: Uint32Array.from(surf.indices), displacement: null });
+  const T = Float32Array.from(surf.temperature);
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < T.length; i++) { if (T[i] < lo) lo = T[i]; if (T[i] > hi) hi = T[i]; }
+  viewer.setFieldScalar(T, lo, hi, false); viewer.showField(true);
+  const lg = $('#legend'); lg.hidden = false; lg.innerHTML = '';
+  const stops = Array.from({ length: 11 }, (_, i) => turboJS(i / 10)).reverse();
+  const ticks = Array.from({ length: 6 }, (_, i) => hi - (hi - lo) * i / 5);
+  lg.append(h('div', { class: 'lg-t' }, 'Temperature (°C)'), h('div', { class: 'lg-b' }, h('div', { class: 'lg-bar', style: `background:linear-gradient(${stops.join(',')})` }),
+    h('div', { class: 'lg-ticks' }, ticks.map((t) => h('span', null, f(t, 1))))),
+    h('div', { class: 'lg-s' }, `Scale ${f(lo, 1)} … ${f(hi, 1)} °C`));
+}
+function f3key() { return state.runId + ':' + state.sel; }
+async function f3run(kind) {
+  if (F3.busy) return;
+  const g = f3geo();
+  if (!g) { F3.err = 'Open a variant first: the solve runs on the model that is on screen, not on a stand-in box.'; F3.res = null; renderFea3d(); return; }
+  const span = [0, 1, 2].map((k) => g.b.mx[k] - g.b.mn[k]), diag = Math.hypot(span[0], span[1], span[2]) || 100;
+  const sizeIn = +((($('#f3size') || {}).value) || 0);
+  const size = Math.max(0.5, isFinite(sizeIn) && sizeIn > 0 ? sizeIn : diag / 40);
+  const c = [0, 1, 2].map((k) => (g.b.mn[k] + g.b.mx[k]) / 2);
+  const base = { point: [c[0], c[1], g.b.mn[2]], normal: [0, 0, -1] };
+  const top = { point: [c[0], c[1], g.b.mx[2]], normal: [0, 0, 1] };
+  const mat = (($('#f3mat') || {}).value) || 'steel';
+  const body = { geometry: { stl_b64: g.b64 }, mesh: { size_mm: size, order: 2 }, material: mat, constraints: [], loads: [] };
+  if (kind === 'static') {
+    const p = Math.abs(+((($('#f3p') || {}).value) || 1)) || 1;
+    body.constraints = [{ face: base, dofs: [1, 2, 3] }];
+    body.loads = [{ face: top, pressure_mpa: p }];    // positive = pressing into the top face (CalculiX *DLOAD P)
+  } else {
+    const t = +((($('#f3t') || {}).value) || 80), hh = Math.abs(+((($('#f3h') || {}).value) || 10)) || 10;
+    body.constraints = [{ face: base, temperature_c: t }];
+    body.loads = [{ face: top, film: { h_w_m2k: hh, sink_c: 20 } }];
+  }
+  F3.busy = true; F3.err = null; F3.res = null; F3.kind = kind; F3.elapsed = 0; F3.t0 = performance.now();
+  F3.resKey = f3key();
+  /* A cold Cloud Run container plus the gate can take 30 s; 300 s is the hard stop, and Cancel ends it early. */
+  const ctl = new AbortController(); F3.abort = ctl;
+  const limit = setTimeout(() => ctl.abort(), 300000);
+  renderFea3d();
+  const tick = setInterval(() => { if (!F3.busy) return; F3.elapsed = (performance.now() - F3.t0) / 1000; const e = $('#f3elapsed'); if (e) e.textContent = f(F3.elapsed, 1) + ' s'; }, 250);
+  try {
+    const r = await fetch(API + (kind === 'static' ? '/fea3d/static' : '/fea3d/thermal'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal });
+    const out = await r.json().catch(() => null);
+    if (!out) throw new Error('The engine answered HTTP ' + r.status + ' without a JSON body.');
+    if (out.deployed === false) throw new Error(out.reason || 'The FEA worker is not deployed yet.');
+    if (!out.ok) throw new Error(out.error || out.reason || 'The worker refused the solve.');
+    F3.res = out;
+    if (kind === 'static' && out.surface && out.surface.von_mises) {
+      feaContour({ surf: out.surface, vm: Float32Array.from(out.surface.von_mises), vmax: out.max_von_mises_mpa });
+    } else if (kind === 'thermal' && out.surface && out.surface.temperature) {
+      f3therm(out.surface);
+    }
+  } catch (e) {
+    F3.err = e.name === 'AbortError'
+      ? 'Stopped: either 300 s passed without an answer or you pressed Cancel. Nothing was saved.'
+      : e.message;
+    F3.res = null;
+  }
+  finally { clearTimeout(limit); F3.abort = null; clearInterval(tick); F3.busy = false; renderFea3d(); }
+}
+function f3results() {
+  const out = F3.res; if (!out) return null;
+  const stat = out.analysis === 'static_linear';
+  const cards = stat ? [
+    f3card('Max von Mises', f(out.max_von_mises_mpa, 2), 'MPa'),
+    /* a stiff 60 mm steel box moves 0.000283 mm; at three decimals that reads as a suspicious 0.000, so small values keep three significant digits */
+    f3card('Max displacement', f(out.max_disp_mm, Math.abs(out.max_disp_mm) < 0.001 ? 6 : Math.abs(out.max_disp_mm) < 0.01 ? 5 : 3), 'mm'),
+    out.safety_factor && out.safety_factor.value != null ? f3card('Safety factor', f(out.safety_factor.value, 2), '', out.safety_factor.pass === false) : null,
+  ] : [
+    f3card('Hot spot', f(out.max_temperature_c, 1), '°C'),
+    f3card('Cold spot', f(out.min_temperature_c, 1), '°C'),
+    f3card('ΔT', f(out.delta_temperature_c, 1), '°C'),
+  ];
+  const eq = out.equilibrium || out.energy_balance;
+  const conv = out.convergence || {};
+  const warn = out.warnings || [];
+  return h('div', { class: 'f3' },
+    h('div', { class: 'f3cards' }, cards.filter(Boolean)),
+    eq ? h('div', { class: 'f3note' },
+      (stat ? `Equilibrium: reactions vs load, error ${f(eq.error_pct, 3)} % ` : `Energy balance: error ${f(eq.error_pct, 3)} % `),
+      eq.pass === true ? h('span', { class: 'f3badge ok' }, 'pass') : eq.pass === false ? h('span', { class: 'f3badge no' }, 'fail') : h('span', { class: 'f3badge', title: eq.reason || '' }, 'not checked')) : null,
+    conv.converged != null ? h('div', { class: 'f3note' }, `Convergence: ${conv.converged ? 'converged' : 'not converged'} at two element sizes`, conv.delta_stress_pct != null ? ` (${f(conv.delta_stress_pct, 2)} %)` : conv.delta_max_pct != null ? ` (${f(conv.delta_max_pct, 2)} %)` : '') : null,
+    h('div', { class: 'f3note' }, `${out.mesh.elements} ${out.mesh.element_type} elements at ${f(out.mesh.size_mm, 2)} mm · ${f(out.seconds, 2)} s on the worker`),
+    warn.length ? h('div', null, h('div', { class: 'f3note' }, 'Warnings'), h('ul', { class: 'f3ul' }, warn.map((w) => h('li', null, w)))) : null,
+    out.not_checked ? h('details', null, h('summary', { class: 'f3note' }, 'What this analysis does not cover'), h('ul', { class: 'f3ul' }, out.not_checked.map((w) => h('li', null, w)))) : null);
+}
+function span2(g) { return [0, 1, 2].map((k) => f(g.b.mx[k] - g.b.mn[k], 0)).join(' × ') + ' mm'; }
+function renderFea3d() {
+  const body = $('#fea3dBody'); if (!body) return;
+  if (F3.busy) {
+    body.innerHTML = '';
+    body.append(h('div', { class: 'f3' }, h('div', { class: 'f3h' }, h('b', null, '3D FEA — CalculiX'), h('span', null, 'solving on the worker')),
+      h('div', { class: 'f3st' }, h('span', { class: 'spin' }), h('span', null, L('Starting the FEA worker (up to ~60 s)…', 'Menyalakan FEA worker (sampai ~60 detik)…')),
+        h('b', { id: 'f3elapsed' }, f(F3.elapsed, 1) + ' s'), h('span', { class: 'f3note' }, '/ 300 s')),
+      h('div', { class: 'f3row' }, h('button', { class: 'f3btn alt', onclick: () => { if (F3.abort) F3.abort.abort(); } }, L('Cancel', 'Batalkan'))),
+      h('div', { class: 'f3note' }, L('Cold start: an idle container has to pull the image and run its benchmark gate before it can mesh. The request is abandoned at 300 s, not left spinning.',
+        'Cold start: container yang menganggur harus menarik image dan menjalankan gate benchmark sebelum bisa meshing. Permintaan dihentikan di 300 s, bukan berputar tanpa akhir.'))));
+    return;
+  }
+  if (!F3.caps) {
+    body.innerHTML = '';
+    body.append(h('div', { class: 'f3' }, h('div', { class: 'f3st' }, h('span', { class: 'spin' }), h('span', null, 'Reading the worker capabilities…'))));
+    f3caps().then(renderFea3d);
+    return;
+  }
+  const caps = F3.caps, dep = caps.deployed !== false;
+  const anStat = (caps.analyses || {}).static_linear, anTherm = (caps.analyses || {}).thermal_steady;
+  const g = f3geo();
+  const size = g ? (Math.hypot(g.b.mx[0] - g.b.mn[0], g.b.mx[1] - g.b.mn[1], g.b.mx[2] - g.b.mn[2]) / 40) : 0;
+  const canStatic = dep && anStat && anStat.available, canTherm = dep && anTherm && anTherm.available;
+  const why = (a) => !dep ? (caps.reason || 'the FEA worker is not deployed') : (a && a.reason) || 'not available in this build';
+  const res = f3results();
+  body.innerHTML = '';
+  body.append(h('div', { class: 'f3' },
+    h('div', { class: 'f3h' }, h('b', null, '3D FEA — CalculiX + gmsh'), h('span', null, 'real solve on the deployed worker')),
+    h('div', { class: 'f3st' }, h('span', { class: 'f3dot ' + (dep ? 'ok' : 'no') }),
+      h('span', null, dep ? `worker online${caps.version ? ' · v' + caps.version : ''}${caps.ccx_version ? ' · ' + String(caps.ccx_version).replace(/^This is Version /, 'ccx ') : ''}${caps.gmsh_version ? ' · gmsh ' + caps.gmsh_version : ''}` : `worker not deployed: ${caps.reason || 'no reason given'}`),
+      h('button', { class: 'f3btn alt', onclick: () => { F3.caps = null; renderFea3d(); } }, 'Refresh')),
+    h('div', { class: 'f3row' }, h('span', { class: 'f3note' }, 'Static:'),
+      f3badge(anStat || (dep ? null : { available: false, reason: caps.reason })),
+      h('span', { class: 'f3note' }, 'Thermal:'),
+      f3badge(anTherm || (dep ? null : { available: false, reason: caps.reason }))),
+    f3bench(anStat), f3bench(anTherm),
+    g ? h('div', { class: 'f3note' }, `Model: ${g.name} · ${g.tris.toLocaleString()} triangles · ${span2(g)}`) : h('div', { class: 'f3note' }, 'No model on screen yet — open a variant and this panel can solve it.'),
+    h('div', { class: 'f3row' },
+      h('label', null, 'Material', h('select', { id: 'f3mat' }, ['steel', 'aluminium', 'stainless', 'titanium', 'copper', 'concrete'].map((m) => h('option', { value: m, selected: m === 'steel' ? 'selected' : null }, m)))),
+      h('label', null, 'Element mm', h('input', { id: 'f3size', type: 'number', min: '0.5', step: '0.5', value: size ? size.toFixed(1) : '5' })),
+      h('label', null, 'Pressure MPa', h('input', { id: 'f3p', type: 'number', min: '0', step: '0.1', value: '1' })),
+      h('label', null, 'Hold °C', h('input', { id: 'f3t', type: 'number', step: '5', value: '80' })),
+      h('label', null, 'Film W/m²K', h('input', { id: 'f3h', type: 'number', min: '0', step: '1', value: '10' }))),
+    h('div', { class: 'f3row' },
+      h('button', { class: 'f3btn', id: 'f3goStat', disabled: canStatic && g ? null : 'disabled', title: canStatic ? '' : why(anStat), onclick: () => f3run('static') }, 'Solve static'),
+      h('button', { class: 'f3btn', id: 'f3goTherm', disabled: canTherm && g ? null : 'disabled', title: canTherm ? '' : why(anTherm), onclick: () => f3run('thermal') }, 'Solve thermal'),
+      h('button', { class: 'f3btn alt', onclick: () => { viewer.showField(false); const lg = $('#legend'); if (lg) lg.hidden = true; } }, 'Hide contour')),
+    h('div', { class: 'f3note' }, 'Support: the face at minimum Z, fully fixed. Load: the face at maximum Z — pressure pressing in, or a film to a 20 °C room. Both are defaults; the payload the worker accepts is documented in fea_worker/README.md.'),
+    h('div', { class: 'f3row' }, ['modal', 'topology', 'drop_test', 'cfd_3d'].map((n) => {
+      const a = (caps.analyses || {})[n] || {};
+      return h('span', { class: 'f3badge no', title: a.reason || (dep ? 'not built in this worker yet' : (caps.reason || 'the worker is not deployed')) }, n.replace('_3d', ' 3D').replace('_', ' ') + ': ' + L('unavailable', 'belum tersedia'));
+    })),
+    F3.res && F3.resKey && F3.resKey !== f3key() ? h('div', { class: 'f3err' }, L('This result is stale: it was solved on a different model than the one open now. Solve again before reading it.',
+      'Hasil ini basi: dihitung dari model yang berbeda dengan yang terbuka sekarang. Jalankan lagi sebelum dibaca.')) : null,
+    F3.err ? h('div', { class: 'f3err' }, F3.err) : null,
+    res,
+    h('div', { class: 'f3note' }, 'Everything above is what the worker measured: equilibrium or energy balance, convergence at two element sizes, and the list of physics it does not model. A greyed button means the worker cannot do it yet, and the tooltip says why.')));
+}
 
 window.__idris = { state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo,
   /* read-only: the loaded kernel, so a spec or a console can inspect what the wrapper exposes */
