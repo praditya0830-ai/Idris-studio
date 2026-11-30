@@ -15069,13 +15069,17 @@ async function asmPoll(a) {
     const s = await apiJSON('/assembly/design/' + encodeURIComponent(a.id), undefined, 20000).catch(() => null); if (!s) continue;
     const d = s.d || {};
     Object.assign(a, { parts: d.parts || a.parts, review: d.review || a.review, eta: d.eta_s, elapsed: d.elapsed_s, perPart: d.seconds_per_part, assembly: d.assembly || a.assembly, events: d.events || [], notChecked: d.not_checked || a.notChecked, stopped: d.stopped,
-      progress: d.progress || a.progress, stages: d.stages || a.stages, stage: d.stage || a.stage, rule: d.rule || a.rule, paused: d.paused === true, aiSteps: d.ai_code_steps || a.aiSteps });
+      progress: d.progress || a.progress, stages: d.stages || a.stages, engineStage: d.stage || a.engineStage, rule: d.rule || a.rule, paused: d.paused === true, aiSteps: d.ai_code_steps || a.aiSteps });
     asmSyncSkipped(a, d);
     if (s.status === 404 || d.status === 'expired' || (s.status === 404 && d.expired)) {
       if (d.expired === true || d.status === 'expired') { a.status = 'expired'; a.expired = true; a.error = null; break; }
       a.status = 'failed'; a.error = L('The solver no longer knows this job.', 'Solver tidak lagi mengenal job ini.'); break;
     }
     if (d.status === 'paused') { a.status = 'paused'; break; }
+    /* Rule B: every part has its variants and the job waits for one choice per part. That is a stop, like a review:
+       the panel is what the engineer acts on, and polling continues after a choice. */
+    Object.assign(a, { choiceNeeded: d.choice_needed || a.choiceNeeded });
+    if (d.status === 'awaiting_part_choice') { a.status = 'awaiting_part_choice'; break; }
     if (d.status === 'awaiting_review') { a.status = 'awaiting_review'; break; }
     if (d.status === 'done' || d.status === 'failed') { a.status = d.status; a.error = d.error || null; }
     renderAsm();
@@ -15235,6 +15239,11 @@ function asmReviewRow(a, pt) {
     asm.length ? h('div', { class: 'arg-asm' }, h('b', null, L('Assumed', 'Asumsi')), h('ul', null, asm.map((x) => h('li', null, x)))) : null,
     fail ? h('div', { class: 'arg-fail', role: 'note' }, h('b', null, L('Failed: ', 'Gagal: ')), fail) : null,
     h('div', { class: 'arg-act' },
+      /* rule C: a part's other two variants are alternatives that can be swapped in here, without a redesign */
+      ...asmVariantRows(pt).filter((v) => v.ok && v.variant !== ((pt.chosen ?? -1) + 1)).map((v) =>
+        h('button', { class: 'chip', 'data-do': 'swap', 'data-variant': String(v.variant), disabled: busy,
+          title: `${v.name || ''} — ${v.rung || ''}`, onclick: () => asmChoose(a, pt, v.variant) },
+          L(`Swap to ${v.variant} (${v.rung || '?'})`, `Tukar ke ${v.variant} (${v.rung || '?'})`))),
       h('button', { class: 'chip', 'data-do': 'edit', disabled: busy, onclick: () => asmEditSizes(a, pt) }, L('Edit sizes', 'Ubah ukuran')),
       h('button', { class: 'chip', 'data-do': 'redesign', disabled: busy, onclick: () => asmRedesign(a, pt) }, L('Redesign', 'Desain ulang')),
       h('button', { class: 'chip', 'data-do': 'skip', disabled: busy || !!pt.skipped, 'aria-pressed': pt.skipped ? 'true' : 'false', onclick: () => { pt.skipped = true; renderAsm(); } }, L('Skip', 'Lewati'))));
@@ -15320,6 +15329,92 @@ function asmRestart() {
   a.expired = false; a.error = null; a.parts = []; a.review = null; a.approved = false;
   return assemblyStart();
 }
+/* ---- Bagian 3: the variants of each part of an assembly (rule B chooses, rule C swaps) ----------------------
+ * The three variants of every custom part come from the engine's own job (`parts[].variants`, built by rule A on
+ * the ladder). A thumbnail is built here by the same kernel builder a part's variant uses; when the kernel cannot
+ * build one, the row still shows its rung and the reason instead of a picture. */
+function asmVariantRows(part) { return Array.isArray(part && part.variants) ? part.variants : []; }
+async function asmVariantThumb(a, part, v, img) {
+  if (!img || !v || !v.cad || !(viewer && viewer.ok)) return;
+  const key = `${part.id}:${v.variant}`;
+  a.thumbs = a.thumbs || {};
+  if (a.thumbs[key]) { img.src = a.thumbs[key]; img.classList.add('on'); return; }
+  try {
+    const cad = v.cad; let mesh = null;
+    const tree = Array.isArray(cad.feature_tree) ? cad.feature_tree : [];
+    if (tree.length) {
+      const out = await jobBuildFull({ id: 'av-thumb-' + key, name: String(cad.title || part.name || 'variant'),
+        material: cad.material || 'aluminium', params: [], configs: [], features: tree.slice(),
+        tree: { numbers: Array.isArray(cad.numbers) ? cad.numbers : [] } });
+      if (out && out.body) mesh = jobBodyMesh(out.body);
+    } else if (cad.code) {
+      const P = Object.fromEntries((cad.params || []).filter((q) => q && q.k != null).map((q) => [q.k, +q.value]));
+      const r = await genCall({ t: 'run', code: cad.code, params: P }, 60000);
+      mesh = r && r.mesh;
+    }
+    const src = mesh ? jobSnap(mesh) : null;
+    if (src) { a.thumbs[key] = src; img.src = src; img.classList.add('on'); }
+  } catch (e) { /* no picture: the rung and the reason are still shown, never a placeholder drawing */ }
+}
+async function asmChoose(a, part, variant) {
+  if (!a || !a.id || a.choosing) return;
+  a.choosing = true; a.choiceError = null; renderAsm();
+  const r = await apiJSON(`/assembly/job/${encodeURIComponent(a.id)}/choose`, { part_id: part.id, variant }, 30000)
+    .catch((e) => ({ status: 0, d: { error: e.message } }));
+  const d = r.d || {};
+  if (!r.ok) a.choiceError = String(d.error || `HTTP ${r.status}`);
+  else Object.assign(a, { parts: d.parts || a.parts, review: d.review || a.review, status: d.status || a.status,
+    stages: d.stages || a.stages, engineStage: d.stage || a.engineStage, choiceNeeded: d.choice_needed || [], assembly: d.assembly || a.assembly });
+  a.choosing = false; renderAsm();
+  if (r.ok && a.status === 'running') asmPoll(a);
+}
+async function asmChooseRecommended(a) {
+  if (!a || !a.id || a.choosing) return;
+  a.choosing = true; a.choiceError = null; renderAsm();
+  const r = await apiJSON(`/assembly/job/${encodeURIComponent(a.id)}/choose`, { action: 'recommended' }, 30000)
+    .catch((e) => ({ status: 0, d: { error: e.message } }));
+  const d = r.d || {};
+  if (!r.ok) a.choiceError = String(d.error || `HTTP ${r.status}`);
+  else Object.assign(a, { parts: d.parts || a.parts, review: d.review || a.review, status: d.status || a.status,
+    stages: d.stages || a.stages, engineStage: d.stage || a.engineStage, choiceNeeded: d.choice_needed || [], assembly: d.assembly || a.assembly });
+  a.choosing = false; renderAsm();
+  if (r.ok && a.status === 'running') asmPoll(a);
+}
+function asmChoicePanel(box, a) {
+  const parts = (a.parts || []).filter((pt) => asmVariantRows(pt).length && pt.status !== 'standard');
+  const card = h('section', { class: 'asm-review-gate', id: 'asmChoiceGate', role: 'region',
+    'aria-label': L('Choose one variant per part', 'Pilih satu varian per part') },
+    h('div', { class: 'arg-h' }, h('b', null, L('Choose one variant per part', 'Pilih satu varian per part')),
+      h('span', { class: 'arg-sub' }, L('the job waits here; nothing is assembled yet', 'job menunggu di sini; belum ada yang dirakit'))),
+    h('p', { class: 'arg-stage', id: 'asmChoiceStage' }, L('Stage 4: every part has its variants from rule A.', 'Tahap 4: tiap part punya variannya dari aturan A.')));
+  card.append(h('ul', { class: 'arg-list' }, parts.map((pt) => {
+    const rows = asmVariantRows(pt);
+    return h('li', { class: 'arg-p', 'data-part': String(pt.id), 'data-choices': String(rows.length) },
+      h('div', { class: 'arg-ph' }, h('b', null, String(pt.name || pt.id)),
+        h('span', { class: 'arg-badge' }, L(`chosen: ${pt.chosen != null ? pt.chosen + 1 : 'none'}`,
+          `terpilih: ${pt.chosen != null ? pt.chosen + 1 : 'belum'}`))),
+      h('div', { class: 'jv-rows' }, rows.map((v) => {
+        const ok = !!v.ok, chosen = pt.chosen === (v.variant - 1);
+        const img = h('img', { class: 'jv-thumb', alt: '', draggable: 'false' });
+        if (ok) setTimeout(() => asmVariantThumb(a, pt, v, img), 0);
+        return h('button', { class: 'jv-row' + (chosen ? ' on' : '') + (ok ? '' : ' bad'), type: 'button',
+          'data-variant': String(v.variant), 'data-part': String(pt.id), 'aria-pressed': chosen ? 'true' : 'false',
+          disabled: !ok || !!a.choosing,
+          title: ok ? `${v.name || ''} — ${v.rung || ''}` : String(v.error || L('did not build', 'gagal dibangun')).slice(0, 300),
+          onclick: () => asmChoose(a, pt, v.variant) },
+          h('div', { class: 'jv-pic' }, img, ok ? null : h('span', { class: 'badge bad' }, L('failed', 'gagal'))),
+          h('div', { class: 'jv-txt' }, h('b', null, `${v.variant}. ${v.name || ''}`),
+            h('small', { class: 'jv-rung' }, L(`built by: ${v.rung || '?'}`, `dibangun lewat: ${v.rung || '?'}`)),
+            v.dfm && v.dfm.failed ? h('small', { class: 'bad' }, L(`${v.dfm.failed} DFM check(s) failed`, `${v.dfm.failed} cek DFM gagal`)) : null));
+      })));
+  })));
+  card.append(h('div', { class: 'arg-foot' },
+    h('button', { class: 'chip primary', id: 'asmUseRecommended', disabled: !!a.choosing, onclick: () => asmChooseRecommended(a) },
+      L('Use the recommended ones', 'Pakai yang direkomendasikan')),
+    a.choiceError ? h('p', { class: 'arg-why' }, String(a.choiceError)) : null));
+  box.append(card);
+  return card;
+}
 function renderAsm() {
   const vp = $('#viewport'); let box = $('#asmPanel'); const a = asmJob;
   if (!a) { if (box) box.remove(); return; }
@@ -15353,6 +15448,9 @@ function renderAsm() {
     /* Rule 5: any part the features could not make is one named AI code step, recorded as a feature IDRIS does not
        have yet. The panel names the shape and why, so the gap is visible instead of living in a log. */
     if ((a.aiSteps || []).length) box.append(h('div', { class: 'notchk' }, h('b', null, L('AI code step(s) — features IDRIS does not have yet', 'Langkah kode AI — fitur yang belum dimiliki IDRIS')), h('ul', null, a.aiSteps.map((s) => h('li', null, `${s.shape || ''}: ${s.why || ''}`)))));
+    /* the choice gate comes before the parts list: it is what the engineer acts on, so it must not sit below the
+       scroll line of a long assembly */
+    if (a.status === 'awaiting_part_choice') asmChoicePanel(box, a);
     if (a.stopped) box.append(h('div', { class: 'warnbox' }, String(a.stopped)));
     /* the review gate below owns the parts while it is open; two lists with two different "design again"
        buttons would be two truths */
@@ -15360,7 +15458,8 @@ function renderAsm() {
       h('div', null, h('b', null, `${pt.name}${pt.qty > 1 ? ' ×' + pt.qty : ''}`), h('span', null, ` ${pt.status}${pt.fidelity ? ' · ' + pt.fidelity : ''}`), pt.error ? h('small', null, ' · ' + pt.error) : null),
       pt.cad && pt.cad.code ? h('button', { class: 'chip', onclick: () => asmOpenPart(pt) }, L('View', 'Lihat')) : null,
       a.status !== 'running' && pt.status !== 'standard' ? h('button', { class: 'chip', onclick: () => asmRedesign(pt) }, L('Design again', 'Desain ulang')) : null))));
-    if (a.status !== 'running' && a.status !== 'paused' && a.status !== 'awaiting_review') box.append(h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', disabled: a.assembling, onclick: asmAssemble }, a.assembling ? L('Assembling…', 'Merakit…') : L('Assemble', 'Rakit'))));
+    if (a.status !== 'running' && a.status !== 'paused' && a.status !== 'awaiting_review'
+        && a.status !== 'awaiting_part_choice') box.append(h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', disabled: a.assembling, onclick: asmAssemble }, a.assembling ? L('Assembling…', 'Merakit…') : L('Assemble', 'Rakit'))));
     if (a.built) { const b = a.built;
       if (b.error) box.append(h('div', { class: 'warnbox bad' }, b.error));
       else box.append(h('ul', { class: 'gen-checks' }, h('li', null, h('span', { class: 'cdot ' + (b.failed.length ? 'warn' : 'ok'), 'aria-hidden': 'true' }), h('div', null, h('b', null, L(`${b.ok} parts placed at their frames`, `${b.ok} part ditempatkan di frame-nya`)), b.failed.length ? h('span', null, ' · ' + b.failed.join('; ')) : null)),
@@ -15429,14 +15528,19 @@ function asmReviewCard(blocked) {
  .arg-act{display:flex;gap:6px;flex-wrap:wrap;margin-top:2px}
  .arg-foot{display:flex;flex-direction:column;gap:4px;border-top:1px solid var(--line);padding-top:7px}
  .arg-why{margin:0;font-size:11px;color:#b44747}
- .arg-none{font-size:11px;color:var(--muted);font-style:italic}`;
+ .arg-none{font-size:11px;color:var(--muted);font-style:italic}
+ /* the choice gate: three variants of one part side by side, so all three are seen at once in the narrow panel */
+ #asmChoiceGate .jv-rows{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+ #asmChoiceGate .jv-row{flex-direction:column;align-items:stretch;gap:3px;padding:5px;text-align:left}
+ #asmChoiceGate .jv-pic{width:100%;height:62px} #asmChoiceGate .jv-txt small{display:block}
+ #asmChoiceGate .jv-txt b{font-size:11px}`;
   document.head.append(st5); }
 { const ra4 = renderAsm; renderAsm = function () {
     const r = ra4.apply(this, arguments);
     const a = asmJob, box = $('#asmPanel');
     if (!a || !box) return r;
     const old = $('#asmReview'); if (old) old.remove();
-    if (a.stage !== 'design' || a.status === 'awaiting_review' || a.expired) return r;
+    if (a.stage !== 'design' || a.status === 'awaiting_review' || a.status === 'awaiting_part_choice' || a.expired) return r;
     const blocked = asmReviewBlocked(a);
     if (!blocked.length) return r;
     const card = asmReviewCard(blocked);
