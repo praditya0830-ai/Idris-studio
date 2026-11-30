@@ -12355,8 +12355,9 @@ function feaContour(out) {
   viewer.setField({ positions: P, indices: Uint32Array.from(out.surf.indices), displacement: D }); const hi = out.p995 || out.vmax || 1; viewer.setFieldScalar(out.vm, 0, hi, false); viewer.showField(true);
   const lg = $('#legend'); lg.hidden = false; lg.innerHTML = '';
   const stops = Array.from({ length: 11 }, (_, i) => turboJS(i / 10)).reverse(), ticks = Array.from({ length: 6 }, (_, i) => hi - hi * i / 5);
-  lg.append(h('div', { class: 'lg-t' }, 'von Mises (MPa)'), h('div', { class: 'lg-b' }, h('div', { class: 'lg-bar', style: `background:linear-gradient(${stops.join(',')})` }), h('div', { class: 'lg-ticks' }, ticks.map((t, i) => h('span', null, (i === 0 && out.p995 ? '≥ ' : '') + f(t, 1))))),
-    out.p995 ? h('div', { class: 'lg-s' }, L('Scale top = 99.5th percentile', 'Puncak skala = persentil 99,5')) : null);
+  lg.append(h('div', { class: 'lg-t' }, 'von Mises (MPa)'), h('div', { class: 'lg-b' }, h('div', { class: 'lg-bar', style: `background:linear-gradient(${stops.join(',')})` }), h('div', { class: 'lg-ticks' }, ticks.map((t, i) => h('span', null, (i === 0 && out.p995 ? '≥ ' : '') + f(t, 1))))));
+  /* append(null) would print the word "null" under the bar, so the optional note is appended only when it exists */
+  if (out.p995) lg.append(h('div', { class: 'lg-s' }, L('Scale top = 99.5th percentile', 'Puncak skala = persentil 99,5')));
 }
 function feaHideContour() { viewer.showField(false); const lg = $('#legend'); if (lg) lg.hidden = true; }
 async function feaGo() {
@@ -13700,10 +13701,21 @@ function renderJob() {
   const vp = $('#viewport'); let box = $('#jobPanel'); const job = designJob;
   if (!job) { if (box) box.remove(); return; }
   if (!box) { box = h('div', { id: 'jobPanel', class: 'job-panel', role: 'region', 'aria-label': L('Design job', 'Job desain') }); vp.append(box); }
+/** The estimate before a design is a class and a range, never a limit (Arya's rules, 29 Nov 2026).
+ *  The design is not cut at the estimate: it is information the engineer can read and keep working through. */
+function estText(est) {
+  if (!est) return '';
+  const lo = est.minutes_low != null ? est.minutes_low : (est.estimate_s != null ? est.estimate_s / 60 : null);
+  if (lo == null) return '';
+  const hi = est.minutes_high != null ? est.minutes_high : lo;
+  const range = lo === hi ? f(lo, 0) : `${f(lo, 0)}-${f(hi, 0)}`;
+  return L(`estimate ~${range} min, not a limit`, `perkiraan ~${range} menit, bukan batas`);
+}
+
   box.innerHTML = '';
   const last = {}; job.events.forEach((e) => { if (+e.round === job.round || e.step === 'plan') last[e.step] = e; });
   const head = h('div', { class: 'job-h' }, h('b', null, job.status === 'running' ? L('IDRIS is designing', 'IDRIS sedang mendesain') : job.status === 'done' ? L('Design job finished', 'Job desain selesai') : L('Design job stopped', 'Job desain berhenti')),
-    h('span', null, [job.round ? L(`round ${job.round}`, `ronde ${job.round}`) : '', job.elapsed != null ? `${f(job.elapsed, 0)} s` : '', job.estimate && job.estimate.estimate_s && job.status === 'running' ? L(`estimate ${f(job.estimate.estimate_s / 60, 0)} min`, `perkiraan ${f(job.estimate.estimate_s / 60, 0)} menit`) : ''].filter(Boolean).join(' · ')),
+    h('span', null, [job.round ? L(`round ${job.round}`, `ronde ${job.round}`) : '', job.elapsed != null ? `${f(job.elapsed, 0)} s` : '', job.estimate && job.status === 'running' ? estText(job.estimate) : ''].filter(Boolean).join(' · ')),
     h('button', { class: 'chip', onclick: () => { if (job.status === 'running') { job.status = 'failed'; job.error = L('Stopped watching (the job may still run on the server).', 'Berhenti memantau (job mungkin masih jalan di server).'); } else { designJob = null; } renderJob(); } }, job.status === 'running' ? L('Stop watching', 'Berhenti pantau') : L('Close', 'Tutup')));
   box.append(head, h('ol', { class: 'job-tl' }, JOB_STEPS.map(([k, lab]) => { const e = last[k]; return h('li', { class: statusDot(e && e.status), title: e ? `${e.message || ''}${e.source ? ' · ' + e.source : ''}` : L('not reached yet', 'belum dicapai') }, lab); })));
   if (job.stepNow) box.append(h('p', { class: 'job-now' }, job.stepNow + '…'));
@@ -14997,6 +15009,38 @@ async function assemblyStart() {
   if (!r.ok || !r.d || !r.d.job_id) { a.status = 'failed'; a.error = String((r.d && (r.d.error || r.d.answer)) || `HTTP ${r.status}`); return renderAsm(); }
   a.id = r.d.job_id; a.status = 'running'; renderAsm(); return asmPoll(a);
 }
+/* Rule C, in the engine's own words: it already says "part 3 of 11" (`job.progress.text`). The count from the
+ * parts list is only the fallback for an engine that does not send `progress` yet, so the panel never guesses. */
+function asmProgressText(a) {
+  const p = (a && a.progress) || null;
+  if (p && p.text) return String(p.text);
+  const parts = (a && a.parts) || [];
+  const done = parts.filter((x) => /^(done|standard|failed)$/.test(x.status)).length;
+  return `${done}/${parts.length || '?'}`;
+}
+/* The rule this assembly follows and the stage it is in, from the engine's stage table (rules of 29 Nov 2026).
+ * A stage the engine did not reach is not shown as done; only the one it is in is named. */
+function asmStageText(a) {
+  const st = (a && a.stages) || [];
+  if (!st.length) return '';
+  const now = st.find((s) => s.state === 'running' || s.state === 'waiting') || [...st].reverse().find((s) => s.state === 'done');
+  const rule = { part: L('one part', 'satu part'), mini_assembly: L('mini assembly', 'rakitan mini'), big_assembly: L('big assembly', 'rakitan besar') }[a.rule] || a.rule || '';
+  const stage = now ? String(now.stage).replace(/_/g, ' ') : '';
+  return [rule, stage ? L('stage: ', 'tahap: ') + stage : ''].filter(Boolean).join(' · ');
+}
+/* Rule C's pause: it stops between parts (the part being designed finishes first), and Resume starts the next one. */
+async function asmPause(a, pause) {
+  if (!a || !a.id) return;
+  const r = await apiJSON('/assembly/job/' + encodeURIComponent(a.id) + (pause ? '/pause' : '/resume'), { paused: pause }, 20000).catch((e) => ({ status: 0, d: { error: e.message } }));
+  const d = r.d || {};
+  if (!r.ok && d.paused == null) { a.error = String(d.error || `HTTP ${r.status}`); return renderAsm(); }
+  const wasPaused = a.status === 'paused';
+  a.paused = d.paused === true;
+  a.status = a.paused ? 'paused' : 'running';
+  a.error = null;
+  renderAsm();
+  if (wasPaused && !a.paused) asmPoll(a);
+}
 async function asmPoll(a) {
   /* Stops on awaiting_review, done and failed. A review is a stop, not a spinner: the panel is what the engineer
      acts on, and the next poll only starts when a review action is answered (asmReviewPost). */
@@ -15004,12 +15048,14 @@ async function asmPoll(a) {
     await new Promise((res) => setTimeout(res, 3000)); if (asmJob !== a) return;
     const s = await apiJSON('/assembly/design/' + encodeURIComponent(a.id), undefined, 20000).catch(() => null); if (!s) continue;
     const d = s.d || {};
-    Object.assign(a, { parts: d.parts || a.parts, review: d.review || a.review, eta: d.eta_s, elapsed: d.elapsed_s, perPart: d.seconds_per_part, assembly: d.assembly || a.assembly, events: d.events || [], notChecked: d.not_checked || a.notChecked, stopped: d.stopped });
+    Object.assign(a, { parts: d.parts || a.parts, review: d.review || a.review, eta: d.eta_s, elapsed: d.elapsed_s, perPart: d.seconds_per_part, assembly: d.assembly || a.assembly, events: d.events || [], notChecked: d.not_checked || a.notChecked, stopped: d.stopped,
+      progress: d.progress || a.progress, stages: d.stages || a.stages, stage: d.stage || a.stage, rule: d.rule || a.rule, paused: d.paused === true, aiSteps: d.ai_code_steps || a.aiSteps });
     asmSyncSkipped(a, d);
     if (s.status === 404 || d.status === 'expired' || (s.status === 404 && d.expired)) {
       if (d.expired === true || d.status === 'expired') { a.status = 'expired'; a.expired = true; a.error = null; break; }
       a.status = 'failed'; a.error = L('The solver no longer knows this job.', 'Solver tidak lagi mengenal job ini.'); break;
     }
+    if (d.status === 'paused') { a.status = 'paused'; break; }
     if (d.status === 'awaiting_review') { a.status = 'awaiting_review'; break; }
     if (d.status === 'done' || d.status === 'failed') { a.status = d.status; a.error = d.error || null; }
     renderAsm();
@@ -15265,8 +15311,8 @@ function renderAsm() {
   const plan = a.plan;
   if (plan && a.stage === 'confirm') {
     const parts = plan.parts || [], est = a.estimate || {};
-    box.append(h('p', null, L(`${parts.length} parts: ${est.parts_to_design ?? '?'} to design${est.standard_parts != null ? `, ${est.standard_parts} standard from the library` : ''}. Estimated time: about ${(est.estimate_s ?? est.eta_s) ? f((est.estimate_s ?? est.eta_s) / 60, 0) : '?'} min. You can keep working; each part shows as it finishes.`,
-      `${parts.length} part: ${est.parts_to_design ?? '?'} didesain${est.standard_parts != null ? `, ${est.standard_parts} standar dari library` : ''}. Perkiraan waktu: sekitar ${(est.estimate_s ?? est.eta_s) ? f((est.estimate_s ?? est.eta_s) / 60, 0) : '?'} menit. Kamu tetap bisa bekerja; tiap part muncul saat selesai.`)));
+    box.append(h('p', null, L(`${parts.length} parts: ${est.parts_to_design ?? '?'} to design${est.standard_parts != null ? `, ${est.standard_parts} standard from the library` : ''}. Estimated time: about ${est.minutes_low != null ? (est.minutes_low === est.minutes_high ? f(est.minutes_low, 0) : `${f(est.minutes_low, 0)}-${f(est.minutes_high, 0)}`) : ((est.estimate_s ?? est.eta_s) ? f((est.estimate_s ?? est.eta_s) / 60, 0) : '?')} min, and not a limit: the parts are built one at a time until they are right. You can keep working; each part shows as it finishes.`,
+      `${parts.length} part: ${est.parts_to_design ?? '?'} didesain${est.standard_parts != null ? `, ${est.standard_parts} standar dari library` : ''}. Perkiraan waktu: sekitar ${est.minutes_low != null ? (est.minutes_low === est.minutes_high ? f(est.minutes_low, 0) : `${f(est.minutes_low, 0)}-${f(est.minutes_high, 0)}`) : ((est.estimate_s ?? est.eta_s) ? f((est.estimate_s ?? est.eta_s) / 60, 0) : '?')} menit, dan itu bukan batas: part dibangun satu per satu sampai benar. Kamu tetap bisa bekerja; tiap part muncul saat selesai.`)));
     box.append(h('table', { class: 'grid' }, h('thead', null, h('tr', null, ...[L('Part', 'Part'), L('Qty', 'Jml'), L('Role', 'Fungsi')].map((t) => h('th', null, t)))),
       h('tbody', null, parts.map((pt) => h('tr', null, h('td', { style: 'text-align:left' }, String(pt.name), pt.standard ? h('em', { class: 'badge ok', style: 'margin-left:4px' }, L('standard', 'standar')) : null), h('td', null, String(pt.qty ?? 1)), h('td', { style: 'text-align:left' }, String(pt.role || '')))))));
     if ((plan.interfaces || []).length) box.append(h('details', { class: 'gen-code', open: true }, h('summary', null, L('Sizes where parts meet (fixed once for both sides)', 'Ukuran sambungan (ditetapkan sekali untuk kedua sisi)')),
@@ -15280,7 +15326,11 @@ function renderAsm() {
   if (a.stage === 'design') {
     const parts = a.parts || [], done = parts.filter((x) => /^(done|standard|failed)$/.test(x.status)).length;
     box.append(h('div', { class: 'asm-bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(parts.length || 1), 'aria-valuenow': String(done) }, h('span', { style: `width:${parts.length ? Math.round(done / parts.length * 100) : 0}%` })),
-      h('p', { class: 'm' }, [a.status === 'running' ? L('designing', 'mendesain') : a.status, `${done}/${parts.length || '?'}`, a.elapsed != null ? `${f(a.elapsed / 60, 1)} min` : '', a.status === 'running' && a.eta != null ? L(`about ${f(a.eta / 60, 0)} min left`, `sisa sekitar ${f(a.eta / 60, 0)} menit`) : ''].filter(Boolean).join(' · ')));
+      h('p', { class: 'm' }, [a.status === 'running' ? L('designing', 'mendesain') : a.status === 'paused' ? L('paused', 'dijeda') : a.status, asmProgressText(a), a.elapsed != null ? `${f(a.elapsed / 60, 1)} min` : '', a.status === 'running' && a.eta != null ? L(`about ${f(a.eta / 60, 0)} min left`, `sisa sekitar ${f(a.eta / 60, 0)} menit`) : '', asmStageText(a)].filter(Boolean).join(' · ')));
+    if (a.id && (a.status === 'running' || a.status === 'paused')) box.append(h('div', { class: 'gen-var', style: 'margin-top:4px' }, h('button', { class: 'chip', onclick: () => asmPause(a, a.status !== 'paused') }, a.status === 'paused' ? L('Resume', 'Lanjutkan') : L('Pause between parts', 'Jeda antar part'))));
+    /* Rule 5: any part the features could not make is one named AI code step, recorded as a feature IDRIS does not
+       have yet. The panel names the shape and why, so the gap is visible instead of living in a log. */
+    if ((a.aiSteps || []).length) box.append(h('div', { class: 'notchk' }, h('b', null, L('AI code step(s) — features IDRIS does not have yet', 'Langkah kode AI — fitur yang belum dimiliki IDRIS')), h('ul', null, a.aiSteps.map((s) => h('li', null, `${s.shape || ''}: ${s.why || ''}`)))));
     if (a.stopped) box.append(h('div', { class: 'warnbox' }, String(a.stopped)));
     /* the review gate below owns the parts while it is open; two lists with two different "design again"
        buttons would be two truths */
@@ -15288,7 +15338,7 @@ function renderAsm() {
       h('div', null, h('b', null, `${pt.name}${pt.qty > 1 ? ' ×' + pt.qty : ''}`), h('span', null, ` ${pt.status}${pt.fidelity ? ' · ' + pt.fidelity : ''}`), pt.error ? h('small', null, ' · ' + pt.error) : null),
       pt.cad && pt.cad.code ? h('button', { class: 'chip', onclick: () => asmOpenPart(pt) }, L('View', 'Lihat')) : null,
       a.status !== 'running' && pt.status !== 'standard' ? h('button', { class: 'chip', onclick: () => asmRedesign(pt) }, L('Design again', 'Desain ulang')) : null))));
-    if (a.status !== 'running' && a.status !== 'awaiting_review') box.append(h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', disabled: a.assembling, onclick: asmAssemble }, a.assembling ? L('Assembling…', 'Merakit…') : L('Assemble', 'Rakit'))));
+    if (a.status !== 'running' && a.status !== 'paused' && a.status !== 'awaiting_review') box.append(h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', disabled: a.assembling, onclick: asmAssemble }, a.assembling ? L('Assembling…', 'Merakit…') : L('Assemble', 'Rakit'))));
     if (a.built) { const b = a.built;
       if (b.error) box.append(h('div', { class: 'warnbox bad' }, b.error));
       else box.append(h('ul', { class: 'gen-checks' }, h('li', null, h('span', { class: 'cdot ' + (b.failed.length ? 'warn' : 'ok'), 'aria-hidden': 'true' }), h('div', null, h('b', null, L(`${b.ok} parts placed at their frames`, `${b.ok} part ditempatkan di frame-nya`)), b.failed.length ? h('span', null, ' · ' + b.failed.join('; ')) : null)),
