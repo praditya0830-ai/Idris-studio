@@ -1,0 +1,4045 @@
+{
+ "job_id": "fixture-part",
+ "status": "done",
+ "stage": "show_and_choose",
+ "progress": null,
+ "events": [
+  {
+   "t": 0.0,
+   "step": "plan",
+   "stage": "read",
+   "status": "running",
+   "round": 0,
+   "message": "stage read: plan"
+  },
+  {
+   "t": 0.0,
+   "step": "plan",
+   "stage": "read",
+   "status": "pass",
+   "round": 0,
+   "message": "stage read finished",
+   "numbers": {
+    "n": 9
+   }
+  },
+  {
+   "t": 0.0,
+   "step": "research",
+   "stage": "research",
+   "status": "running",
+   "round": 0,
+   "message": "stage research: research"
+  },
+  {
+   "t": 0.01,
+   "step": "research",
+   "stage": "research",
+   "status": "pass",
+   "round": 0,
+   "message": "stage research finished",
+   "numbers": {
+    "n": 8
+   }
+  },
+  {
+   "t": 0.01,
+   "step": "sizing",
+   "stage": "calculate",
+   "status": "running",
+   "round": 0,
+   "message": "stage calculate: sizing"
+  },
+  {
+   "t": 0.01,
+   "step": "sizing",
+   "stage": "calculate",
+   "status": "pass",
+   "round": 0,
+   "message": "stage calculate finished",
+   "numbers": {
+    "n": 5
+   }
+  },
+  {
+   "t": 0.01,
+   "step": "concept",
+   "stage": "concept",
+   "status": "running",
+   "round": 0,
+   "message": "stage concept: concept"
+  },
+  {
+   "t": 0.01,
+   "step": "concept",
+   "stage": "concept",
+   "status": "pass",
+   "round": 0,
+   "message": "stage concept finished",
+   "numbers": {
+    "n": 5
+   }
+  },
+  {
+   "t": 0.01,
+   "step": "code",
+   "stage": "variants",
+   "status": "running",
+   "round": 0,
+   "message": "stage variants: code"
+  },
+  {
+   "t": 0.02,
+   "step": "code",
+   "stage": "variants",
+   "status": "pass",
+   "round": 0,
+   "message": "stage variants finished",
+   "numbers": {
+    "n": 9
+   }
+  },
+  {
+   "t": 0.02,
+   "step": "choose",
+   "stage": "show_and_choose",
+   "status": "waiting",
+   "round": 0,
+   "message": "5 of 5 variant(s) built; waiting for the engineer's choice",
+   "numbers": {
+    "built": 5,
+    "of": 5
+   }
+  }
+ ],
+ "elapsed_s": 0.0,
+ "rule": "part",
+ "stages": [
+  {
+   "stage": "read",
+   "state": "done"
+  },
+  {
+   "stage": "research",
+   "state": "done"
+  },
+  {
+   "stage": "calculate",
+   "state": "done"
+  },
+  {
+   "stage": "concept",
+   "state": "done"
+  },
+  {
+   "stage": "variants",
+   "state": "done"
+  },
+  {
+   "stage": "show_and_choose",
+   "state": "waiting"
+  }
+ ],
+ "stage_count": 6,
+ "variants_per_part": 5,
+ "result": {
+  "rule": "part",
+  "variant_count": 5,
+  "variants_per_part": 5,
+  "read": {
+   "intent": "design",
+   "request": "bracket L 120 x 80 x 6 mm aluminium, CNC, 5 mm wall",
+   "sizes": [
+    {
+     "k": "size_1",
+     "value": 120.0,
+     "unit": "mm",
+     "text": "120 mm",
+     "label": "given",
+     "source": "the request"
+    },
+    {
+     "k": "size_2",
+     "value": 80.0,
+     "unit": "mm",
+     "text": "80 mm",
+     "label": "given",
+     "source": "the request"
+    },
+    {
+     "k": "size_3",
+     "value": 6.0,
+     "unit": "mm",
+     "text": "6 mm",
+     "label": "given",
+     "source": "the request"
+    },
+    {
+     "k": "size_4",
+     "value": 5.0,
+     "unit": "mm",
+     "text": "5 mm",
+     "label": "given",
+     "source": "the request"
+    }
+   ],
+   "material": "aluminium",
+   "material_text": null,
+   "process": "cnc",
+   "shape_class": {
+    "shape_class": "prismatic",
+    "source": "default",
+    "reason": "no shape was named, so the ladder starts with the safest rung and reads the numbers"
+   },
+   "read_by": "the engine's local reader (sizes, material, process, shape class)",
+   "note": "an unknown material stays unnamed instead of being replaced by a default (rule 3)"
+  },
+  "research": {
+   "state": "running",
+   "sources": [
+    {
+     "kind": "product",
+     "title": "L bracket in a machine frame",
+     "url": "https://example.org/l-bracket",
+     "what_it_is": "A laser cut L bracket, sheet metal, bent on a press brake, 6 mm thick, bolted joint.",
+     "key_features": [
+      "bolted joint",
+      "press-brake bend",
+      "laser cut",
+      "sheet metal"
+     ],
+     "numbers_found": [
+      {
+       "value": 6.0,
+       "unit": "mm",
+       "source_url": "https://example.org/l-bracket",
+       "label": "web \u2014 not verified"
+      }
+     ]
+    },
+    {
+     "kind": "product",
+     "title": "Gusseted bracket",
+     "url": "https://example.org/gusset",
+     "what_it_is": "MIG welded steel bracket with a gusset, 3 mm wall.",
+     "key_features": [
+      "MIG weld",
+      "gusset"
+     ],
+     "numbers_found": [
+      {
+       "value": 3.0,
+       "unit": "mm",
+       "source_url": "https://example.org/gusset",
+       "label": "web \u2014 not verified"
+      }
+     ]
+    },
+    {
+     "kind": "standard",
+     "name": "EN 10025-2",
+     "applies": "structural steel grades; the minimum yield the material table quotes is taken from it",
+     "table": "physics/part_fea.py MATERIALS['steel'].source"
+    },
+    {
+     "kind": "standard",
+     "name": "DIN 338 / ISO 235",
+     "applies": "twist-drill diameter series; a hole diameter outside the series fails the DFM check",
+     "table": "physics/dfm_rules.py DRILL_SOURCE"
+    },
+    {
+     "kind": "standard",
+     "name": "AWS D1.1/D1.1M:2025 Clause 7.13, Table 7.7",
+     "applies": "minimum fillet weld leg by base-metal thickness",
+     "table": "physics/dfm_rules.py WELD_SOURCE"
+    },
+    {
+     "kind": "standard",
+     "name": "ISO 273",
+     "applies": "clearance holes for bolts (the fastener table the joint planner reads)",
+     "table": "physics/bolted_joint.py / catalog"
+    },
+    {
+     "kind": "process",
+     "process": "cnc",
+     "rule": "minimum wall",
+     "values_mm": {
+      "aluminium": 0.8,
+      "steel": 0.8,
+      "stainless": 1.0,
+      "titanium": 1.0,
+      "brass": 0.8,
+      "pla": 1.5,
+      "abs": 1.5,
+      "nylon": 1.5
+     },
+     "source": "Machining guideline for thin walls: 0.8 mm aluminium/steel, 1.0 mm stainless/titanium. No table or clause in a standard was found for these numbers, so it is a guideline.",
+     "source_status": "guideline, source not verified"
+    },
+    {
+     "kind": "process",
+     "process": "weld",
+     "rule": "minimum fillet leg by base-metal thickness",
+     "values_mm": {
+      "6.0": 3.0,
+      "12.0": 5.0,
+      "20.0": 6.0,
+      "None": 8.0
+     },
+     "source": "AWS D1.1/D1.1M:2025 Clause 7.13, Table 7.7 (Minimum Fillet Weld Sizes; Table 5.8 in the 2015/2020 editions): minimum fillet leg 3 mm up to 6 mm base-metal thickness, 5 mm up to 12 mm, 6 mm up to 20 mm, 8 mm above 20 mm. The leg need not exceed the thinner part joined.",
+     "source_status": "verified"
+    },
+    {
+     "kind": "process",
+     "process": "cnc",
+     "rule": "smallest inside corner radius",
+     "values_mm": {
+      "radius": 3.0
+     },
+     "source": "Milling guideline, source not verified: the smallest inside corner radius equals the cutter radius (3 mm end mill -> 3 mm). Only the rule is used; the radius itself is read from the sketch, so this check stays not_checked.",
+     "source_status": "guideline, source not verified"
+    }
+   ],
+   "products": 2,
+   "patterns": [],
+   "queries": [
+    "aluminium bracket L 120 x 80 x 6 mm aluminium",
+    "aluminium bracket L 120 x 80 x 6 mm aluminium cnc construction",
+    "bracket L 120 x 80 x 6 mm aluminium dimensions key sizes"
+   ],
+   "error": null,
+   "reason": null,
+   "note": "numbers taken from a web source stay candidates labelled \"web - not verified\" until the engineer confirms them; they never enter a calculation on their own"
+  },
+  "numbers": [
+   {
+    "value": 120.0,
+    "label": "given",
+    "source": "the request",
+    "unit": "mm",
+    "k": "size_1",
+    "text": "120 mm"
+   },
+   {
+    "value": 80.0,
+    "label": "given",
+    "source": "the request",
+    "unit": "mm",
+    "k": "size_2",
+    "text": "80 mm"
+   },
+   {
+    "value": 6.0,
+    "label": "given",
+    "source": "the request",
+    "unit": "mm",
+    "k": "size_3",
+    "text": "6 mm"
+   },
+   {
+    "value": 5.0,
+    "label": "given",
+    "source": "the request",
+    "unit": "mm",
+    "k": "size_4",
+    "text": "5 mm"
+   },
+   {
+    "value": 57.6,
+    "label": "computed",
+    "standard": "V = x*y*z from the given envelope sizes",
+    "unit": "cm3",
+    "k": "envelope_volume"
+   },
+   {
+    "value": 0.8,
+    "label": "assumed",
+    "source": "assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/steel, 1.0 mm stainless/titanium. No table or clause in a standard was found for these numbers, so it is a guideline.",
+    "unit": "mm",
+    "k": "wall_t",
+    "tier": "IDRIS table (dfm_rules.WALL_MIN_MM)"
+   }
+  ],
+  "questions": [],
+  "unlabelled": [],
+  "basis": {
+   "numbers": [
+    {
+     "k": "size_1",
+     "value": 120.0,
+     "unit": "mm",
+     "label": "given",
+     "source": "the request",
+     "tier": null,
+     "text": "120 mm"
+    },
+    {
+     "k": "size_2",
+     "value": 80.0,
+     "unit": "mm",
+     "label": "given",
+     "source": "the request",
+     "tier": null,
+     "text": "80 mm"
+    },
+    {
+     "k": "size_3",
+     "value": 6.0,
+     "unit": "mm",
+     "label": "given",
+     "source": "the request",
+     "tier": null,
+     "text": "6 mm"
+    },
+    {
+     "k": "size_4",
+     "value": 5.0,
+     "unit": "mm",
+     "label": "given",
+     "source": "the request",
+     "tier": null,
+     "text": "5 mm"
+    },
+    {
+     "k": "envelope_volume",
+     "value": 57.6,
+     "unit": "cm3",
+     "label": "computed",
+     "source": "V = x*y*z from the given envelope sizes",
+     "tier": null,
+     "text": null
+    },
+    {
+     "k": "wall_t",
+     "value": 0.8,
+     "unit": "mm",
+     "label": "assumed",
+     "source": "assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/steel, 1.0 mm stainless/titanium. No table or clause in a standard was found for these numbers, so it is a guideline.",
+     "tier": "IDRIS table (dfm_rules.WALL_MIN_MM)",
+     "text": null
+    }
+   ],
+   "references": [
+    {
+     "title": "L bracket in a machine frame",
+     "url": "https://example.org/l-bracket",
+     "key_features": [
+      "bolted joint",
+      "press-brake bend",
+      "laser cut",
+      "sheet metal"
+     ]
+    },
+    {
+     "title": "Gusseted bracket",
+     "url": "https://example.org/gusset",
+     "key_features": [
+      "MIG weld",
+      "gusset"
+     ]
+    }
+   ],
+   "limits": [
+    {
+     "process": "cnc",
+     "rule": "minimum wall",
+     "values_mm": {
+      "aluminium": 0.8,
+      "steel": 0.8,
+      "stainless": 1.0,
+      "titanium": 1.0,
+      "brass": 0.8,
+      "pla": 1.5,
+      "abs": 1.5,
+      "nylon": 1.5
+     },
+     "source": "Machining guideline for thin walls: 0.8 mm aluminium/steel, 1.0 mm stainless/titanium. No table or clause in a standard was found for these numbers, so it is a guideline.",
+     "source_status": "guideline, source not verified"
+    },
+    {
+     "process": "weld",
+     "rule": "minimum fillet leg by base-metal thickness",
+     "values_mm": {
+      "6.0": 3.0,
+      "12.0": 5.0,
+      "20.0": 6.0,
+      "None": 8.0
+     },
+     "source": "AWS D1.1/D1.1M:2025 Clause 7.13, Table 7.7 (Minimum Fillet Weld Sizes; Table 5.8 in the 2015/2020 editions): minimum fillet leg 3 mm up to 6 mm base-metal thickness, 5 mm up to 12 mm, 6 mm up to 20 mm, 8 mm above 20 mm. The leg need not exceed the thinner part joined.",
+     "source_status": "verified"
+    },
+    {
+     "process": "cnc",
+     "rule": "smallest inside corner radius",
+     "values_mm": {
+      "radius": 3.0
+     },
+     "source": "Milling guideline, source not verified: the smallest inside corner radius equals the cutter radius (3 mm end mill -> 3 mm). Only the rule is used; the radius itself is read from the sketch, so this check stays not_checked.",
+     "source_status": "guideline, source not verified"
+    }
+   ],
+   "standards": [
+    {
+     "name": "EN 10025-2",
+     "applies": "structural steel grades; the minimum yield the material table quotes is taken from it",
+     "table": "physics/part_fea.py MATERIALS['steel'].source"
+    },
+    {
+     "name": "DIN 338 / ISO 235",
+     "applies": "twist-drill diameter series; a hole diameter outside the series fails the DFM check",
+     "table": "physics/dfm_rules.py DRILL_SOURCE"
+    },
+    {
+     "name": "AWS D1.1/D1.1M:2025 Clause 7.13, Table 7.7",
+     "applies": "minimum fillet weld leg by base-metal thickness",
+     "table": "physics/dfm_rules.py WELD_SOURCE"
+    },
+    {
+     "name": "ISO 273",
+     "applies": "clearance holes for bolts (the fastener table the joint planner reads)",
+     "table": "physics/bolted_joint.py / catalog"
+    }
+   ],
+   "shape_class": "prismatic",
+   "shape_reason": "no shape was named, so the ladder starts with the safest rung and reads the numbers",
+   "given": [
+    "size_1",
+    "size_2",
+    "size_3",
+    "size_4"
+   ],
+   "rules": [
+    "use exactly these numbers; given numbers are fixed across variants",
+    "vary the shape, not the given sizes",
+    "every new number you introduce must be labelled with its source; otherwise leave it out"
+   ],
+   "flat": {
+    "size_1": 120.0,
+    "size_2": 80.0,
+    "size_3": 6.0,
+    "size_4": 5.0,
+    "envelope_volume": 57.6,
+    "wall_t": 0.8
+   },
+   "prompt": "DESIGN BASIS (fixed for every variant; nothing here may be changed)\nNumbers, each with the label and the source it came from:\n- size_1 = 120.0 mm [given] the request\n- size_2 = 80.0 mm [given] the request\n- size_3 = 6.0 mm [given] the request\n- size_4 = 5.0 mm [given] the request\n- envelope_volume = 57.6 cm3 [computed] V = x*y*z from the given envelope sizes\n- wall_t = 0.8 mm [assumed] assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/steel, 1.0 mm stainless/titanium. No table or clause in a standard was found for these \nShape class: prismatic (no shape was named, so the ladder starts with the safest rung and reads the numbers)\nReferences:\n- L bracket in a machine frame https://example.org/l-bracket - bolted joint; press-brake bend; laser cut; sheet metal\n- Gusseted bracket https://example.org/gusset - MIG weld; gusset\nProcess limits (the engine's own tables, with their source):\n- cnc: minimum wall (aluminium = 0.8 mm, steel = 0.8 mm, stainless = 1.0 mm, titanium = 1.0 mm, brass = 0.8 mm, pla = 1.5 mm, abs = 1.5 mm, nylon = 1.5 mm) [guideline, source not verified] Machining guideline for thin walls: 0.8 mm aluminium/steel, 1.0 mm stainless/titanium. No table or clause in a standard was found for these numbers, so it is a guideline.\n- weld: minimum fillet leg by base-metal thickness (6.0 = 3.0 mm, 12.0 = 5.0 mm, 20.0 = 6.0 mm, None = 8.0 mm) [verified] AWS D1.1/D1.1M:2025 Clause 7.13, Table 7.7 (Minimum Fillet Weld Sizes; Table 5.8 in the 2015/2020 editions): minimum fillet leg 3 mm up to 6 mm base-metal thickness, 5 mm up to 12 \n- cnc: smallest inside corner radius (radius = 3.0 mm) [guideline, source not verified] Milling guideline, source not verified: the smallest inside corner radius equals the cutter radius (3 mm end mill -> 3 mm). Only the rule is used; the radius itself is read from th\nRules:\n- use exactly these numbers; given numbers are fixed across variants\n- vary the shape, not the given sizes\n- every new number you introduce must be labelled with its source; otherwise leave it out"
+  },
+  "concept": {
+   "shape_class": "prismatic",
+   "reason": "no shape was named, so the ladder starts with the safest rung and reads the numbers",
+   "source": "default",
+   "built_with": "IDRIS Studio's CAD features (sketch, extrude, revolve, hole, fillet, pocket, sheet metal); only a shape the features cannot make becomes one AI code step",
+   "note": "the variants below vary the shape inside this class; the given sizes stay identical",
+   "basis": {
+    "numbers": 6,
+    "references": 2,
+    "limits": 3
+   }
+  },
+  "variants": [
+   {
+    "variant": 1,
+    "name": "Folded sheet",
+    "idea": "one bend, no weld",
+    "ok": true,
+    "rung": "features",
+    "cad": {
+     "title": "Folded sheet",
+     "kind": "functional",
+     "process": "cnc",
+     "material": "aluminium",
+     "material_unknown": false,
+     "material_grade": "Aluminium 6061-T6",
+     "material_standard": "ASTM B221 / Shigley App. A-5 (typical)",
+     "material_source": "the engine's aluminium row is 6061-T6",
+     "material_known": true,
+     "params": [],
+     "code": null,
+     "feature_tree": [
+      {
+       "id": "base",
+       "type": "sketch",
+       "p": {
+        "prof": "rect",
+        "W": 120.0,
+        "Hh": 80.0,
+        "plane": "XY",
+        "at": "value",
+        "off": 0,
+        "u": 0,
+        "v": 0
+       }
+      },
+      {
+       "id": "body",
+       "type": "push",
+       "p": {
+        "sketch": "base",
+        "dist": 6.0,
+        "op": "add"
+       }
+      }
+     ],
+     "read_by": "IDRIS feature recipe (validated)",
+     "numbers": [
+      {
+       "k": "size_1",
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_2",
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_3",
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_4",
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "envelope_volume",
+       "value": 57.6,
+       "unit": "cm3",
+       "source": "computed",
+       "method": "V = x*y*z from the given envelope sizes",
+       "from_": [
+        "size_1",
+        "size_2",
+        "size_3",
+        "size_4"
+       ]
+      },
+      {
+       "k": "wall_t",
+       "value": 0.8,
+       "unit": "mm",
+       "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+       "assumed": true
+      },
+      {
+       "k": "length_mm",
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "width_mm",
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "thickness_mm",
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "height_mm",
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you"
+      }
+     ],
+     "sources": {
+      "size_1": {
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_2": {
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_3": {
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_4": {
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "envelope_volume": {
+       "value": 57.6,
+       "unit": "cm3",
+       "source": "computed",
+       "method": "V = x*y*z from the given envelope sizes",
+       "assumed": null
+      },
+      "wall_t": {
+       "value": 0.8,
+       "unit": "mm",
+       "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+       "method": null,
+       "assumed": true
+      },
+      "length_mm": {
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "width_mm": {
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "thickness_mm": {
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "height_mm": {
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      }
+     },
+     "missing": [],
+     "shape_class": "prismatic",
+     "feature_template": "plate",
+     "feature_origin": "template",
+     "feature_title": "Plate with holes",
+     "recipe": {
+      "title": "Plate with holes",
+      "origin": "template",
+      "template": "plate",
+      "steps": 2,
+      "attempts": null
+     }
+    },
+    "preview": null,
+    "features": [
+     "sketch",
+     "push"
+    ],
+    "feature_count": 2,
+    "ai_code_step": null,
+    "error": null,
+    "read_by": "IDRIS feature recipe (validated)",
+    "dfm": {
+     "state": "unavailable",
+     "endpoint": "/dfm/part",
+     "reason": "this variant's geometry has no DFM number to report"
+    },
+    "measure": {
+     "state": "unavailable",
+     "endpoint": "the CAD kernel in the browser",
+     "reason": "the kernel that measures the built solid runs in IDRIS Studio's browser, so no variant was measured on the server"
+    },
+    "strength": {
+     "state": "unavailable",
+     "endpoint": "/part-check",
+     "reason": "no load was stated for this variant, so no strength check is claimed"
+    }
+   },
+   {
+    "variant": 2,
+    "name": "Gusseted plate",
+    "idea": "a triangular gusset carries the load",
+    "ok": true,
+    "rung": "features",
+    "cad": {
+     "title": "Gusseted plate",
+     "kind": "functional",
+     "process": "cnc",
+     "material": "aluminium",
+     "material_unknown": false,
+     "material_grade": "Aluminium 6061-T6",
+     "material_standard": "ASTM B221 / Shigley App. A-5 (typical)",
+     "material_source": "the engine's aluminium row is 6061-T6",
+     "material_known": true,
+     "params": [],
+     "code": null,
+     "feature_tree": [
+      {
+       "id": "base",
+       "type": "sketch",
+       "p": {
+        "prof": "rect",
+        "W": 120.0,
+        "Hh": 80.0,
+        "plane": "XY",
+        "at": "value",
+        "off": 0,
+        "u": 0,
+        "v": 0
+       }
+      },
+      {
+       "id": "body",
+       "type": "push",
+       "p": {
+        "sketch": "base",
+        "dist": 6.0,
+        "op": "add"
+       }
+      }
+     ],
+     "read_by": "IDRIS feature recipe (validated)",
+     "numbers": [
+      {
+       "k": "size_1",
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_2",
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_3",
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_4",
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "envelope_volume",
+       "value": 57.6,
+       "unit": "cm3",
+       "source": "computed",
+       "method": "V = x*y*z from the given envelope sizes",
+       "from_": [
+        "size_1",
+        "size_2",
+        "size_3",
+        "size_4"
+       ]
+      },
+      {
+       "k": "wall_t",
+       "value": 0.8,
+       "unit": "mm",
+       "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+       "assumed": true
+      },
+      {
+       "k": "length_mm",
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "width_mm",
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "thickness_mm",
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "height_mm",
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you"
+      }
+     ],
+     "sources": {
+      "size_1": {
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_2": {
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_3": {
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_4": {
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "envelope_volume": {
+       "value": 57.6,
+       "unit": "cm3",
+       "source": "computed",
+       "method": "V = x*y*z from the given envelope sizes",
+       "assumed": null
+      },
+      "wall_t": {
+       "value": 0.8,
+       "unit": "mm",
+       "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+       "method": null,
+       "assumed": true
+      },
+      "length_mm": {
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "width_mm": {
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "thickness_mm": {
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "height_mm": {
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      }
+     },
+     "missing": [],
+     "shape_class": "prismatic",
+     "feature_template": "plate",
+     "feature_origin": "template",
+     "feature_title": "Plate with holes",
+     "recipe": {
+      "title": "Plate with holes",
+      "origin": "template",
+      "template": "plate",
+      "steps": 2,
+      "attempts": null
+     }
+    },
+    "preview": null,
+    "features": [
+     "sketch",
+     "push"
+    ],
+    "feature_count": 2,
+    "ai_code_step": null,
+    "error": null,
+    "read_by": "IDRIS feature recipe (validated)",
+    "dfm": {
+     "state": "unavailable",
+     "endpoint": "/dfm/part",
+     "reason": "this variant's geometry has no DFM number to report"
+    },
+    "measure": {
+     "state": "unavailable",
+     "endpoint": "the CAD kernel in the browser",
+     "reason": "the kernel that measures the built solid runs in IDRIS Studio's browser, so no variant was measured on the server"
+    },
+    "strength": {
+     "state": "unavailable",
+     "endpoint": "/part-check",
+     "reason": "no load was stated for this variant, so no strength check is claimed"
+    }
+   },
+   {
+    "variant": 3,
+    "name": "Cast corner",
+    "idea": "a cast corner spreads it",
+    "ok": true,
+    "rung": "features",
+    "cad": {
+     "title": "Cast corner",
+     "kind": "functional",
+     "process": "cnc",
+     "material": "aluminium",
+     "material_unknown": false,
+     "material_grade": "Aluminium 6061-T6",
+     "material_standard": "ASTM B221 / Shigley App. A-5 (typical)",
+     "material_source": "the engine's aluminium row is 6061-T6",
+     "material_known": true,
+     "params": [],
+     "code": null,
+     "feature_tree": [
+      {
+       "id": "base",
+       "type": "sketch",
+       "p": {
+        "prof": "rect",
+        "W": 120.0,
+        "Hh": 80.0,
+        "plane": "XY",
+        "at": "value",
+        "off": 0,
+        "u": 0,
+        "v": 0
+       }
+      },
+      {
+       "id": "body",
+       "type": "push",
+       "p": {
+        "sketch": "base",
+        "dist": 6.0,
+        "op": "add"
+       }
+      }
+     ],
+     "read_by": "IDRIS feature recipe (validated)",
+     "numbers": [
+      {
+       "k": "size_1",
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_2",
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_3",
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_4",
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "envelope_volume",
+       "value": 57.6,
+       "unit": "cm3",
+       "source": "computed",
+       "method": "V = x*y*z from the given envelope sizes",
+       "from_": [
+        "size_1",
+        "size_2",
+        "size_3",
+        "size_4"
+       ]
+      },
+      {
+       "k": "wall_t",
+       "value": 0.8,
+       "unit": "mm",
+       "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+       "assumed": true
+      },
+      {
+       "k": "length_mm",
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "width_mm",
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "thickness_mm",
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "height_mm",
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you"
+      }
+     ],
+     "sources": {
+      "size_1": {
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_2": {
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_3": {
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_4": {
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "envelope_volume": {
+       "value": 57.6,
+       "unit": "cm3",
+       "source": "computed",
+       "method": "V = x*y*z from the given envelope sizes",
+       "assumed": null
+      },
+      "wall_t": {
+       "value": 0.8,
+       "unit": "mm",
+       "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+       "method": null,
+       "assumed": true
+      },
+      "length_mm": {
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "width_mm": {
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "thickness_mm": {
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "height_mm": {
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      }
+     },
+     "missing": [],
+     "shape_class": "prismatic",
+     "feature_template": "plate",
+     "feature_origin": "template",
+     "feature_title": "Plate with holes",
+     "recipe": {
+      "title": "Plate with holes",
+      "origin": "template",
+      "template": "plate",
+      "steps": 2,
+      "attempts": null
+     }
+    },
+    "preview": null,
+    "features": [
+     "sketch",
+     "push"
+    ],
+    "feature_count": 2,
+    "ai_code_step": null,
+    "error": null,
+    "read_by": "IDRIS feature recipe (validated)",
+    "dfm": {
+     "state": "unavailable",
+     "endpoint": "/dfm/part",
+     "reason": "this variant's geometry has no DFM number to report"
+    },
+    "measure": {
+     "state": "unavailable",
+     "endpoint": "the CAD kernel in the browser",
+     "reason": "the kernel that measures the built solid runs in IDRIS Studio's browser, so no variant was measured on the server"
+    },
+    "strength": {
+     "state": "unavailable",
+     "endpoint": "/part-check",
+     "reason": "no load was stated for this variant, so no strength check is claimed"
+    }
+   },
+   {
+    "variant": 4,
+    "name": "Welded T",
+    "idea": "a welded T is stiff and cheap",
+    "ok": true,
+    "rung": "features",
+    "cad": {
+     "title": "Welded T",
+     "kind": "functional",
+     "process": "cnc",
+     "material": "aluminium",
+     "material_unknown": false,
+     "material_grade": "Aluminium 6061-T6",
+     "material_standard": "ASTM B221 / Shigley App. A-5 (typical)",
+     "material_source": "the engine's aluminium row is 6061-T6",
+     "material_known": true,
+     "params": [],
+     "code": null,
+     "feature_tree": [
+      {
+       "id": "base",
+       "type": "sketch",
+       "p": {
+        "prof": "rect",
+        "W": 120.0,
+        "Hh": 80.0,
+        "plane": "XY",
+        "at": "value",
+        "off": 0,
+        "u": 0,
+        "v": 0
+       }
+      },
+      {
+       "id": "body",
+       "type": "push",
+       "p": {
+        "sketch": "base",
+        "dist": 6.0,
+        "op": "add"
+       }
+      }
+     ],
+     "read_by": "IDRIS feature recipe (validated)",
+     "numbers": [
+      {
+       "k": "size_1",
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_2",
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_3",
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_4",
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "envelope_volume",
+       "value": 57.6,
+       "unit": "cm3",
+       "source": "computed",
+       "method": "V = x*y*z from the given envelope sizes",
+       "from_": [
+        "size_1",
+        "size_2",
+        "size_3",
+        "size_4"
+       ]
+      },
+      {
+       "k": "wall_t",
+       "value": 0.8,
+       "unit": "mm",
+       "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+       "assumed": true
+      },
+      {
+       "k": "length_mm",
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "width_mm",
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "thickness_mm",
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "height_mm",
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you"
+      }
+     ],
+     "sources": {
+      "size_1": {
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_2": {
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_3": {
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_4": {
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "envelope_volume": {
+       "value": 57.6,
+       "unit": "cm3",
+       "source": "computed",
+       "method": "V = x*y*z from the given envelope sizes",
+       "assumed": null
+      },
+      "wall_t": {
+       "value": 0.8,
+       "unit": "mm",
+       "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+       "method": null,
+       "assumed": true
+      },
+      "length_mm": {
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "width_mm": {
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "thickness_mm": {
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "height_mm": {
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      }
+     },
+     "missing": [],
+     "shape_class": "prismatic",
+     "feature_template": "plate",
+     "feature_origin": "template",
+     "feature_title": "Plate with holes",
+     "recipe": {
+      "title": "Plate with holes",
+      "origin": "template",
+      "template": "plate",
+      "steps": 2,
+      "attempts": null
+     }
+    },
+    "preview": null,
+    "features": [
+     "sketch",
+     "push"
+    ],
+    "feature_count": 2,
+    "ai_code_step": null,
+    "error": null,
+    "read_by": "IDRIS feature recipe (validated)",
+    "dfm": {
+     "state": "unavailable",
+     "endpoint": "/dfm/part",
+     "reason": "this variant's geometry has no DFM number to report"
+    },
+    "measure": {
+     "state": "unavailable",
+     "endpoint": "the CAD kernel in the browser",
+     "reason": "the kernel that measures the built solid runs in IDRIS Studio's browser, so no variant was measured on the server"
+    },
+    "strength": {
+     "state": "unavailable",
+     "endpoint": "/part-check",
+     "reason": "no load was stated for this variant, so no strength check is claimed"
+    }
+   },
+   {
+    "variant": 5,
+    "name": "Bolted angle",
+    "idea": "a bolted angle can be taken apart",
+    "ok": true,
+    "rung": "features",
+    "cad": {
+     "title": "Bolted angle",
+     "kind": "functional",
+     "process": "cnc",
+     "material": "aluminium",
+     "material_unknown": false,
+     "material_grade": "Aluminium 6061-T6",
+     "material_standard": "ASTM B221 / Shigley App. A-5 (typical)",
+     "material_source": "the engine's aluminium row is 6061-T6",
+     "material_known": true,
+     "params": [],
+     "code": null,
+     "feature_tree": [
+      {
+       "id": "base",
+       "type": "sketch",
+       "p": {
+        "prof": "rect",
+        "W": 120.0,
+        "Hh": 80.0,
+        "plane": "XY",
+        "at": "value",
+        "off": 0,
+        "u": 0,
+        "v": 0
+       }
+      },
+      {
+       "id": "body",
+       "type": "push",
+       "p": {
+        "sketch": "base",
+        "dist": 6.0,
+        "op": "add"
+       }
+      }
+     ],
+     "read_by": "IDRIS feature recipe (validated)",
+     "numbers": [
+      {
+       "k": "size_1",
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_2",
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_3",
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_4",
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "envelope_volume",
+       "value": 57.6,
+       "unit": "cm3",
+       "source": "computed",
+       "method": "V = x*y*z from the given envelope sizes",
+       "from_": [
+        "size_1",
+        "size_2",
+        "size_3",
+        "size_4"
+       ]
+      },
+      {
+       "k": "wall_t",
+       "value": 0.8,
+       "unit": "mm",
+       "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+       "assumed": true
+      },
+      {
+       "k": "length_mm",
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "width_mm",
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "thickness_mm",
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "height_mm",
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you"
+      }
+     ],
+     "sources": {
+      "size_1": {
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_2": {
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_3": {
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_4": {
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "envelope_volume": {
+       "value": 57.6,
+       "unit": "cm3",
+       "source": "computed",
+       "method": "V = x*y*z from the given envelope sizes",
+       "assumed": null
+      },
+      "wall_t": {
+       "value": 0.8,
+       "unit": "mm",
+       "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+       "method": null,
+       "assumed": true
+      },
+      "length_mm": {
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "width_mm": {
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "thickness_mm": {
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "height_mm": {
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      }
+     },
+     "missing": [],
+     "shape_class": "prismatic",
+     "feature_template": "plate",
+     "feature_origin": "template",
+     "feature_title": "Plate with holes",
+     "recipe": {
+      "title": "Plate with holes",
+      "origin": "template",
+      "template": "plate",
+      "steps": 2,
+      "attempts": null
+     }
+    },
+    "preview": null,
+    "features": [
+     "sketch",
+     "push"
+    ],
+    "feature_count": 2,
+    "ai_code_step": null,
+    "error": null,
+    "read_by": "IDRIS feature recipe (validated)",
+    "dfm": {
+     "state": "unavailable",
+     "endpoint": "/dfm/part",
+     "reason": "this variant's geometry has no DFM number to report"
+    },
+    "measure": {
+     "state": "unavailable",
+     "endpoint": "the CAD kernel in the browser",
+     "reason": "the kernel that measures the built solid runs in IDRIS Studio's browser, so no variant was measured on the server"
+    },
+    "strength": {
+     "state": "unavailable",
+     "endpoint": "/part-check",
+     "reason": "no load was stated for this variant, so no strength check is claimed"
+    }
+   }
+  ],
+  "variants_of": 5,
+  "rungs": {
+   "features": 5,
+   "hybrid": 0,
+   "code": 0,
+   "failed": 0
+  },
+  "variants_answer": "5 of 5 variant(s) built (features 5, hybrid 0, code 0, failed 0), all from the same design basis: 6 labelled number(s), 2 reference(s), 3 process limit(s).",
+  "concepts": [
+   {
+    "name": "Folded sheet",
+    "idea": "one bend, no weld",
+    "ok": true,
+    "cad": {
+     "title": "Folded sheet",
+     "kind": "functional",
+     "process": "cnc",
+     "material": "aluminium",
+     "material_unknown": false,
+     "material_grade": "Aluminium 6061-T6",
+     "material_standard": "ASTM B221 / Shigley App. A-5 (typical)",
+     "material_source": "the engine's aluminium row is 6061-T6",
+     "material_known": true,
+     "params": [],
+     "code": null,
+     "feature_tree": [
+      {
+       "id": "base",
+       "type": "sketch",
+       "p": {
+        "prof": "rect",
+        "W": 120.0,
+        "Hh": 80.0,
+        "plane": "XY",
+        "at": "value",
+        "off": 0,
+        "u": 0,
+        "v": 0
+       }
+      },
+      {
+       "id": "body",
+       "type": "push",
+       "p": {
+        "sketch": "base",
+        "dist": 6.0,
+        "op": "add"
+       }
+      }
+     ],
+     "read_by": "IDRIS feature recipe (validated)",
+     "numbers": [
+      {
+       "k": "size_1",
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_2",
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_3",
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_4",
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "envelope_volume",
+       "value": 57.6,
+       "unit": "cm3",
+       "source": "computed",
+       "method": "V = x*y*z from the given envelope sizes",
+       "from_": [
+        "size_1",
+        "size_2",
+        "size_3",
+        "size_4"
+       ]
+      },
+      {
+       "k": "wall_t",
+       "value": 0.8,
+       "unit": "mm",
+       "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+       "assumed": true
+      },
+      {
+       "k": "length_mm",
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "width_mm",
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "thickness_mm",
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "height_mm",
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you"
+      }
+     ],
+     "sources": {
+      "size_1": {
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_2": {
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_3": {
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_4": {
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "envelope_volume": {
+       "value": 57.6,
+       "unit": "cm3",
+       "source": "computed",
+       "method": "V = x*y*z from the given envelope sizes",
+       "assumed": null
+      },
+      "wall_t": {
+       "value": 0.8,
+       "unit": "mm",
+       "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+       "method": null,
+       "assumed": true
+      },
+      "length_mm": {
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "width_mm": {
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "thickness_mm": {
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "height_mm": {
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      }
+     },
+     "missing": [],
+     "shape_class": "prismatic",
+     "feature_template": "plate",
+     "feature_origin": "template",
+     "feature_title": "Plate with holes",
+     "recipe": {
+      "title": "Plate with holes",
+      "origin": "template",
+      "template": "plate",
+      "steps": 2,
+      "attempts": null
+     }
+    },
+    "rung": "features",
+    "features": [
+     "sketch",
+     "push"
+    ],
+    "feature_count": 2,
+    "ai_code_step": null,
+    "answer": "",
+    "error": null,
+    "dfm": {
+     "state": "unavailable",
+     "endpoint": "/dfm/part",
+     "reason": "this variant's geometry has no DFM number to report"
+    },
+    "measure": {
+     "state": "unavailable",
+     "endpoint": "the CAD kernel in the browser",
+     "reason": "the kernel that measures the built solid runs in IDRIS Studio's browser, so no variant was measured on the server"
+    }
+   },
+   {
+    "name": "Gusseted plate",
+    "idea": "a triangular gusset carries the load",
+    "ok": true,
+    "cad": {
+     "title": "Gusseted plate",
+     "kind": "functional",
+     "process": "cnc",
+     "material": "aluminium",
+     "material_unknown": false,
+     "material_grade": "Aluminium 6061-T6",
+     "material_standard": "ASTM B221 / Shigley App. A-5 (typical)",
+     "material_source": "the engine's aluminium row is 6061-T6",
+     "material_known": true,
+     "params": [],
+     "code": null,
+     "feature_tree": [
+      {
+       "id": "base",
+       "type": "sketch",
+       "p": {
+        "prof": "rect",
+        "W": 120.0,
+        "Hh": 80.0,
+        "plane": "XY",
+        "at": "value",
+        "off": 0,
+        "u": 0,
+        "v": 0
+       }
+      },
+      {
+       "id": "body",
+       "type": "push",
+       "p": {
+        "sketch": "base",
+        "dist": 6.0,
+        "op": "add"
+       }
+      }
+     ],
+     "read_by": "IDRIS feature recipe (validated)",
+     "numbers": [
+      {
+       "k": "size_1",
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_2",
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_3",
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_4",
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "envelope_volume",
+       "value": 57.6,
+       "unit": "cm3",
+       "source": "computed",
+       "method": "V = x*y*z from the given envelope sizes",
+       "from_": [
+        "size_1",
+        "size_2",
+        "size_3",
+        "size_4"
+       ]
+      },
+      {
+       "k": "wall_t",
+       "value": 0.8,
+       "unit": "mm",
+       "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+       "assumed": true
+      },
+      {
+       "k": "length_mm",
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "width_mm",
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "thickness_mm",
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "height_mm",
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you"
+      }
+     ],
+     "sources": {
+      "size_1": {
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_2": {
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_3": {
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_4": {
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "envelope_volume": {
+       "value": 57.6,
+       "unit": "cm3",
+       "source": "computed",
+       "method": "V = x*y*z from the given envelope sizes",
+       "assumed": null
+      },
+      "wall_t": {
+       "value": 0.8,
+       "unit": "mm",
+       "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+       "method": null,
+       "assumed": true
+      },
+      "length_mm": {
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "width_mm": {
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "thickness_mm": {
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "height_mm": {
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      }
+     },
+     "missing": [],
+     "shape_class": "prismatic",
+     "feature_template": "plate",
+     "feature_origin": "template",
+     "feature_title": "Plate with holes",
+     "recipe": {
+      "title": "Plate with holes",
+      "origin": "template",
+      "template": "plate",
+      "steps": 2,
+      "attempts": null
+     }
+    },
+    "rung": "features",
+    "features": [
+     "sketch",
+     "push"
+    ],
+    "feature_count": 2,
+    "ai_code_step": null,
+    "answer": "",
+    "error": null,
+    "dfm": {
+     "state": "unavailable",
+     "endpoint": "/dfm/part",
+     "reason": "this variant's geometry has no DFM number to report"
+    },
+    "measure": {
+     "state": "unavailable",
+     "endpoint": "the CAD kernel in the browser",
+     "reason": "the kernel that measures the built solid runs in IDRIS Studio's browser, so no variant was measured on the server"
+    }
+   },
+   {
+    "name": "Cast corner",
+    "idea": "a cast corner spreads it",
+    "ok": true,
+    "cad": {
+     "title": "Cast corner",
+     "kind": "functional",
+     "process": "cnc",
+     "material": "aluminium",
+     "material_unknown": false,
+     "material_grade": "Aluminium 6061-T6",
+     "material_standard": "ASTM B221 / Shigley App. A-5 (typical)",
+     "material_source": "the engine's aluminium row is 6061-T6",
+     "material_known": true,
+     "params": [],
+     "code": null,
+     "feature_tree": [
+      {
+       "id": "base",
+       "type": "sketch",
+       "p": {
+        "prof": "rect",
+        "W": 120.0,
+        "Hh": 80.0,
+        "plane": "XY",
+        "at": "value",
+        "off": 0,
+        "u": 0,
+        "v": 0
+       }
+      },
+      {
+       "id": "body",
+       "type": "push",
+       "p": {
+        "sketch": "base",
+        "dist": 6.0,
+        "op": "add"
+       }
+      }
+     ],
+     "read_by": "IDRIS feature recipe (validated)",
+     "numbers": [
+      {
+       "k": "size_1",
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_2",
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_3",
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_4",
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "envelope_volume",
+       "value": 57.6,
+       "unit": "cm3",
+       "source": "computed",
+       "method": "V = x*y*z from the given envelope sizes",
+       "from_": [
+        "size_1",
+        "size_2",
+        "size_3",
+        "size_4"
+       ]
+      },
+      {
+       "k": "wall_t",
+       "value": 0.8,
+       "unit": "mm",
+       "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+       "assumed": true
+      },
+      {
+       "k": "length_mm",
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "width_mm",
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "thickness_mm",
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "height_mm",
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you"
+      }
+     ],
+     "sources": {
+      "size_1": {
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_2": {
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_3": {
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_4": {
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "envelope_volume": {
+       "value": 57.6,
+       "unit": "cm3",
+       "source": "computed",
+       "method": "V = x*y*z from the given envelope sizes",
+       "assumed": null
+      },
+      "wall_t": {
+       "value": 0.8,
+       "unit": "mm",
+       "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+       "method": null,
+       "assumed": true
+      },
+      "length_mm": {
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "width_mm": {
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "thickness_mm": {
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "height_mm": {
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      }
+     },
+     "missing": [],
+     "shape_class": "prismatic",
+     "feature_template": "plate",
+     "feature_origin": "template",
+     "feature_title": "Plate with holes",
+     "recipe": {
+      "title": "Plate with holes",
+      "origin": "template",
+      "template": "plate",
+      "steps": 2,
+      "attempts": null
+     }
+    },
+    "rung": "features",
+    "features": [
+     "sketch",
+     "push"
+    ],
+    "feature_count": 2,
+    "ai_code_step": null,
+    "answer": "",
+    "error": null,
+    "dfm": {
+     "state": "unavailable",
+     "endpoint": "/dfm/part",
+     "reason": "this variant's geometry has no DFM number to report"
+    },
+    "measure": {
+     "state": "unavailable",
+     "endpoint": "the CAD kernel in the browser",
+     "reason": "the kernel that measures the built solid runs in IDRIS Studio's browser, so no variant was measured on the server"
+    }
+   },
+   {
+    "name": "Welded T",
+    "idea": "a welded T is stiff and cheap",
+    "ok": true,
+    "cad": {
+     "title": "Welded T",
+     "kind": "functional",
+     "process": "cnc",
+     "material": "aluminium",
+     "material_unknown": false,
+     "material_grade": "Aluminium 6061-T6",
+     "material_standard": "ASTM B221 / Shigley App. A-5 (typical)",
+     "material_source": "the engine's aluminium row is 6061-T6",
+     "material_known": true,
+     "params": [],
+     "code": null,
+     "feature_tree": [
+      {
+       "id": "base",
+       "type": "sketch",
+       "p": {
+        "prof": "rect",
+        "W": 120.0,
+        "Hh": 80.0,
+        "plane": "XY",
+        "at": "value",
+        "off": 0,
+        "u": 0,
+        "v": 0
+       }
+      },
+      {
+       "id": "body",
+       "type": "push",
+       "p": {
+        "sketch": "base",
+        "dist": 6.0,
+        "op": "add"
+       }
+      }
+     ],
+     "read_by": "IDRIS feature recipe (validated)",
+     "numbers": [
+      {
+       "k": "size_1",
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_2",
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_3",
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_4",
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "envelope_volume",
+       "value": 57.6,
+       "unit": "cm3",
+       "source": "computed",
+       "method": "V = x*y*z from the given envelope sizes",
+       "from_": [
+        "size_1",
+        "size_2",
+        "size_3",
+        "size_4"
+       ]
+      },
+      {
+       "k": "wall_t",
+       "value": 0.8,
+       "unit": "mm",
+       "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+       "assumed": true
+      },
+      {
+       "k": "length_mm",
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "width_mm",
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "thickness_mm",
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "height_mm",
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you"
+      }
+     ],
+     "sources": {
+      "size_1": {
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_2": {
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_3": {
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_4": {
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "envelope_volume": {
+       "value": 57.6,
+       "unit": "cm3",
+       "source": "computed",
+       "method": "V = x*y*z from the given envelope sizes",
+       "assumed": null
+      },
+      "wall_t": {
+       "value": 0.8,
+       "unit": "mm",
+       "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+       "method": null,
+       "assumed": true
+      },
+      "length_mm": {
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "width_mm": {
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "thickness_mm": {
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "height_mm": {
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      }
+     },
+     "missing": [],
+     "shape_class": "prismatic",
+     "feature_template": "plate",
+     "feature_origin": "template",
+     "feature_title": "Plate with holes",
+     "recipe": {
+      "title": "Plate with holes",
+      "origin": "template",
+      "template": "plate",
+      "steps": 2,
+      "attempts": null
+     }
+    },
+    "rung": "features",
+    "features": [
+     "sketch",
+     "push"
+    ],
+    "feature_count": 2,
+    "ai_code_step": null,
+    "answer": "",
+    "error": null,
+    "dfm": {
+     "state": "unavailable",
+     "endpoint": "/dfm/part",
+     "reason": "this variant's geometry has no DFM number to report"
+    },
+    "measure": {
+     "state": "unavailable",
+     "endpoint": "the CAD kernel in the browser",
+     "reason": "the kernel that measures the built solid runs in IDRIS Studio's browser, so no variant was measured on the server"
+    }
+   },
+   {
+    "name": "Bolted angle",
+    "idea": "a bolted angle can be taken apart",
+    "ok": true,
+    "cad": {
+     "title": "Bolted angle",
+     "kind": "functional",
+     "process": "cnc",
+     "material": "aluminium",
+     "material_unknown": false,
+     "material_grade": "Aluminium 6061-T6",
+     "material_standard": "ASTM B221 / Shigley App. A-5 (typical)",
+     "material_source": "the engine's aluminium row is 6061-T6",
+     "material_known": true,
+     "params": [],
+     "code": null,
+     "feature_tree": [
+      {
+       "id": "base",
+       "type": "sketch",
+       "p": {
+        "prof": "rect",
+        "W": 120.0,
+        "Hh": 80.0,
+        "plane": "XY",
+        "at": "value",
+        "off": 0,
+        "u": 0,
+        "v": 0
+       }
+      },
+      {
+       "id": "body",
+       "type": "push",
+       "p": {
+        "sketch": "base",
+        "dist": 6.0,
+        "op": "add"
+       }
+      }
+     ],
+     "read_by": "IDRIS feature recipe (validated)",
+     "numbers": [
+      {
+       "k": "size_1",
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_2",
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_3",
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "size_4",
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "envelope_volume",
+       "value": 57.6,
+       "unit": "cm3",
+       "source": "computed",
+       "method": "V = x*y*z from the given envelope sizes",
+       "from_": [
+        "size_1",
+        "size_2",
+        "size_3",
+        "size_4"
+       ]
+      },
+      {
+       "k": "wall_t",
+       "value": 0.8,
+       "unit": "mm",
+       "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+       "assumed": true
+      },
+      {
+       "k": "length_mm",
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "width_mm",
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "thickness_mm",
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you"
+      },
+      {
+       "k": "height_mm",
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you"
+      }
+     ],
+     "sources": {
+      "size_1": {
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_2": {
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_3": {
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "size_4": {
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "envelope_volume": {
+       "value": 57.6,
+       "unit": "cm3",
+       "source": "computed",
+       "method": "V = x*y*z from the given envelope sizes",
+       "assumed": null
+      },
+      "wall_t": {
+       "value": 0.8,
+       "unit": "mm",
+       "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+       "method": null,
+       "assumed": true
+      },
+      "length_mm": {
+       "value": 120.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "width_mm": {
+       "value": 80.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "thickness_mm": {
+       "value": 6.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      },
+      "height_mm": {
+       "value": 5.0,
+       "unit": "mm",
+       "source": "you",
+       "method": null,
+       "assumed": null
+      }
+     },
+     "missing": [],
+     "shape_class": "prismatic",
+     "feature_template": "plate",
+     "feature_origin": "template",
+     "feature_title": "Plate with holes",
+     "recipe": {
+      "title": "Plate with holes",
+      "origin": "template",
+      "template": "plate",
+      "steps": 2,
+      "attempts": null
+     }
+    },
+    "rung": "features",
+    "features": [
+     "sketch",
+     "push"
+    ],
+    "feature_count": 2,
+    "ai_code_step": null,
+    "answer": "",
+    "error": null,
+    "dfm": {
+     "state": "unavailable",
+     "endpoint": "/dfm/part",
+     "reason": "this variant's geometry has no DFM number to report"
+    },
+    "measure": {
+     "state": "unavailable",
+     "endpoint": "the CAD kernel in the browser",
+     "reason": "the kernel that measures the built solid runs in IDRIS Studio's browser, so no variant was measured on the server"
+    }
+   }
+  ],
+  "choice": {
+   "stage": "show_and_choose",
+   "needed": true,
+   "variants": 5,
+   "of": 5,
+   "built": 5,
+   "names": [
+    "Folded sheet",
+    "Gusseted plate",
+    "Cast corner",
+    "Welded T",
+    "Bolted angle"
+   ],
+   "rows": [
+    {
+     "variant": 1,
+     "name": "Folded sheet",
+     "idea": "one bend, no weld",
+     "ok": true,
+     "rung": "features",
+     "cad": {
+      "title": "Folded sheet",
+      "kind": "functional",
+      "process": "cnc",
+      "material": "aluminium",
+      "material_unknown": false,
+      "material_grade": "Aluminium 6061-T6",
+      "material_standard": "ASTM B221 / Shigley App. A-5 (typical)",
+      "material_source": "the engine's aluminium row is 6061-T6",
+      "material_known": true,
+      "params": [],
+      "code": null,
+      "feature_tree": [
+       {
+        "id": "base",
+        "type": "sketch",
+        "p": {
+         "prof": "rect",
+         "W": 120.0,
+         "Hh": 80.0,
+         "plane": "XY",
+         "at": "value",
+         "off": 0,
+         "u": 0,
+         "v": 0
+        }
+       },
+       {
+        "id": "body",
+        "type": "push",
+        "p": {
+         "sketch": "base",
+         "dist": 6.0,
+         "op": "add"
+        }
+       }
+      ],
+      "read_by": "IDRIS feature recipe (validated)",
+      "numbers": [
+       {
+        "k": "size_1",
+        "value": 120.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "size_2",
+        "value": 80.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "size_3",
+        "value": 6.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "size_4",
+        "value": 5.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "envelope_volume",
+        "value": 57.6,
+        "unit": "cm3",
+        "source": "computed",
+        "method": "V = x*y*z from the given envelope sizes",
+        "from_": [
+         "size_1",
+         "size_2",
+         "size_3",
+         "size_4"
+        ]
+       },
+       {
+        "k": "wall_t",
+        "value": 0.8,
+        "unit": "mm",
+        "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+        "assumed": true
+       },
+       {
+        "k": "length_mm",
+        "value": 120.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "width_mm",
+        "value": 80.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "thickness_mm",
+        "value": 6.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "height_mm",
+        "value": 5.0,
+        "unit": "mm",
+        "source": "you"
+       }
+      ],
+      "sources": {
+       "size_1": {
+        "value": 120.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "size_2": {
+        "value": 80.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "size_3": {
+        "value": 6.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "size_4": {
+        "value": 5.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "envelope_volume": {
+        "value": 57.6,
+        "unit": "cm3",
+        "source": "computed",
+        "method": "V = x*y*z from the given envelope sizes",
+        "assumed": null
+       },
+       "wall_t": {
+        "value": 0.8,
+        "unit": "mm",
+        "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+        "method": null,
+        "assumed": true
+       },
+       "length_mm": {
+        "value": 120.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "width_mm": {
+        "value": 80.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "thickness_mm": {
+        "value": 6.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "height_mm": {
+        "value": 5.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       }
+      },
+      "missing": [],
+      "shape_class": "prismatic",
+      "feature_template": "plate",
+      "feature_origin": "template",
+      "feature_title": "Plate with holes",
+      "recipe": {
+       "title": "Plate with holes",
+       "origin": "template",
+       "template": "plate",
+       "steps": 2,
+       "attempts": null
+      }
+     },
+     "preview": null,
+     "features": [
+      "sketch",
+      "push"
+     ],
+     "feature_count": 2,
+     "ai_code_step": null,
+     "error": null,
+     "read_by": "IDRIS feature recipe (validated)",
+     "dfm": {
+      "state": "unavailable",
+      "endpoint": "/dfm/part",
+      "reason": "this variant's geometry has no DFM number to report"
+     },
+     "measure": {
+      "state": "unavailable",
+      "endpoint": "the CAD kernel in the browser",
+      "reason": "the kernel that measures the built solid runs in IDRIS Studio's browser, so no variant was measured on the server"
+     },
+     "strength": {
+      "state": "unavailable",
+      "endpoint": "/part-check",
+      "reason": "no load was stated for this variant, so no strength check is claimed"
+     }
+    },
+    {
+     "variant": 2,
+     "name": "Gusseted plate",
+     "idea": "a triangular gusset carries the load",
+     "ok": true,
+     "rung": "features",
+     "cad": {
+      "title": "Gusseted plate",
+      "kind": "functional",
+      "process": "cnc",
+      "material": "aluminium",
+      "material_unknown": false,
+      "material_grade": "Aluminium 6061-T6",
+      "material_standard": "ASTM B221 / Shigley App. A-5 (typical)",
+      "material_source": "the engine's aluminium row is 6061-T6",
+      "material_known": true,
+      "params": [],
+      "code": null,
+      "feature_tree": [
+       {
+        "id": "base",
+        "type": "sketch",
+        "p": {
+         "prof": "rect",
+         "W": 120.0,
+         "Hh": 80.0,
+         "plane": "XY",
+         "at": "value",
+         "off": 0,
+         "u": 0,
+         "v": 0
+        }
+       },
+       {
+        "id": "body",
+        "type": "push",
+        "p": {
+         "sketch": "base",
+         "dist": 6.0,
+         "op": "add"
+        }
+       }
+      ],
+      "read_by": "IDRIS feature recipe (validated)",
+      "numbers": [
+       {
+        "k": "size_1",
+        "value": 120.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "size_2",
+        "value": 80.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "size_3",
+        "value": 6.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "size_4",
+        "value": 5.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "envelope_volume",
+        "value": 57.6,
+        "unit": "cm3",
+        "source": "computed",
+        "method": "V = x*y*z from the given envelope sizes",
+        "from_": [
+         "size_1",
+         "size_2",
+         "size_3",
+         "size_4"
+        ]
+       },
+       {
+        "k": "wall_t",
+        "value": 0.8,
+        "unit": "mm",
+        "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+        "assumed": true
+       },
+       {
+        "k": "length_mm",
+        "value": 120.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "width_mm",
+        "value": 80.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "thickness_mm",
+        "value": 6.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "height_mm",
+        "value": 5.0,
+        "unit": "mm",
+        "source": "you"
+       }
+      ],
+      "sources": {
+       "size_1": {
+        "value": 120.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "size_2": {
+        "value": 80.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "size_3": {
+        "value": 6.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "size_4": {
+        "value": 5.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "envelope_volume": {
+        "value": 57.6,
+        "unit": "cm3",
+        "source": "computed",
+        "method": "V = x*y*z from the given envelope sizes",
+        "assumed": null
+       },
+       "wall_t": {
+        "value": 0.8,
+        "unit": "mm",
+        "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+        "method": null,
+        "assumed": true
+       },
+       "length_mm": {
+        "value": 120.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "width_mm": {
+        "value": 80.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "thickness_mm": {
+        "value": 6.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "height_mm": {
+        "value": 5.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       }
+      },
+      "missing": [],
+      "shape_class": "prismatic",
+      "feature_template": "plate",
+      "feature_origin": "template",
+      "feature_title": "Plate with holes",
+      "recipe": {
+       "title": "Plate with holes",
+       "origin": "template",
+       "template": "plate",
+       "steps": 2,
+       "attempts": null
+      }
+     },
+     "preview": null,
+     "features": [
+      "sketch",
+      "push"
+     ],
+     "feature_count": 2,
+     "ai_code_step": null,
+     "error": null,
+     "read_by": "IDRIS feature recipe (validated)",
+     "dfm": {
+      "state": "unavailable",
+      "endpoint": "/dfm/part",
+      "reason": "this variant's geometry has no DFM number to report"
+     },
+     "measure": {
+      "state": "unavailable",
+      "endpoint": "the CAD kernel in the browser",
+      "reason": "the kernel that measures the built solid runs in IDRIS Studio's browser, so no variant was measured on the server"
+     },
+     "strength": {
+      "state": "unavailable",
+      "endpoint": "/part-check",
+      "reason": "no load was stated for this variant, so no strength check is claimed"
+     }
+    },
+    {
+     "variant": 3,
+     "name": "Cast corner",
+     "idea": "a cast corner spreads it",
+     "ok": true,
+     "rung": "features",
+     "cad": {
+      "title": "Cast corner",
+      "kind": "functional",
+      "process": "cnc",
+      "material": "aluminium",
+      "material_unknown": false,
+      "material_grade": "Aluminium 6061-T6",
+      "material_standard": "ASTM B221 / Shigley App. A-5 (typical)",
+      "material_source": "the engine's aluminium row is 6061-T6",
+      "material_known": true,
+      "params": [],
+      "code": null,
+      "feature_tree": [
+       {
+        "id": "base",
+        "type": "sketch",
+        "p": {
+         "prof": "rect",
+         "W": 120.0,
+         "Hh": 80.0,
+         "plane": "XY",
+         "at": "value",
+         "off": 0,
+         "u": 0,
+         "v": 0
+        }
+       },
+       {
+        "id": "body",
+        "type": "push",
+        "p": {
+         "sketch": "base",
+         "dist": 6.0,
+         "op": "add"
+        }
+       }
+      ],
+      "read_by": "IDRIS feature recipe (validated)",
+      "numbers": [
+       {
+        "k": "size_1",
+        "value": 120.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "size_2",
+        "value": 80.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "size_3",
+        "value": 6.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "size_4",
+        "value": 5.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "envelope_volume",
+        "value": 57.6,
+        "unit": "cm3",
+        "source": "computed",
+        "method": "V = x*y*z from the given envelope sizes",
+        "from_": [
+         "size_1",
+         "size_2",
+         "size_3",
+         "size_4"
+        ]
+       },
+       {
+        "k": "wall_t",
+        "value": 0.8,
+        "unit": "mm",
+        "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+        "assumed": true
+       },
+       {
+        "k": "length_mm",
+        "value": 120.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "width_mm",
+        "value": 80.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "thickness_mm",
+        "value": 6.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "height_mm",
+        "value": 5.0,
+        "unit": "mm",
+        "source": "you"
+       }
+      ],
+      "sources": {
+       "size_1": {
+        "value": 120.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "size_2": {
+        "value": 80.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "size_3": {
+        "value": 6.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "size_4": {
+        "value": 5.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "envelope_volume": {
+        "value": 57.6,
+        "unit": "cm3",
+        "source": "computed",
+        "method": "V = x*y*z from the given envelope sizes",
+        "assumed": null
+       },
+       "wall_t": {
+        "value": 0.8,
+        "unit": "mm",
+        "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+        "method": null,
+        "assumed": true
+       },
+       "length_mm": {
+        "value": 120.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "width_mm": {
+        "value": 80.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "thickness_mm": {
+        "value": 6.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "height_mm": {
+        "value": 5.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       }
+      },
+      "missing": [],
+      "shape_class": "prismatic",
+      "feature_template": "plate",
+      "feature_origin": "template",
+      "feature_title": "Plate with holes",
+      "recipe": {
+       "title": "Plate with holes",
+       "origin": "template",
+       "template": "plate",
+       "steps": 2,
+       "attempts": null
+      }
+     },
+     "preview": null,
+     "features": [
+      "sketch",
+      "push"
+     ],
+     "feature_count": 2,
+     "ai_code_step": null,
+     "error": null,
+     "read_by": "IDRIS feature recipe (validated)",
+     "dfm": {
+      "state": "unavailable",
+      "endpoint": "/dfm/part",
+      "reason": "this variant's geometry has no DFM number to report"
+     },
+     "measure": {
+      "state": "unavailable",
+      "endpoint": "the CAD kernel in the browser",
+      "reason": "the kernel that measures the built solid runs in IDRIS Studio's browser, so no variant was measured on the server"
+     },
+     "strength": {
+      "state": "unavailable",
+      "endpoint": "/part-check",
+      "reason": "no load was stated for this variant, so no strength check is claimed"
+     }
+    },
+    {
+     "variant": 4,
+     "name": "Welded T",
+     "idea": "a welded T is stiff and cheap",
+     "ok": true,
+     "rung": "features",
+     "cad": {
+      "title": "Welded T",
+      "kind": "functional",
+      "process": "cnc",
+      "material": "aluminium",
+      "material_unknown": false,
+      "material_grade": "Aluminium 6061-T6",
+      "material_standard": "ASTM B221 / Shigley App. A-5 (typical)",
+      "material_source": "the engine's aluminium row is 6061-T6",
+      "material_known": true,
+      "params": [],
+      "code": null,
+      "feature_tree": [
+       {
+        "id": "base",
+        "type": "sketch",
+        "p": {
+         "prof": "rect",
+         "W": 120.0,
+         "Hh": 80.0,
+         "plane": "XY",
+         "at": "value",
+         "off": 0,
+         "u": 0,
+         "v": 0
+        }
+       },
+       {
+        "id": "body",
+        "type": "push",
+        "p": {
+         "sketch": "base",
+         "dist": 6.0,
+         "op": "add"
+        }
+       }
+      ],
+      "read_by": "IDRIS feature recipe (validated)",
+      "numbers": [
+       {
+        "k": "size_1",
+        "value": 120.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "size_2",
+        "value": 80.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "size_3",
+        "value": 6.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "size_4",
+        "value": 5.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "envelope_volume",
+        "value": 57.6,
+        "unit": "cm3",
+        "source": "computed",
+        "method": "V = x*y*z from the given envelope sizes",
+        "from_": [
+         "size_1",
+         "size_2",
+         "size_3",
+         "size_4"
+        ]
+       },
+       {
+        "k": "wall_t",
+        "value": 0.8,
+        "unit": "mm",
+        "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+        "assumed": true
+       },
+       {
+        "k": "length_mm",
+        "value": 120.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "width_mm",
+        "value": 80.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "thickness_mm",
+        "value": 6.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "height_mm",
+        "value": 5.0,
+        "unit": "mm",
+        "source": "you"
+       }
+      ],
+      "sources": {
+       "size_1": {
+        "value": 120.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "size_2": {
+        "value": 80.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "size_3": {
+        "value": 6.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "size_4": {
+        "value": 5.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "envelope_volume": {
+        "value": 57.6,
+        "unit": "cm3",
+        "source": "computed",
+        "method": "V = x*y*z from the given envelope sizes",
+        "assumed": null
+       },
+       "wall_t": {
+        "value": 0.8,
+        "unit": "mm",
+        "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+        "method": null,
+        "assumed": true
+       },
+       "length_mm": {
+        "value": 120.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "width_mm": {
+        "value": 80.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "thickness_mm": {
+        "value": 6.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "height_mm": {
+        "value": 5.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       }
+      },
+      "missing": [],
+      "shape_class": "prismatic",
+      "feature_template": "plate",
+      "feature_origin": "template",
+      "feature_title": "Plate with holes",
+      "recipe": {
+       "title": "Plate with holes",
+       "origin": "template",
+       "template": "plate",
+       "steps": 2,
+       "attempts": null
+      }
+     },
+     "preview": null,
+     "features": [
+      "sketch",
+      "push"
+     ],
+     "feature_count": 2,
+     "ai_code_step": null,
+     "error": null,
+     "read_by": "IDRIS feature recipe (validated)",
+     "dfm": {
+      "state": "unavailable",
+      "endpoint": "/dfm/part",
+      "reason": "this variant's geometry has no DFM number to report"
+     },
+     "measure": {
+      "state": "unavailable",
+      "endpoint": "the CAD kernel in the browser",
+      "reason": "the kernel that measures the built solid runs in IDRIS Studio's browser, so no variant was measured on the server"
+     },
+     "strength": {
+      "state": "unavailable",
+      "endpoint": "/part-check",
+      "reason": "no load was stated for this variant, so no strength check is claimed"
+     }
+    },
+    {
+     "variant": 5,
+     "name": "Bolted angle",
+     "idea": "a bolted angle can be taken apart",
+     "ok": true,
+     "rung": "features",
+     "cad": {
+      "title": "Bolted angle",
+      "kind": "functional",
+      "process": "cnc",
+      "material": "aluminium",
+      "material_unknown": false,
+      "material_grade": "Aluminium 6061-T6",
+      "material_standard": "ASTM B221 / Shigley App. A-5 (typical)",
+      "material_source": "the engine's aluminium row is 6061-T6",
+      "material_known": true,
+      "params": [],
+      "code": null,
+      "feature_tree": [
+       {
+        "id": "base",
+        "type": "sketch",
+        "p": {
+         "prof": "rect",
+         "W": 120.0,
+         "Hh": 80.0,
+         "plane": "XY",
+         "at": "value",
+         "off": 0,
+         "u": 0,
+         "v": 0
+        }
+       },
+       {
+        "id": "body",
+        "type": "push",
+        "p": {
+         "sketch": "base",
+         "dist": 6.0,
+         "op": "add"
+        }
+       }
+      ],
+      "read_by": "IDRIS feature recipe (validated)",
+      "numbers": [
+       {
+        "k": "size_1",
+        "value": 120.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "size_2",
+        "value": 80.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "size_3",
+        "value": 6.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "size_4",
+        "value": 5.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "envelope_volume",
+        "value": 57.6,
+        "unit": "cm3",
+        "source": "computed",
+        "method": "V = x*y*z from the given envelope sizes",
+        "from_": [
+         "size_1",
+         "size_2",
+         "size_3",
+         "size_4"
+        ]
+       },
+       {
+        "k": "wall_t",
+        "value": 0.8,
+        "unit": "mm",
+        "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+        "assumed": true
+       },
+       {
+        "k": "length_mm",
+        "value": 120.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "width_mm",
+        "value": 80.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "thickness_mm",
+        "value": 6.0,
+        "unit": "mm",
+        "source": "you"
+       },
+       {
+        "k": "height_mm",
+        "value": 5.0,
+        "unit": "mm",
+        "source": "you"
+       }
+      ],
+      "sources": {
+       "size_1": {
+        "value": 120.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "size_2": {
+        "value": 80.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "size_3": {
+        "value": 6.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "size_4": {
+        "value": 5.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "envelope_volume": {
+        "value": 57.6,
+        "unit": "cm3",
+        "source": "computed",
+        "method": "V = x*y*z from the given envelope sizes",
+        "assumed": null
+       },
+       "wall_t": {
+        "value": 0.8,
+        "unit": "mm",
+        "source": "table:assumed: physics/dfm_rules.py WALL_MIN_MM[cnc][aluminium] - Machining guideline for thin walls: 0.8 mm aluminium/s",
+        "method": null,
+        "assumed": true
+       },
+       "length_mm": {
+        "value": 120.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "width_mm": {
+        "value": 80.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "thickness_mm": {
+        "value": 6.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       },
+       "height_mm": {
+        "value": 5.0,
+        "unit": "mm",
+        "source": "you",
+        "method": null,
+        "assumed": null
+       }
+      },
+      "missing": [],
+      "shape_class": "prismatic",
+      "feature_template": "plate",
+      "feature_origin": "template",
+      "feature_title": "Plate with holes",
+      "recipe": {
+       "title": "Plate with holes",
+       "origin": "template",
+       "template": "plate",
+       "steps": 2,
+       "attempts": null
+      }
+     },
+     "preview": null,
+     "features": [
+      "sketch",
+      "push"
+     ],
+     "feature_count": 2,
+     "ai_code_step": null,
+     "error": null,
+     "read_by": "IDRIS feature recipe (validated)",
+     "dfm": {
+      "state": "unavailable",
+      "endpoint": "/dfm/part",
+      "reason": "this variant's geometry has no DFM number to report"
+     },
+     "measure": {
+      "state": "unavailable",
+      "endpoint": "the CAD kernel in the browser",
+      "reason": "the kernel that measures the built solid runs in IDRIS Studio's browser, so no variant was measured on the server"
+     },
+     "strength": {
+      "state": "unavailable",
+      "endpoint": "/part-check",
+      "reason": "no load was stated for this variant, so no strength check is claimed"
+     }
+    }
+   ],
+   "rungs": {
+    "features": 5,
+    "hybrid": 0,
+    "code": 0,
+    "failed": 0
+   },
+   "failed": [],
+   "how_to_continue": "POST /design/job/fixture-part/choose with {\"variant\": 1..5}"
+  },
+  "events": [
+   {
+    "t": 0.0,
+    "step": "plan",
+    "stage": "read",
+    "status": "running",
+    "round": 0,
+    "message": "stage read: plan"
+   },
+   {
+    "t": 0.0,
+    "step": "plan",
+    "stage": "read",
+    "status": "pass",
+    "round": 0,
+    "message": "stage read finished",
+    "numbers": {
+     "n": 9
+    }
+   },
+   {
+    "t": 0.0,
+    "step": "research",
+    "stage": "research",
+    "status": "running",
+    "round": 0,
+    "message": "stage research: research"
+   },
+   {
+    "t": 0.01,
+    "step": "research",
+    "stage": "research",
+    "status": "pass",
+    "round": 0,
+    "message": "stage research finished",
+    "numbers": {
+     "n": 8
+    }
+   },
+   {
+    "t": 0.01,
+    "step": "sizing",
+    "stage": "calculate",
+    "status": "running",
+    "round": 0,
+    "message": "stage calculate: sizing"
+   },
+   {
+    "t": 0.01,
+    "step": "sizing",
+    "stage": "calculate",
+    "status": "pass",
+    "round": 0,
+    "message": "stage calculate finished",
+    "numbers": {
+     "n": 5
+    }
+   },
+   {
+    "t": 0.01,
+    "step": "concept",
+    "stage": "concept",
+    "status": "running",
+    "round": 0,
+    "message": "stage concept: concept"
+   },
+   {
+    "t": 0.01,
+    "step": "concept",
+    "stage": "concept",
+    "status": "pass",
+    "round": 0,
+    "message": "stage concept finished",
+    "numbers": {
+     "n": 5
+    }
+   },
+   {
+    "t": 0.01,
+    "step": "code",
+    "stage": "variants",
+    "status": "running",
+    "round": 0,
+    "message": "stage variants: code"
+   },
+   {
+    "t": 0.02,
+    "step": "code",
+    "stage": "variants",
+    "status": "pass",
+    "round": 0,
+    "message": "stage variants finished",
+    "numbers": {
+     "n": 9
+    }
+   },
+   {
+    "t": 0.02,
+    "step": "choose",
+    "stage": "show_and_choose",
+    "status": "waiting",
+    "round": 0,
+    "message": "5 of 5 variant(s) built; waiting for the engineer's choice",
+    "numbers": {
+     "built": 5,
+     "of": 5
+    }
+   }
+  ],
+  "stages": [
+   {
+    "stage": "read",
+    "state": "done"
+   },
+   {
+    "stage": "research",
+    "state": "done"
+   },
+   {
+    "stage": "calculate",
+    "state": "done"
+   },
+   {
+    "stage": "concept",
+    "state": "done"
+   },
+   {
+    "stage": "variants",
+    "state": "done"
+   },
+   {
+    "stage": "show_and_choose",
+    "state": "waiting"
+   }
+  ],
+  "stage": "show_and_choose",
+  "concept_count": 5,
+  "label": "Not validated",
+  "checks": [],
+  "not_checked": [
+   "the CAD kernel and the strength check run in the browser: nothing was measured here, so no variant is a validated design"
+  ],
+  "elapsed_s": 0.0,
+  "ok": true,
+  "answer": "Rule A: bracket L 120 x 80 x 6 mm aluminium, CNC, 5 mm wall.\nGiven: 120 mm (given), 80 mm (given), 6 mm (given), 5 mm (given).\nAssumed (you can change it): wall_t = 0.8.\nResearch: 2 product source(s), 4 standard(s), 3 process limit(s).\nDesign basis: 4 given, 1 computed, 1 assumed; 2 reference(s); 3 process limit(s) - sent to every variant writer.\nVariants: 1. Folded sheet (features), 2. Gusseted plate (features), 3. Cast corner (features), 4. Welded T (features), 5. Bolted angle (features).\nChoose one: POST /design/job/fixture-part/choose with {\"variant\": 1..5}\nNot checked: the CAD kernel and the strength check run in the browser: nothing was measured here, so no variant is a validated design"
+ }
+}

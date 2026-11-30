@@ -315,6 +315,22 @@ table.grid td.best{color:var(--ok);font-weight:500}
 .proc-trace li.tr-done .st{color:var(--ok)} .proc-trace li.tr-failed .st{color:var(--bad)}
 .proc-trace li.tr-running .st{color:var(--accent)} .proc-trace li.tr-skipped .st{color:var(--dim)}
 .proc-trace .tt{color:var(--text)} .proc-trace .dt{color:var(--muted);font-size:11px;line-height:1.35}
+/* the design flow bar: the job's own stages (6 for a part, 9 for an assembly), each one openable */
+.proc-est{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 0;font-size:10.5px;color:var(--muted)}
+.proc-est[hidden]{display:none}
+.proc-bar li.notrun .dot{background:repeating-linear-gradient(90deg,var(--line2) 0 2px,transparent 2px 5px)}
+.proc-bar li.notrun .lab{color:var(--dim);opacity:.65}
+.proc-bar li.now .dot{animation:procpulse 1.4s ease-in-out infinite}
+@keyframes procpulse{0%,100%{opacity:1}50%{opacity:.45}}
+.proc-bar button[aria-expanded="true"] .lab{color:var(--text);font-weight:600}
+.proc-bar button[aria-expanded="true"] .dot{box-shadow:0 0 0 2px var(--accent-bg)}
+.proc-detail{margin:6px 0 0;border-top:1px solid var(--line);padding-top:6px;font-size:11.5px;max-height:250px;overflow:auto}
+.proc-detail[hidden]{display:none}
+.proc-dh{margin:0 0 3px;font-size:11.5px} .proc-dh .st-done{color:var(--ok)} .proc-dh .st-bad{color:var(--accent)} .proc-dh .st-muted{color:var(--dim)}
+.proc-detail p{margin:2px 0;line-height:1.4} .proc-detail ul{margin:2px 0 4px;padding-left:14px}
+.proc-detail li{margin:1px 0;line-height:1.35} .proc-detail a{color:var(--accent)}
+.proc-detail .why{color:var(--muted)}
+.proc-detail .num{font-family:var(--mono);font-size:10.5px}
 .rep-save{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11.5px;color:var(--muted);margin:4px 0 2px}
 .rep-save.saved{color:var(--ok)} .rep-save.error{color:var(--bad)}
 .cards{display:flex;flex-direction:column;gap:5px;margin:6px 0}
@@ -994,6 +1010,21 @@ body.focus:not(.focus-tree) .edge-l,body.focus:not(.focus-chat) .edge-r{display:
 .job-now{margin:0;font-weight:600;color:var(--accent)}
 .job-ev{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px} .job-ev li{display:flex;gap:6px;align-items:flex-start} .job-ev em{color:var(--text);font-style:normal} .job-ev small{color:var(--dim)}
 .cdot.muted{background:var(--line2)}
+/* A (review item A): the design job's variants, each with its own isometric thumbnail rendered from the same kernel */
+.jv{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line);padding-top:8px}
+.jv-h{display:flex;align-items:baseline;gap:8px} .jv-h b{font-size:12px} .jv-h span{color:var(--muted);font-size:11px;flex:1;text-align:right}
+.jv-rows{display:flex;flex-direction:column;gap:6px}
+.jv-row{display:flex;gap:8px;align-items:flex-start;padding:6px;border:1px solid var(--line);border-radius:9px;background:transparent;text-align:left;cursor:pointer}
+.jv-row:hover{border-color:var(--muted)} .jv-row.on{box-shadow:0 0 0 1px var(--muted) inset} .jv-row.bad{cursor:default;opacity:.85}
+.jv-pic{position:relative;width:84px;height:62px;flex:0 0 84px;border-radius:6px;background:#fff;display:flex;align-items:center;justify-content:center;overflow:hidden;border:1px solid var(--line)}
+.jv-thumb{width:100%;height:100%;object-fit:contain;display:none} .jv-thumb.on{display:block}
+.jv-pic.pending::after{content:'…';color:var(--dim);font-size:18px} .jv-pic .badge{position:absolute;font-size:10px;padding:2px 5px}
+.jv-txt{display:flex;flex-direction:column;gap:2px;min-width:0} .jv-txt b{font-weight:600} .jv-txt small{color:var(--muted)} .jv-txt small.bad{color:var(--bad)}
+.jv-feat{border-top:1px dashed var(--line);padding-top:6px} .jv-feat ol{margin:4px 0 0 16px;padding:0;color:var(--muted)} .jv-feat small{color:var(--muted)}
+.jv-rung{font-size:10.5px;color:var(--muted);text-transform:lowercase;letter-spacing:.02em}
+.jb{display:flex;flex-direction:column;gap:6px;border-top:1px dashed var(--line);padding-top:6px}
+.jb table{width:100%;font-size:11px;table-layout:fixed} .jb td,.jb th{white-space:normal!important;font-family:inherit!important;word-break:break-word}
+.jb-ref b{font-size:11px} .jb-ref ul{margin:3px 0 0 14px;padding:0;font-size:11px;color:var(--muted)} .jb-ref a{color:inherit}
 .trust{display:flex;flex-direction:column;gap:6px;margin-top:4px} .trust table{width:100%;table-layout:fixed} .trust td,.trust th{white-space:normal!important;font-family:inherit!important;font-size:11.5px;word-break:break-word} .trust td.ok{color:var(--ok)} .trust td.bad{color:var(--bad)} .trust td.muted{color:var(--muted)}
 .badges{display:flex;gap:6px;flex-wrap:wrap}
 .badge{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;border:1px solid currentColor;align-self:flex-start}
@@ -1306,7 +1337,9 @@ if(t==="system")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"lig
         <div class="proc-h" id="procH" role="button" tabindex="0" aria-expanded="true" aria-controls="procBar">
           <b id="procTitle">Process</b><span class="pnow" id="procNow"></span><span class="chev">▾</span>
         </div>
+        <p class="proc-est" id="procEst" hidden></p>
         <ol class="proc-bar" id="procBar"></ol>
+        <div class="proc-detail" id="procDetail" hidden></div>
       </div>
       <div class="chat" id="chat"></div>
       <div class="input">
@@ -13310,7 +13343,6 @@ function briefChips(j, box) {
  * 3 (C) references under the answer, every item labelled as a candidate unless the solver computed it.
  * 4 (D2) Report button -> POST /report/part (numbers copied from the kernel and the solver).
  * 8     Solvers & benchmarks page (GET /solvers, GET /verify); a 429 / daily budget answer is shown as it is. */
-const JOB_STEPS = [['plan', 'Plan'], ['code', 'Code'], ['build', 'Build'], ['measure', 'Measure'], ['dfm', 'DFM'], ['review', 'Review'], ['fea', 'FEA'], ['repair', 'Repair']];
 let designJob = null;
 const budgetHit = (st, d) => st === 429 || /daily ai budget/i.test(String((d && (d.error || d.answer || d.detail)) || ''));
 async function apiJSON(path, body, ms = 30000, ext) {
@@ -13387,6 +13419,8 @@ async function pollJob(job) {
     misses = 0; const b = res.d || {};
     if (res.status === 404) { job.status = 'failed'; job.error = L('The solver no longer knows this job (it may have restarted).', 'Solver tidak lagi mengenal job ini (mungkin server restart).'); break; }
     job.events = Array.isArray(b.events) ? b.events : job.events; job.stage = b.stage || job.stage; job.elapsed = b.elapsed_s;
+    /* the job's own stage table: 6 stages for a part (design_rules.PART_STAGES); the bar is drawn from it */
+    job.stages = Array.isArray(b.stages) ? b.stages : job.stages; job.rule = b.rule || job.rule;
     job.round = Math.max(job.round, ...job.events.map((e) => +e.round || 0));
     const rc = b.cad || b.waiting_cad || b.round_cad || null; if (b.waiting_cad_hash) job.cadHash = b.waiting_cad_hash; if (Array.isArray(b.rounds_data)) job.roundsData = b.rounds_data;
     if (rc && rc.code && (!job.cad || rc.code !== job.cad.code)) { job.ghost = job.mesh || null; job.cad = rc; job.built = null; }
@@ -13398,8 +13432,47 @@ async function pollJob(job) {
   }
   renderJob();
 }
+/* ---- rule 5: a variant that carries a feature tree is built from that tree, one feature at a time, exactly as a
+ * single part is built; the frames are the kernel's own result for the prefix of the tree, nothing is animated after
+ * the fact. A variant that carries AI code still goes through the code path below. */
+/* Build a whole feature tree right now. The open part may be replaying its steps (liveLimit = n), and buildPart
+ * shortens any build to that prefix; a variant's own tree must be built in full, so the limit is lifted for this
+ * call only and put back afterwards. */
+async function jobBuildFull(part) {
+  const keep = liveLimit;
+  liveLimit = null;
+  try { return await buildPart(part); } finally { liveLimit = keep; }
+}
+/* the built solid as a viewer mesh ({v, t}): the same tessellation renderCad uses for the open part */
+function jobBodyMesh(body) {
+  const m = zUp(body.mesh({ tolerance: 0.05, angularTolerance: 0.2 }));
+  return { v: m.vertices, t: m.triangles };
+}
+async function jobBuildTree(job, cad) {
+  const tree = Array.isArray(cad && cad.feature_tree) ? cad.feature_tree : [];
+  const part = { id: 'job-variant', name: String(cad.title || 'variant'), material: cad.material || 'aluminium',
+    params: [], configs: [], features: [], tree: { numbers: Array.isArray(cad.numbers) ? cad.numbers : [] } };
+  const nameOf = (f) => String((f && (f.name || f.type)) || '');
+  let out = null;
+  if (!liveReduced()) for (let n = 1; n < tree.length; n++) {
+    part.features = tree.slice(0, n);
+    job.stepNow = `${L('Step', 'Langkah')} ${n}/${tree.length}: ${nameOf(tree[n - 1])}`; renderJob();
+    try { out = await jobBuildFull(part); if (out && out.body) jobShow(job, jobBodyMesh(out.body), true); }
+    catch (e) { /* a prefix that does not build yet is not shown; the full tree is the real result */ }
+    await new Promise((res) => setTimeout(res, 350));
+  }
+  part.features = tree.slice();
+  job.stepNow = `${L('Step', 'Langkah')} ${tree.length}/${tree.length}: ${nameOf(tree[tree.length - 1])}`; renderJob();
+  out = await jobBuildFull(part);
+  const mesh = out && out.body ? jobBodyMesh(out.body) : null;
+  if (mesh) jobShow(job, mesh, false);
+  job.stepNow = '';
+  return { mesh, body: out && out.body, bounds: out && out.body ? out.body.boundingBox.bounds : null,
+    vol: out && out.body ? out.R.measureVolume(out.body) : null, valid: !!mesh, solids: mesh ? 1 : 0 };
+}
 /* build one cad in the kernel, step by step when it has steps; shows each step on screen */
 async function jobBuild(job, cad) {
+  if (cad && Array.isArray(cad.feature_tree) && cad.feature_tree.length) return jobBuildTree(job, cad);
   await genWorker(); const P = Object.fromEntries((cad.params || []).filter((q) => q && q.k != null).map((q) => [q.k, +q.value]));
   const steps = Array.isArray(cad.steps) && cad.steps.length > 1 ? cad.steps : null;
   if (steps) for (const [i, s] of steps.slice(0, -1).entries()) {
@@ -13416,6 +13489,168 @@ function jobShow(job, mesh, partial) {
   if (job.ghost && !partial) parts.push({ buf: meshToSTL(zUp({ vertices: job.ghost.v, triangles: job.ghost.t })), kind: 'sketch', name: L('Previous round', 'Ronde sebelumnya') });
   const first = !job.shown; viewer.setParts(parts); if (first) { job.shown = true; frameFit && frameFit(); }
   const ve = $('#vempty'); if (ve) ve.classList.add('hide');
+}
+/* ---- A: every variant of a finished design job carries its own isometric thumbnail (same kernel, same camera as
+ * the live build) in the job's design tree, group "Variants (N)". A click opens that variant in the viewport with its
+ * feature list and records the choice with POST /design/job/<id>/choose (#49). A variant that failed keeps its badge
+ * and its own reason: a missing picture is never a pass, and nothing here invents geometry the kernel did not build. */
+const JV_CAM = [0.62, 0.42];
+let jvLastParts = [];
+{ const sp = viewer && viewer.setParts; if (sp) viewer.setParts = function (parts) { jvLastParts = Array.isArray(parts) ? parts : []; return sp.call(this, parts); }; }
+function jobFeatures(cad) {
+  const ft = Array.isArray(cad && cad.feature_tree) ? cad.feature_tree : [];
+  if (ft.length) return ft.map((f) => String((f && (f.name || f.type)) || '')).filter(Boolean).slice(0, 24);
+  const steps = Array.isArray(cad && cad.steps) ? cad.steps : [];
+  return steps.map((s) => String((s && s.name) || '')).filter(Boolean).slice(0, 24);
+}
+/** one row of the variants tree: what it is called, which rung built it, and why not when it did not */
+function jobVariantInfo(c, i) {
+  const cad = c && c.cad, tree = Array.isArray(cad && cad.feature_tree) ? cad.feature_tree : [];
+  const byCode = !!(cad && typeof cad.code === 'string' && cad.code.trim());
+  /* rule 5: a variant built from its feature tree is a built variant; the tree is what the Studio can edit */
+  const ok = !!(c && c.ok && cad && (byCode || tree.length));
+  return { n: i + 1, name: String((c && c.name) || `Variant ${i + 1}`), idea: String((c && c.idea) || ''), ok,
+    rung: String((c && c.rung) || (c && c.ok ? (tree.length ? (c.ai_code_step ? 'hybrid' : 'features') : 'code') : 'failed')),
+    reason: ok ? '' : String((c && (c.error || c.answer)) || L('no feature tree and no code were written', 'tidak ada feature tree atau kode')),
+    features: ok ? jobFeatures(cad) : [], tree, code: byCode ? cad.code : null };
+}
+/** the design basis of stages 1-4: the labelled numbers, the references and the process limits every variant was
+ * written from. Read from the job result, never recomputed here. */
+function jobBasisBox(job) {
+  const b = job && job.result && job.result.basis;
+  if (!b || !Array.isArray(b.numbers) || !b.numbers.length) return null;
+  const lbl = (n) => n.label === 'given' ? L('given', 'dari kamu') : n.label === 'computed' ? L('computed', 'dihitung')
+    : n.label === 'assumed' ? L('assumed', 'diasumsikan') : String(n.label || '—');
+  const box = h('div', { class: 'jb' }, h('div', { class: 'jv-h' }, h('b', null, L('Design basis', 'Dasar desain')),
+    h('span', null, L('sent to every variant writer', 'dikirim ke setiap penulis varian'))));
+  box.append(h('table', { class: 'grid jb-num' },
+    h('tr', null, h('th', null, L('Number', 'Angka')), h('th', null, L('Value', 'Nilai')), h('th', null, L('Label', 'Label')), h('th', null, L('Source', 'Sumber'))),
+    ...b.numbers.map((n) => h('tr', { 'data-k': String(n.k) }, h('td', { style: 'text-align:left' }, String(n.k)),
+      h('td', null, `${n.value}${n.unit ? ' ' + n.unit : ''}`), h('td', null, lbl(n)),
+      h('td', { style: 'text-align:left' }, String(n.source || '—').slice(0, 140))))));
+  const refs = Array.isArray(b.references) ? b.references : [];
+  if (refs.length) box.append(h('div', { class: 'jb-ref' }, h('b', null, L('References', 'Referensi')),
+    h('ul', null, refs.slice(0, 4).map((r) => h('li', null, r.url
+      ? h('a', { href: String(r.url), target: '_blank', rel: 'noopener' }, String(r.title || r.url))
+      : String(r.title || ''))))));
+  const lims = Array.isArray(b.limits) ? b.limits : [];
+  if (lims.length) box.append(h('div', { class: 'jb-ref' }, h('b', null, L('Process limits', 'Batas proses')),
+    h('ul', null, lims.slice(0, 4).map((l) => h('li', null, `${l.process || ''}: ${l.rule || ''} (`
+      + Object.entries(l.values_mm || {}).map(([k, v]) => `${k} = ${v} mm`).join(', ') + `) — ${String(l.source || '').slice(0, 120)}`)))));
+  return box;
+}
+function jobSnap(mesh) {
+  if (!viewer || !viewer.ok || !mesh || !mesh.v) return null;
+  const cam = [viewer.yaw, viewer.pitch, viewer.dist, viewer.target], before = jvLastParts;
+  try {
+    viewer.setParts([{ buf: meshToSTL(zUp({ vertices: mesh.v, triangles: mesh.t })), kind: 'sketch', name: 'variant' }]);
+    viewer.noGrid = true; viewer.anim = null;
+    viewer.yaw = JV_CAM[0]; viewer.pitch = JV_CAM[1]; viewer.target = [0, 0, 0]; viewer.dist = viewer.fitDist(); viewer._draw();
+    const c = viewer.canvas, k = Math.min(1, 240 / Math.max(c.width, c.height)), o = document.createElement('canvas');
+    o.width = Math.max(1, Math.round(c.width * k)); o.height = Math.max(1, Math.round(c.height * k));
+    const g2 = o.getContext('2d'); g2.fillStyle = '#ffffff'; g2.fillRect(0, 0, o.width, o.height); g2.drawImage(c, 0, 0, o.width, o.height);
+    return o.toDataURL('image/png');
+  } catch (e) { return null; }
+  finally { viewer.noGrid = false; viewer.setParts(before); [viewer.yaw, viewer.pitch, viewer.dist, viewer.target] = cam; viewer.dirty = true; }
+}
+function jobVariantPaint(job, i) {
+  const els = job && job.thumbEls; if (!els) return;
+  const one = (idx) => { const im = els[idx]; if (!im) return; const src = job.thumbs && job.thumbs[idx];
+    if (src) { im.src = src; im.classList.add('on'); if (im.parentElement) im.parentElement.classList.remove('pending'); } };
+  if (i != null && i >= 0) one(i); else els.forEach((_, idx) => one(idx));
+}
+async function jobThumbs(job) {
+  if (!job || job.thumbRun) return;
+  job.thumbRun = true; job.thumbs = job.thumbs || {};
+  const cs = (job.result && Array.isArray(job.result.concepts)) ? job.result.concepts : [];
+  for (let i = 0; i < cs.length; i++) {
+    const info = jobVariantInfo(cs[i], i);
+    if (!info.ok) { jobVariantPaint(job, i); continue; }
+    const cad = cs[i].cad;
+    try {
+      let mesh = null, why = '';
+      const tree = Array.isArray(cad.feature_tree) ? cad.feature_tree : [];
+      if (tree.length) {
+        /* a feature-tree variant is built by buildPart, the same builder the Studio uses for a single part */
+        const out = await jobBuildFull({ id: 'jv-thumb-' + i, name: String(cad.title || 'variant'),
+          material: cad.material || 'aluminium', params: [], configs: [], features: tree.slice(),
+          tree: { numbers: Array.isArray(cad.numbers) ? cad.numbers : [] } });
+        if (out && out.body) mesh = jobBodyMesh(out.body);
+        else {
+          const bad = tree.map((f, k) => (f && f.err) ? `${k + 1}: ${f.err}` : null).filter(Boolean);
+          why = bad.length ? L('the kernel refused step ', 'kernel menolak langkah ') + bad.join('; ').slice(0, 180)
+            : L('the kernel built no solid for this variant', 'kernel tidak membangun solid untuk varian ini')
+              + ` (${tree.length} step(s), builder ${out ? 'returned no body' : 'returned null'})`;
+        }
+      } else {
+        const P = Object.fromEntries((cad.params || []).filter((q) => q && q.k != null).map((q) => [q.k, +q.value]));
+        const r = await genCall({ t: 'run', code: cad.code, params: P }, 60000);
+        mesh = r && r.mesh;
+        if (!mesh) why = L('the kernel returned no mesh for this code', 'kernel tidak mengembalikan mesh untuk kode ini');
+      }
+      if (mesh) job.thumbs[i] = jobSnap(mesh);
+      else { job.thumbErr = job.thumbErr || {}; job.thumbErr[i] = why || L('no picture', 'tanpa gambar'); }
+    } catch (e) {
+      /* a variant the kernel cannot build shows its own reason, and no picture: never a placeholder drawing */
+      job.thumbErr = job.thumbErr || {}; job.thumbErr[i] = String((e && e.message) || e).slice(0, 200);
+    }
+    jobVariantPaint(job, i);
+  }
+  job.thumbDone = true;
+  if (designJob === job) renderJob();
+}
+async function jobPick(job, i) {
+  const c = (job && job.result && Array.isArray(job.result.concepts)) ? job.result.concepts[i] : null;
+  const info = c ? jobVariantInfo(c, i) : null;
+  if (!job || !job.id || !info || !info.ok || job.picking) return;
+  job.picking = true; job.chosenErr = null;
+  try {
+    await jobBuild(job, c.cad);
+    const res = await apiJSON(`/design/job/${encodeURIComponent(job.id)}/choose`, { variant: i + 1 }, 20000)
+      .catch((err) => ({ ok: false, status: 0, d: { error: err.message } }));
+    if (res.ok) job.chosen = (res.d && res.d.chosen) || { variant: i + 1 };
+    else job.chosenErr = L('The choice was not recorded: ', 'Pilihan tidak tercatat: ')
+      + String((res.d && (res.d.error || res.d.detail)) || `HTTP ${res.status}`).slice(0, 200);
+  } catch (e) {
+    job.chosenErr = L('The variant did not open: ', 'Varian gagal dibuka: ') + String(e.message || e).slice(0, 200);
+  } finally { job.picking = false; job.stepNow = ''; renderJob(); }
+}
+function jobVariantsBox(job) {
+  const cs = (job.result && Array.isArray(job.result.concepts)) ? job.result.concepts : [];
+  job.thumbEls = [];
+  const box = h('div', { class: 'jv' }, h('div', { class: 'jv-h' }, h('b', null, L(`Variants (${cs.length})`, `Varian (${cs.length})`)),
+    h('span', null, job.thumbDone ? L('click one to open it in the viewport', 'klik satu untuk membukanya di viewport')
+      : L('rendering their thumbnails…', 'membuat thumbnail-nya…'))));
+  const basis = jobBasisBox(job); if (basis) box.append(basis);
+  const rows = h('div', { class: 'jv-rows' });
+  cs.forEach((c, i) => {
+    const info = jobVariantInfo(c, i), chosen = !!(job.chosen && +job.chosen.variant === i + 1);
+    const has = !!(job.thumbs && job.thumbs[i]);
+    const thumb = h('img', { class: 'jv-thumb' + (has ? ' on' : ''), alt: '', src: has ? job.thumbs[i] : '', draggable: 'false' });
+    job.thumbEls[i] = thumb;
+    rows.append(h('div', { class: 'jv-row' + (chosen ? ' on' : '') + (info.ok ? '' : ' bad'), role: info.ok ? 'button' : 'note',
+      tabindex: info.ok ? '0' : '-1', 'aria-pressed': chosen ? 'true' : 'false',
+      title: info.ok ? info.name + (info.idea ? ' — ' + info.idea : '') : info.reason.slice(0, 300),
+      onclick: () => { if (info.ok) jobPick(job, i); },
+      onkeydown: (e) => { if (info.ok && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); jobPick(job, i); } } },
+      h('div', { class: 'jv-pic' + (has || !info.ok ? '' : ' pending') }, thumb, info.ok ? null : h('span', { class: 'badge bad' }, L('failed', 'gagal'))),
+      h('div', { class: 'jv-txt' }, h('b', null, `${info.n}. ${info.name}`),
+        h('small', { class: 'jv-rung' }, L(`built by: ${info.rung}`, `dibangun lewat: ${info.rung}`)),
+        info.ok ? (info.idea ? h('small', null, info.idea) : null)
+          : h('small', { class: 'bad' }, L('did not build: ', 'gagal dibangun: ') + info.reason.slice(0, 300)),
+        info.ok && !has && job.thumbErr && job.thumbErr[i]
+          ? h('small', { class: 'bad' }, L('no picture: ', 'tanpa gambar: ') + String(job.thumbErr[i]).slice(0, 200)) : null)));
+  });
+  box.append(rows);
+  const sel = job.chosen ? cs[+job.chosen.variant - 1] : null;
+  if (sel) {
+    const info = jobVariantInfo(sel, +job.chosen.variant - 1);
+    box.append(h('div', { class: 'jv-feat' }, h('b', null, `${L('Feature tree', 'Feature tree')} · ${info.name}`),
+      info.features.length ? h('ol', null, info.features.map((x) => h('li', null, x)))
+        : h('small', null, L('this variant has no named features', 'varian ini tidak punya nama fitur'))));
+  }
+  if (job.chosenErr) box.append(h('div', { class: 'warnbox bad' }, job.chosenErr));
+  return box;
 }
 async function jobFeedback(job) {
   const w = job.waiting; if (!w || job.busyRound === w.round + ':' + w.need) return; job.busyRound = w.round + ':' + w.need; job.feeding = true;
@@ -13455,9 +13690,11 @@ async function jobFeedback(job) {
   } finally { job.feeding = false; renderJob(); }
 }
 async function jobFinish(job) {
-  const r = job.result || {}, okC = Array.isArray(r.concepts) ? r.concepts.filter((c) => c && c.ok && c.cad && c.cad.code) : [], cad = r.cad || (okC[0] && okC[0].cad);
+  const r = job.result || {}, okC = Array.isArray(r.concepts) ? r.concepts.filter((c) => c && c.ok && c.cad
+    && (c.cad.code || (Array.isArray(c.cad.feature_tree) && c.cad.feature_tree.length))) : [], cad = r.cad || (okC[0] && okC[0].cad);
   feaHideContour && feaHideContour();
-  if (cad && typeof cad.code === 'string' && cad.code.trim()) {
+  /* a variant built from its feature tree opens as an editable part too (2e), not only a code variant */
+  if (cad && ((typeof cad.code === 'string' && cad.code.trim()) || (Array.isArray(cad.feature_tree) && cad.feature_tree.length))) {
     /* a concept job (5–10 concepts) ends like a chat with concepts: one card per concept, built and checked here */
     genLastText = job.message; genAnswered = true; genLib = null; genConcepts = Array.isArray(r.concepts) && r.concepts.length > 1 ? r.concepts : null;
     genFromAI(cad);
@@ -13465,6 +13702,15 @@ async function jobFinish(job) {
   }
   if (r.answer) say(para(String(r.answer)));
 }
+/* open a finished design job by id (?job=<id>): the same GET the poller reads, so a job can be reviewed or shown to
+ * someone else without sending the request again. Nothing is invented: the panel reads that job's own result. */
+{ const jid = qs.get('job') || qs.get('job_id');
+  if (jid) setTimeout(() => {
+    if (designJob) return;
+    designJob = { status: 'running', message: L('Opening job ', 'Membuka job ') + jid, events: [], round: 0,
+      id: jid, t0: Date.now(), ghost: null };
+    renderJob(); pollJob(designJob);
+  }, 500); }
 const jobMeta = (o) => ({ fidelity: o.fidelity || null, validated: o.validated == null ? null : !!o.validated, target_check: o.target_check || null, not_checked: Array.isArray(o.not_checked) ? o.not_checked.map(String) : [],
   /* v0.43 design ladder: which rung produced this, the failure report, and the sizes with their sources */
   rung: o.rung || null, design_report: o.design_report && typeof o.design_report === 'object' ? o.design_report : null,
@@ -13486,11 +13732,12 @@ function estText(est) {
 }
 
   box.innerHTML = '';
-  const last = {}; job.events.forEach((e) => { if (+e.round === job.round || e.step === 'plan') last[e.step] = e; });
   const head = h('div', { class: 'job-h' }, h('b', null, job.status === 'running' ? L('IDRIS is designing', 'IDRIS sedang mendesain') : job.status === 'done' ? L('Design job finished', 'Job desain selesai') : L('Design job stopped', 'Job desain berhenti')),
     h('span', null, [job.round ? L(`round ${job.round}`, `ronde ${job.round}`) : '', job.elapsed != null ? `${f(job.elapsed, 0)} s` : '', job.estimate && job.status === 'running' ? estText(job.estimate) : ''].filter(Boolean).join(' · ')),
     h('button', { class: 'chip', onclick: () => { if (job.status === 'running') { job.status = 'failed'; job.error = L('Stopped watching (the job may still run on the server).', 'Berhenti memantau (job mungkin masih jalan di server).'); } else { designJob = null; } renderJob(); } }, job.status === 'running' ? L('Stop watching', 'Berhenti pantau') : L('Close', 'Tutup')));
-  box.append(head, h('ol', { class: 'job-tl' }, JOB_STEPS.map(([k, lab]) => { const e = last[k]; return h('li', { class: statusDot(e && e.status), title: e ? `${e.message || ''}${e.source ? ' · ' + e.source : ''}` : L('not reached yet', 'belum dicapai') }, lab); })));
+  box.append(head);
+  /* one bar for the whole flow, above the chat: the job's own stages, not a second timeline here */
+  try { procSetJob(job, 'part'); } catch (e) { /* UI only */ }
   if (job.stepNow) box.append(h('p', { class: 'job-now' }, job.stepNow + '…'));
   else if (job.waiting) box.append(h('p', { class: 'job-now' }, job.waiting.need === 'fea' ? L('Running Part Stress for the job…', 'Menjalankan Part Stress untuk job…') : L('Building and measuring this round in the kernel…', 'Membangun dan mengukur ronde ini di kernel…')));
   if (job.note) box.append(h('div', { class: 'warnbox' }, job.note));
@@ -13500,8 +13747,10 @@ function estText(est) {
     h('div', null, h('b', null, `${e.step || e.stage || '—'}${e.round ? ' · R' + e.round : ''}`), h('span', null, ` ${e.message || ''}`),
       e.numbers && Object.keys(e.numbers).length ? h('em', null, ' ' + Object.entries(e.numbers).filter(([, v]) => v != null && typeof v !== 'object').map(([k, v]) => `${k} ${typeof v === 'number' ? String(+v.toFixed(3)) : v}`).join(', ')) : null,
       e.source ? h('small', null, ` · ${e.source}`) : null)))));
-  if (job.status === 'done') { const r = job.result || {};
-    box.append(trustBox(r.label, Array.isArray(r.checks) ? r.checks : [], jobMeta(r).not_checked)); }
+    if (job.status === 'done') { const r = job.result || {};
+    if (Array.isArray(r.concepts) && r.concepts.length) { box.append(jobVariantsBox(job)); jobThumbs(job); }
+    box.append(trustBox(r.label, Array.isArray(r.checks) ? r.checks : [], jobMeta(r).not_checked));
+  }
 }
 function trustBox(label, checks, notChecked) {
   const lab = String(label || ''), cls = /^validated$/i.test(lab) ? 'ok' : /geometry/i.test(lab) ? 'warn' : 'bad';
@@ -15074,6 +15323,8 @@ function asmRestart() {
 function renderAsm() {
   const vp = $('#viewport'); let box = $('#asmPanel'); const a = asmJob;
   if (!a) { if (box) box.remove(); return; }
+  /* the assembly job sends its own stage table (rule B/C: 9 stages); it is the same bar as a part's */
+  try { procSetJob(a, 'assembly'); } catch (e) { /* UI only */ }
   if (!box) { box = h('div', { id: 'asmPanel', class: 'job-panel asm-panel', role: 'region', 'aria-label': L('Assembly', 'Rakitan') }); vp.append(box); }
   box.innerHTML = '';
   box.append(h('div', { class: 'job-h' }, h('b', null, L('Assembly, part by part', 'Rakitan, per part')), h('span', null, a.request.slice(0, 80)), h('button', { class: 'chip', onclick: () => { asmJob = null; renderAsm(); } }, L('Close', 'Tutup'))));
@@ -17265,15 +17516,89 @@ const PROC_TRACE_LABELS = {
   'Built with code': ['Built with code', 'Menulis kode desain'],
   'Build failed': ['Build failed', 'Gagal membangun part'],
 };
-const procState = { stage: 0, at: new Map() };
+/* One bar for the whole design flow. A job sends its own `stages` (rule A: 6 stages for a part, rule B/C: 9 for an
+ * assembly), so the bar is drawn from what the engine really ran and each stage can be opened to show its own
+ * evidence. A stage the engine marks not_run stays grey and says why. While no job has sent a stage table, the old
+ * nine-stage /chat bar (colleague.STAGES) is still drawn in this same place: never two bars. */
+const STAGE_LABELS = {
+  read: ['Read the request', 'Baca permintaan'], research: ['Research', 'Riset'],
+  calculate: ['Calculate', 'Hitung'], concept: ['Concept', 'Konsep'], variants: ['Variants', 'Varian'],
+  show_and_choose: ['Choose', 'Pilih'], brief: ['Brief', 'Brief'], references: ['References', 'Referensi'],
+  assembly_plan: ['Assembly plan', 'Rencana rakitan'], concept_layout: ['Concept & layout', 'Konsep & tata letak'],
+  part_design: ['Part design', 'Desain part'], joining_manufacturing: ['Joining & manufacturing', 'Sambung & manufaktur'],
+  assembly_review: ['Assembly review', 'Cek rakitan'], subassembly_review: ['Sub-assembly review', 'Cek sub-rakitan'],
+  simulation: ['Simulation', 'Simulasi'], dfm: ['DFM', 'DFM'], outputs: ['Outputs', 'Keluaran'],
+};
+const STAGE_SHORT = { read: ['Read', 'Baca'], research: ['Research', 'Riset'], calculate: ['Calculate', 'Hitung'],
+  concept: ['Concept', 'Konsep'], variants: ['Variants', 'Varian'], show_and_choose: ['Choose', 'Pilih'],
+  brief: ['Brief', 'Brief'], references: ['Refs', 'Ref'], assembly_plan: ['Plan', 'Rencana'],
+  concept_layout: ['Concept', 'Konsep'], part_design: ['Parts', 'Part'], joining_manufacturing: ['Join', 'Sambung'],
+  assembly_review: ['Asm check', 'Cek rakit'], subassembly_review: ['Sub-asm', 'Sub-rakit'],
+  simulation: ['Sim', 'Sim'], dfm: ['DFM', 'DFM'], outputs: ['Out', 'Keluar'] };
+const PROC_RULES = { part: ['one part', 'satu part'], mini_assembly: ['mini assembly', 'rakitan mini'],
+  big_assembly: ['big assembly', 'rakitan besar'] };
+const PROC_STATE_LABEL = { done: ['done', 'selesai'], running: ['running', 'berjalan'],
+  waiting: ['waiting for you', 'menunggu kamu'], not_run: ['not run', 'tidak dijalankan'] };
+const procState = { stage: 0, at: new Map(), rows: [], rule: null, kind: null, now: null, status: null,
+  error: null, estimate: null, elapsed: null, open: null, job: null };
 function procLabel(i) { return L(PROC_STAGES[i][0], PROC_STAGES[i][1]); }
+function procStageLabel(name) { const p = STAGE_LABELS[String(name || '')]; return p ? L(p[0], p[1]) : String(name || '').replace(/_/g, ' '); }
+function procStageShort(name) { const p = STAGE_SHORT[String(name || '')]; return p ? L(p[0], p[1]) : procStageLabel(name); }
+function procRows() { return Array.isArray(procState.rows) ? procState.rows : []; }
+function procRowState(row) { const s = String((row && row.state) || ''); return ['done', 'running', 'waiting', 'not_run'].includes(s) ? s : 'not_run'; }
+function procStateText(s) { const p = PROC_STATE_LABEL[s] || PROC_STATE_LABEL.not_run; return L(p[0], p[1]); }
+/* the job's own stage table; an engine that sends none leaves the old bar alone */
+function procSetJob(job, kind) {
+  if (!job || !Array.isArray(job.stages) || !job.stages.length) return;
+  procState.rows = job.stages.map((r) => ({ ...r }));
+  procState.kind = kind === 'assembly' ? 'assembly' : 'part';
+  procState.rule = job.rule || null;
+  procState.now = job.stage || null;
+  procState.status = job.status || null;
+  procState.error = job.error ? String(job.error) : null;
+  procState.estimate = procState.kind === 'assembly'
+    ? (job.eta != null ? { eta_s: job.eta } : (job.estimate || null))
+    : (job.estimate || null);
+  procState.elapsed = job.elapsed != null ? job.elapsed : (job.elapsed_s != null ? job.elapsed_s : null);
+  procState.job = job;
+  procRender();
+}
+function procEstimate() {
+  const el = $('#procEst'); if (!el) return;
+  const rows = procRows(), parts = [];
+  if (rows.length) {
+    const rule = PROC_RULES[procState.rule]; if (rule) parts.push(L(rule[0], rule[1]));
+    parts.push(`${rows.length} ${L('stages', 'tahap')}`);
+    const est = procState.estimate || {};
+    if (est.eta_s != null) parts.push(L('estimate', 'perkiraan') + ` ~${Math.max(1, Math.round(est.eta_s / 60))} min`);
+    else if (est.minutes_low != null) {
+      const lo = f(est.minutes_low, 0), hi = est.minutes_high != null ? f(est.minutes_high, 0) : lo;
+      parts.push(L('estimate', 'perkiraan') + (lo === hi ? ` ~${lo} min` : ` ~${lo}-${hi} min`) + ' · ' + L('not a limit', 'bukan batas'));
+    } else if (est.estimate_s != null) parts.push(L('estimate', 'perkiraan') + ` ~${Math.max(1, Math.round(est.estimate_s / 60))} min`);
+    if (procState.elapsed != null) parts.push(`${f(+procState.elapsed, 0)} s`);
+  }
+  el.textContent = parts.filter(Boolean).join(' · ');
+  el.hidden = !parts.length;
+}
 function procRender() {
   const el = $('#proc'), bar = $('#procBar');
   if (!el || !bar) return;
-  el.hidden = !(procState.stage > 0);
-  if (el.hidden) { bar.innerHTML = ''; return; }
+  const rows = procRows(), jobBar = rows.length > 0;
+  el.hidden = !(jobBar || procState.stage > 0);
   bar.innerHTML = '';
-  PROC_STAGES.forEach((s, i) => {
+  const t = $('#procTitle'); if (t) t.textContent = jobBar ? L('Design flow', 'Alur desain') : L('Process', 'Proses');
+  if (el.hidden) { procEstimate(); procPaintDetail(); return; }
+  if (jobBar) rows.forEach((row, i) => {
+    const st = procRowState(row), name = String(row.stage || ''), open = procState.open === name;
+    const cls = st === 'done' ? 'done' : st === 'not_run' ? 'notrun' : st === 'waiting' ? 'waiting' : 'now';
+    bar.append(h('li', { class: cls },
+      h('button', { type: 'button', 'data-stage': name, 'aria-expanded': open ? 'true' : 'false',
+        title: `${i + 1}. ${procStageLabel(name)} — ${procStateText(st)}`,
+        'aria-label': `${i + 1}. ${procStageLabel(name)} — ${procStateText(st)}`,
+        onclick: () => procOpenStage(name) },
+        h('span', { class: 'dot' }), h('span', { class: 'lab' }, procStageShort(name)))));
+  });
+  else PROC_STAGES.forEach((s, i) => {
     const n = i + 1, state = n < procState.stage ? 'done' : n === procState.stage ? 'now' : 'todo';
     bar.append(h('li', { class: state },
       h('button', { type: 'button', 'data-stage': n, title: `${n}. ${procLabel(i)}`,
@@ -17281,9 +17606,15 @@ function procRender() {
         onclick: () => procJump(n) },
         h('span', { class: 'dot' }), h('span', { class: 'lab' }, L(PROC_SHORT[i][0], PROC_SHORT[i][1])))));
   });
-  const t = $('#procTitle'); if (t) t.textContent = L('Process', 'Proses');
   const now = $('#procNow');
-  if (now) now.textContent = `${procState.stage}/${PROC_STAGES.length} · ${procLabel(procState.stage - 1)}`;
+  if (now && jobBar) {
+    let k = rows.findIndex((r) => String(r.stage) === String(procState.now));
+    if (k < 0) k = rows.findIndex((r) => ['running', 'waiting'].includes(procRowState(r)));
+    if (k < 0) k = rows.map(procRowState).lastIndexOf('done');
+    now.textContent = k >= 0 ? `${k + 1}/${rows.length} · ${procStageLabel(rows[k].stage)}` : `${rows.length} ${L('stages', 'tahap')}`;
+  } else if (now) now.textContent = `${procState.stage}/${PROC_STAGES.length} · ${procLabel(procState.stage - 1)}`;
+  procEstimate();
+  procPaintDetail();
 }
 function procSetStage(stage) {
   const n = Math.round(Number(stage));
@@ -17295,7 +17626,114 @@ function procReset(stage) {
   const n = Math.round(Number(stage));
   procState.stage = Number.isFinite(n) && n > 0 ? Math.min(PROC_STAGES.length, n) : 0;
   procState.at = new Map();
+  procState.rows = []; procState.rule = null; procState.kind = null; procState.now = null;
+  procState.status = null; procState.error = null; procState.estimate = null; procState.elapsed = null;
+  procState.open = null; procState.job = null;
   procRender();
+}
+/* an opened stage is a view of what that stage produced, straight from the job payload */
+function procOpenStage(name) {
+  procState.open = procState.open === name ? null : name;
+  procRender();
+}
+function procWhy(name) {
+  const row = procRows().find((r) => String(r.stage) === String(name));
+  if (row && row.reason) return String(row.reason);
+  if (procState.kind === 'assembly') {
+    if (name === 'references') return L('This job runs no references step: the plan is written from the brief and the planner, so nothing was looked up.', 'Job ini tidak punya tahap referensi: rencana ditulis dari brief dan perencana, jadi tidak ada yang dicari.');
+    if (name === 'simulation') return L('The assembly is not analysed as one system, so this stage did not run; the job lists what was not checked.', 'Rakitan tidak dianalisis sebagai satu sistem, jadi tahap ini tidak berjalan; job mencantumkan apa yang tidak dicek.');
+    if (name === 'dfm') return L('An assembly job has no DFM stage of its own: each part is checked where it is designed.', 'Job rakitan tidak punya tahap DFM sendiri: tiap part dicek saat didesain.');
+  }
+  if (procState.status === 'failed' && procState.error) return L('Not reached: the job stopped before this stage (', 'Tidak tercapai: job berhenti sebelum tahap ini (') + procState.error.slice(0, 240) + ')';
+  if (['running', 'queued', 'starting', 'planning', 'awaiting_review'].includes(String(procState.status))) return L('Not started yet: the job has not reached this stage.', 'Belum mulai: job belum mencapai tahap ini.');
+  return L('This job did not run this stage, and the engine sent no reason.', 'Job ini tidak menjalankan tahap ini, dan mesin tidak mengirim alasannya.');
+}
+function procAnalysis(dfm) {
+  if (!dfm || typeof dfm !== 'object') return '—';
+  const st = String(dfm.state || 'unavailable');
+  const lab = st === 'running' ? L('running', 'berjalan') : st === 'needs_input' ? L('needs input', 'butuh masukan') : L('unavailable', 'tidak tersedia');
+  const n = dfm.failed != null ? ` · ${dfm.failed} ${L('failed', 'gagal')}` : '';
+  return lab + n + (st !== 'running' && dfm.reason ? ` (${String(dfm.reason).slice(0, 120)})` : '');
+}
+function procFacts(name) {
+  const job = procState.job || {}, res = job.result || {}, out = [];
+  const line = (label, value) => { if (value != null && String(value).trim()) out.push(h('p', null, h('b', null, label + ': '), String(value).slice(0, 300))); };
+  const list = (title, items) => { const xs = (items || []).filter(Boolean); if (xs.length) out.push(h('div', null, h('b', null, title), h('ul', null, xs.slice(0, 12).map((x) => h('li', null, x))))); };
+  const ev = (job.events || []).filter((e) => String(e.stage || '') === String(name)).slice(-1)[0];
+  if (ev && ev.message) out.push(h('p', { class: 'why' }, String(ev.message).slice(0, 300)));
+  if (procState.kind === 'assembly') return out.concat(procAssemblyFacts(name, job));
+  if (name === 'read') {
+    line(L('Request', 'Permintaan'), (res.read || {}).request || job.request);
+    list(L('Open questions', 'Pertanyaan terbuka'), (res.questions || []).map((q) => String((q && (q.question || q.k)) || q)));
+  } else if (name === 'research') {
+    const r = res.research || {}, src = Array.isArray(r.sources) ? r.sources : [];
+    line(L('Looked up', 'Dicari'), [r.products != null ? `${r.products} ${L('product source(s)', 'sumber produk')}` : '',
+      src.length ? `${src.length} ${L('source(s)', 'sumber')}` : ''].filter(Boolean).join(' · '));
+    list(L('Sources', 'Sumber'), src.slice(0, 8).map((s) => s.url
+      ? h('a', { href: String(s.url), target: '_blank', rel: 'noopener' }, String(s.title || s.url).slice(0, 120))
+      : String(s.title || '').slice(0, 120)));
+  } else if (name === 'calculate') {
+    const nums = (res.basis && res.basis.numbers) || res.numbers || [];
+    list(L('Numbers with their labels', 'Angka dengan labelnya'), nums.map((n) => h('span', { class: 'num' },
+      `${n.k} = ${n.value}${n.unit ? ' ' + n.unit : ''} · ${n.label || '—'}${n.source ? ' · ' + String(n.source).slice(0, 100) : ''}`)));
+  } else if (name === 'concept') {
+    list(L('Why each concept was written', 'Alasan tiap konsep'), (res.concepts || []).map((c) => `${c.name}: ${c.idea || '—'}`));
+  } else if (name === 'variants') {
+    list(L('Variants: rung and analysis', 'Varian: rung dan analisis'), (res.concepts || []).map((c) =>
+      `${c.name} · ${c.rung || '?'} · ${c.ok ? L('built', 'dibangun') : L('not built', 'tidak dibangun')} · DFM ${procAnalysis(c.dfm)}`
+      + (c.ok ? '' : ' — ' + String(c.error || '').slice(0, 140))));
+  } else if (name === 'show_and_choose') {
+    const ch = res.choice || {};
+    line(L('Waiting for the choice', 'Menunggu pilihan'), ch.of != null ? `${ch.built || 0}/${ch.of} ${L('built', 'dibangun')}` : null);
+    line(L('How to continue', 'Cara melanjutkan'), ch.how_to_continue);
+  }
+  return out;
+}
+function procAssemblyFacts(name, a) {
+  const out = [];
+  const line = (label, value) => { if (value != null && String(value).trim()) out.push(h('p', null, h('b', null, label + ': '), String(value).slice(0, 300))); };
+  const list = (title, items) => { const xs = (items || []).filter(Boolean); if (xs.length) out.push(h('div', null, h('b', null, title), h('ul', null, xs.slice(0, 14).map((x) => h('li', null, x))))); };
+  const plan = a.plan || {}, parts = a.parts || [], review = a.review || {};
+  const pname = (id) => String(((plan.parts || []).find((p) => p.id === id) || {}).name || id || '');
+  if (name === 'brief') line(L('Request', 'Permintaan'), a.request);
+  else if (name === 'assembly_plan' || name === 'concept_layout') {
+    line(L('Parts in the plan', 'Part di rencana'), `${(plan.parts || []).length} (${(plan.parts || []).filter((p) => p.standard).length} ${L('standard', 'standar')})`);
+    list(L('Parts', 'Part'), (plan.parts || []).map((p) => `${p.name}${p.qty > 1 ? ' ×' + p.qty : ''}${p.role ? ' — ' + p.role : ''}`));
+    line(L('Interfaces', 'Sambungan'), (plan.interfaces || []).length);
+  } else if (name === 'part_design') {
+    const rung = (p) => p.rung || (p.status === 'standard' ? 'standard' : p.cad && p.cad.feature_tree ? 'features'
+      : p.cad && p.cad.code ? 'code' : p.status === 'failed' ? 'failed' : '');
+    list(L('Parts and their state', 'Part dan keadaannya'), parts.map((p) => `${p.name}: ${p.status}${rung(p) ? ' · ' + rung(p) : ''}${p.error ? ' · ' + String(p.error).slice(0, 120) : ''}`));
+  } else if (name === 'joining_manufacturing') {
+    list(L('Sizes where parts meet', 'Ukuran tempat part bertemu'), (plan.interfaces || []).map((x) =>
+      `${(x.between || []).map(pname).join(' ↔ ')} · ${x.kind || ''}: ${Object.entries(x.params || {}).map(([k, v]) => `${k} ${v}`).join(', ')}`));
+    list(L('Sub-assemblies', 'Sub-rakitan'), (a.subassemblies || review.subassemblies || []).map((s) => `${s.id || s.name}: ${s.fit || s.status || '—'}`));
+  } else if (name === 'subassembly_review') {
+    list(L('Sub-assemblies and their fit', 'Sub-rakitan dan kecocokannya'), (a.subassemblies || review.subassemblies || []).map((s) =>
+      `${s.name || s.id}: ${s.fit || s.state || '—'}`
+      + ((s.numbers || []).length ? ' · ' + s.numbers.map((n) => `${n.k} ${n.value}${n.unit ? ' ' + n.unit : ''} (${n.label})`).join(', ') : '')
+      + ((s.missing || []).length ? ' · ' + L('waiting for ', 'menunggu ') + s.missing.join(', ') : '')));
+  } else if (name === 'assembly_review') {
+    list(L('Review rows', 'Baris review'), (review.parts || []).map((r) => `${r.name}: ${r.rung || '—'}${r.failed_report ? ' — ' + String(r.failed_report.error || '').slice(0, 140) : ''}`));
+    if (review.note) out.push(h('p', { class: 'why' }, String(review.note)));
+  } else if (name === 'outputs') {
+    line(L('Placed for assembly', 'Ditempatkan untuk rakitan'), a.assembly && Array.isArray(a.assembly.parts) ? `${a.assembly.parts.length} ${L('part(s)', 'part')}` : null);
+  }
+  return out;
+}
+function procPaintDetail() {
+  const det = $('#procDetail'); if (!det) return;
+  const name = procState.open, row = procRows().find((r) => String(r.stage) === String(name));
+  det.innerHTML = '';
+  if (!name || !row) { det.hidden = true; return; }
+  det.hidden = false;
+  const st = procRowState(row);
+  det.append(h('div', { class: 'proc-dh' }, h('b', null, procStageLabel(name)),
+    h('span', { class: 'st-' + (st === 'done' ? 'done' : st === 'not_run' ? 'muted' : 'bad') }, ' · ' + procStateText(st))));
+  if (st === 'not_run') det.append(h('p', { class: 'why' }, procWhy(name)));
+  const facts = procFacts(name);
+  facts.forEach((x) => det.append(x));
+  if (!facts.length && st !== 'not_run') det.append(h('p', { class: 'why' }, L('The stage ran; the engine sent no more detail for it.', 'Tahap berjalan; mesin tidak mengirim detail lain untuknya.')));
 }
 function procNoteReply(meta, msgEl) {
   if (!meta) return;
@@ -17706,6 +18144,9 @@ function renderFea3d() {
 }
 
 window.__idris = { state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo,
+  /* read-only: the design-flow bar, so a spec checks the stages the job really sent */
+  proc: () => ({ kind: procState.kind, rule: procState.rule, open: procState.open,
+    rows: procRows().map((r) => `${r.stage}:${r.state}`) }),
   /* read-only: the loaded kernel, so a spec or a console can inspect what the wrapper exposes */
   kernel: () => kernel(),
   /* read-only: what the ribbon shows for every tool, so a spec can check a tool is really active */
