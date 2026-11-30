@@ -994,6 +994,17 @@ body.focus:not(.focus-tree) .edge-l,body.focus:not(.focus-chat) .edge-r{display:
 .job-now{margin:0;font-weight:600;color:var(--accent)}
 .job-ev{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px} .job-ev li{display:flex;gap:6px;align-items:flex-start} .job-ev em{color:var(--text);font-style:normal} .job-ev small{color:var(--dim)}
 .cdot.muted{background:var(--line2)}
+/* A (review item A): the design job's variants, each with its own isometric thumbnail rendered from the same kernel */
+.jv{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line);padding-top:8px}
+.jv-h{display:flex;align-items:baseline;gap:8px} .jv-h b{font-size:12px} .jv-h span{color:var(--muted);font-size:11px;flex:1;text-align:right}
+.jv-rows{display:flex;flex-direction:column;gap:6px}
+.jv-row{display:flex;gap:8px;align-items:flex-start;padding:6px;border:1px solid var(--line);border-radius:9px;background:transparent;text-align:left;cursor:pointer}
+.jv-row:hover{border-color:var(--muted)} .jv-row.on{box-shadow:0 0 0 1px var(--muted) inset} .jv-row.bad{cursor:default;opacity:.85}
+.jv-pic{position:relative;width:84px;height:62px;flex:0 0 84px;border-radius:6px;background:#fff;display:flex;align-items:center;justify-content:center;overflow:hidden;border:1px solid var(--line)}
+.jv-thumb{width:100%;height:100%;object-fit:contain;display:none} .jv-thumb.on{display:block}
+.jv-pic.pending::after{content:'…';color:var(--dim);font-size:18px} .jv-pic .badge{position:absolute;font-size:10px;padding:2px 5px}
+.jv-txt{display:flex;flex-direction:column;gap:2px;min-width:0} .jv-txt b{font-weight:600} .jv-txt small{color:var(--muted)} .jv-txt small.bad{color:var(--bad)}
+.jv-feat{border-top:1px dashed var(--line);padding-top:6px} .jv-feat ol{margin:4px 0 0 16px;padding:0;color:var(--muted)} .jv-feat small{color:var(--muted)}
 .trust{display:flex;flex-direction:column;gap:6px;margin-top:4px} .trust table{width:100%;table-layout:fixed} .trust td,.trust th{white-space:normal!important;font-family:inherit!important;font-size:11.5px;word-break:break-word} .trust td.ok{color:var(--ok)} .trust td.bad{color:var(--bad)} .trust td.muted{color:var(--muted)}
 .badges{display:flex;gap:6px;flex-wrap:wrap}
 .badge{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;border:1px solid currentColor;align-self:flex-start}
@@ -13416,6 +13427,113 @@ function jobShow(job, mesh, partial) {
   const first = !job.shown; viewer.setParts(parts); if (first) { job.shown = true; frameFit && frameFit(); }
   const ve = $('#vempty'); if (ve) ve.classList.add('hide');
 }
+/* ---- A: every variant of a finished design job carries its own isometric thumbnail (same kernel, same camera as
+ * the live build) in the job's design tree, group "Variants (N)". A click opens that variant in the viewport with its
+ * feature list and records the choice with POST /design/job/<id>/choose (#49). A variant that failed keeps its badge
+ * and its own reason: a missing picture is never a pass, and nothing here invents geometry the kernel did not build. */
+const JV_CAM = [0.62, 0.42];
+let jvLastParts = [];
+{ const sp = viewer && viewer.setParts; if (sp) viewer.setParts = function (parts) { jvLastParts = Array.isArray(parts) ? parts : []; return sp.call(this, parts); }; }
+function jobFeatures(cad) {
+  const steps = Array.isArray(cad && cad.steps) ? cad.steps : [];
+  if (steps.length) return steps.map((s) => String((s && s.name) || '')).filter(Boolean).slice(0, 24);
+  const ft = Array.isArray(cad && cad.feature_tree) ? cad.feature_tree : [];
+  return ft.map((f) => String((f && (f.name || f.type)) || '')).filter(Boolean).slice(0, 24);
+}
+/** one row of the variants tree: what it is called, whether it was built, and why not when it was not */
+function jobVariantInfo(c, i) {
+  const cad = c && c.cad, ok = !!(c && c.ok && cad && typeof cad.code === 'string' && cad.code.trim());
+  return { n: i + 1, name: String((c && c.name) || `Variant ${i + 1}`), idea: String((c && c.idea) || ''), ok,
+    reason: ok ? '' : String((c && (c.error || c.answer)) || L('no code was written', 'tidak ada kode')),
+    features: ok ? jobFeatures(cad) : [] };
+}
+function jobSnap(mesh) {
+  if (!viewer || !viewer.ok || !mesh || !mesh.v) return null;
+  const cam = [viewer.yaw, viewer.pitch, viewer.dist, viewer.target], before = jvLastParts;
+  try {
+    viewer.setParts([{ buf: meshToSTL(zUp({ vertices: mesh.v, triangles: mesh.t })), kind: 'sketch', name: 'variant' }]);
+    viewer.noGrid = true; viewer.anim = null;
+    viewer.yaw = JV_CAM[0]; viewer.pitch = JV_CAM[1]; viewer.target = [0, 0, 0]; viewer.dist = viewer.fitDist(); viewer._draw();
+    const c = viewer.canvas, k = Math.min(1, 240 / Math.max(c.width, c.height)), o = document.createElement('canvas');
+    o.width = Math.max(1, Math.round(c.width * k)); o.height = Math.max(1, Math.round(c.height * k));
+    const g2 = o.getContext('2d'); g2.fillStyle = '#ffffff'; g2.fillRect(0, 0, o.width, o.height); g2.drawImage(c, 0, 0, o.width, o.height);
+    return o.toDataURL('image/png');
+  } catch (e) { return null; }
+  finally { viewer.noGrid = false; viewer.setParts(before); [viewer.yaw, viewer.pitch, viewer.dist, viewer.target] = cam; viewer.dirty = true; }
+}
+function jobVariantPaint(job, i) {
+  const els = job && job.thumbEls; if (!els) return;
+  const one = (idx) => { const im = els[idx]; if (!im) return; const src = job.thumbs && job.thumbs[idx];
+    if (src) { im.src = src; im.classList.add('on'); if (im.parentElement) im.parentElement.classList.remove('pending'); } };
+  if (i != null && i >= 0) one(i); else els.forEach((_, idx) => one(idx));
+}
+async function jobThumbs(job) {
+  if (!job || job.thumbRun) return;
+  job.thumbRun = true; job.thumbs = job.thumbs || {};
+  const cs = (job.result && Array.isArray(job.result.concepts)) ? job.result.concepts : [];
+  for (let i = 0; i < cs.length; i++) {
+    const info = jobVariantInfo(cs[i], i);
+    if (!info.ok) { jobVariantPaint(job, i); continue; }
+    const cad = cs[i].cad;
+    try {
+      const P = Object.fromEntries((cad.params || []).filter((q) => q && q.k != null).map((q) => [q.k, +q.value]));
+      const r = await genCall({ t: 'run', code: cad.code, params: P }, 60000);
+      if (r && r.mesh) job.thumbs[i] = jobSnap(r.mesh);
+    } catch (e) { /* a variant the kernel cannot build shows its own reason, and no picture */ }
+    jobVariantPaint(job, i);
+  }
+  job.thumbDone = true;
+  if (designJob === job) renderJob();
+}
+async function jobPick(job, i) {
+  const c = (job && job.result && Array.isArray(job.result.concepts)) ? job.result.concepts[i] : null;
+  const info = c ? jobVariantInfo(c, i) : null;
+  if (!job || !job.id || !info || !info.ok || job.picking) return;
+  job.picking = true; job.chosenErr = null;
+  try {
+    await jobBuild(job, c.cad);
+    const res = await apiJSON(`/design/job/${encodeURIComponent(job.id)}/choose`, { variant: i + 1 }, 20000)
+      .catch((err) => ({ ok: false, status: 0, d: { error: err.message } }));
+    if (res.ok) job.chosen = (res.d && res.d.chosen) || { variant: i + 1 };
+    else job.chosenErr = L('The choice was not recorded: ', 'Pilihan tidak tercatat: ')
+      + String((res.d && (res.d.error || res.d.detail)) || `HTTP ${res.status}`).slice(0, 200);
+  } catch (e) {
+    job.chosenErr = L('The variant did not open: ', 'Varian gagal dibuka: ') + String(e.message || e).slice(0, 200);
+  } finally { job.picking = false; job.stepNow = ''; renderJob(); }
+}
+function jobVariantsBox(job) {
+  const cs = (job.result && Array.isArray(job.result.concepts)) ? job.result.concepts : [];
+  job.thumbEls = [];
+  const box = h('div', { class: 'jv' }, h('div', { class: 'jv-h' }, h('b', null, L(`Variants (${cs.length})`, `Varian (${cs.length})`)),
+    h('span', null, job.thumbDone ? L('click one to open it in the viewport', 'klik satu untuk membukanya di viewport')
+      : L('rendering their thumbnails…', 'membuat thumbnail-nya…'))));
+  const rows = h('div', { class: 'jv-rows' });
+  cs.forEach((c, i) => {
+    const info = jobVariantInfo(c, i), chosen = !!(job.chosen && +job.chosen.variant === i + 1);
+    const has = !!(job.thumbs && job.thumbs[i]);
+    const thumb = h('img', { class: 'jv-thumb' + (has ? ' on' : ''), alt: '', src: has ? job.thumbs[i] : '', draggable: 'false' });
+    job.thumbEls[i] = thumb;
+    rows.append(h('div', { class: 'jv-row' + (chosen ? ' on' : '') + (info.ok ? '' : ' bad'), role: info.ok ? 'button' : 'note',
+      tabindex: info.ok ? '0' : '-1', 'aria-pressed': chosen ? 'true' : 'false',
+      title: info.ok ? info.name + (info.idea ? ' — ' + info.idea : '') : info.reason.slice(0, 300),
+      onclick: () => { if (info.ok) jobPick(job, i); },
+      onkeydown: (e) => { if (info.ok && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); jobPick(job, i); } } },
+      h('div', { class: 'jv-pic' + (has || !info.ok ? '' : ' pending') }, thumb, info.ok ? null : h('span', { class: 'badge bad' }, L('failed', 'gagal'))),
+      h('div', { class: 'jv-txt' }, h('b', null, `${info.n}. ${info.name}`),
+        info.ok ? (info.idea ? h('small', null, info.idea) : null)
+          : h('small', { class: 'bad' }, L('did not build: ', 'gagal dibangun: ') + info.reason.slice(0, 300)))));
+  });
+  box.append(rows);
+  const sel = job.chosen ? cs[+job.chosen.variant - 1] : null;
+  if (sel) {
+    const info = jobVariantInfo(sel, +job.chosen.variant - 1);
+    box.append(h('div', { class: 'jv-feat' }, h('b', null, `${L('Feature tree', 'Feature tree')} · ${info.name}`),
+      info.features.length ? h('ol', null, info.features.map((x) => h('li', null, x)))
+        : h('small', null, L('this variant has no named features', 'varian ini tidak punya nama fitur'))));
+  }
+  if (job.chosenErr) box.append(h('div', { class: 'warnbox bad' }, job.chosenErr));
+  return box;
+}
 async function jobFeedback(job) {
   const w = job.waiting; if (!w || job.busyRound === w.round + ':' + w.need) return; job.busyRound = w.round + ':' + w.need; job.feeding = true;
   try {
@@ -13488,8 +13606,10 @@ function renderJob() {
     h('div', null, h('b', null, `${e.step || e.stage || '—'}${e.round ? ' · R' + e.round : ''}`), h('span', null, ` ${e.message || ''}`),
       e.numbers && Object.keys(e.numbers).length ? h('em', null, ' ' + Object.entries(e.numbers).filter(([, v]) => v != null && typeof v !== 'object').map(([k, v]) => `${k} ${typeof v === 'number' ? String(+v.toFixed(3)) : v}`).join(', ')) : null,
       e.source ? h('small', null, ` · ${e.source}`) : null)))));
-  if (job.status === 'done') { const r = job.result || {};
-    box.append(trustBox(r.label, Array.isArray(r.checks) ? r.checks : [], jobMeta(r).not_checked)); }
+    if (job.status === 'done') { const r = job.result || {};
+    if (Array.isArray(r.concepts) && r.concepts.length) { box.append(jobVariantsBox(job)); jobThumbs(job); }
+    box.append(trustBox(r.label, Array.isArray(r.checks) ? r.checks : [], jobMeta(r).not_checked));
+  }
 }
 function trustBox(label, checks, notChecked) {
   const lab = String(label || ''), cls = /^validated$/i.test(lab) ? 'ok' : /geometry/i.test(lab) ? 'warn' : 'bad';
