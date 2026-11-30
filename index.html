@@ -1005,6 +1005,10 @@ body.focus:not(.focus-tree) .edge-l,body.focus:not(.focus-chat) .edge-r{display:
 .jv-pic.pending::after{content:'…';color:var(--dim);font-size:18px} .jv-pic .badge{position:absolute;font-size:10px;padding:2px 5px}
 .jv-txt{display:flex;flex-direction:column;gap:2px;min-width:0} .jv-txt b{font-weight:600} .jv-txt small{color:var(--muted)} .jv-txt small.bad{color:var(--bad)}
 .jv-feat{border-top:1px dashed var(--line);padding-top:6px} .jv-feat ol{margin:4px 0 0 16px;padding:0;color:var(--muted)} .jv-feat small{color:var(--muted)}
+.jv-rung{font-size:10.5px;color:var(--muted);text-transform:lowercase;letter-spacing:.02em}
+.jb{display:flex;flex-direction:column;gap:6px;border-top:1px dashed var(--line);padding-top:6px}
+.jb table{width:100%;font-size:11px;table-layout:fixed} .jb td,.jb th{white-space:normal!important;font-family:inherit!important;word-break:break-word}
+.jb-ref b{font-size:11px} .jb-ref ul{margin:3px 0 0 14px;padding:0;font-size:11px;color:var(--muted)} .jb-ref a{color:inherit}
 .trust{display:flex;flex-direction:column;gap:6px;margin-top:4px} .trust table{width:100%;table-layout:fixed} .trust td,.trust th{white-space:normal!important;font-family:inherit!important;font-size:11.5px;word-break:break-word} .trust td.ok{color:var(--ok)} .trust td.bad{color:var(--bad)} .trust td.muted{color:var(--muted)}
 .badges{display:flex;gap:6px;flex-wrap:wrap}
 .badge{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;border:1px solid currentColor;align-self:flex-start}
@@ -13408,8 +13412,47 @@ async function pollJob(job) {
   }
   renderJob();
 }
+/* ---- rule 5: a variant that carries a feature tree is built from that tree, one feature at a time, exactly as a
+ * single part is built; the frames are the kernel's own result for the prefix of the tree, nothing is animated after
+ * the fact. A variant that carries AI code still goes through the code path below. */
+/* Build a whole feature tree right now. The open part may be replaying its steps (liveLimit = n), and buildPart
+ * shortens any build to that prefix; a variant's own tree must be built in full, so the limit is lifted for this
+ * call only and put back afterwards. */
+async function jobBuildFull(part) {
+  const keep = liveLimit;
+  liveLimit = null;
+  try { return await buildPart(part); } finally { liveLimit = keep; }
+}
+/* the built solid as a viewer mesh ({v, t}): the same tessellation renderCad uses for the open part */
+function jobBodyMesh(body) {
+  const m = zUp(body.mesh({ tolerance: 0.05, angularTolerance: 0.2 }));
+  return { v: m.vertices, t: m.triangles };
+}
+async function jobBuildTree(job, cad) {
+  const tree = Array.isArray(cad && cad.feature_tree) ? cad.feature_tree : [];
+  const part = { id: 'job-variant', name: String(cad.title || 'variant'), material: cad.material || 'aluminium',
+    params: [], configs: [], features: [], tree: { numbers: Array.isArray(cad.numbers) ? cad.numbers : [] } };
+  const nameOf = (f) => String((f && (f.name || f.type)) || '');
+  let out = null;
+  if (!liveReduced()) for (let n = 1; n < tree.length; n++) {
+    part.features = tree.slice(0, n);
+    job.stepNow = `${L('Step', 'Langkah')} ${n}/${tree.length}: ${nameOf(tree[n - 1])}`; renderJob();
+    try { out = await jobBuildFull(part); if (out && out.body) jobShow(job, jobBodyMesh(out.body), true); }
+    catch (e) { /* a prefix that does not build yet is not shown; the full tree is the real result */ }
+    await new Promise((res) => setTimeout(res, 350));
+  }
+  part.features = tree.slice();
+  job.stepNow = `${L('Step', 'Langkah')} ${tree.length}/${tree.length}: ${nameOf(tree[tree.length - 1])}`; renderJob();
+  out = await jobBuildFull(part);
+  const mesh = out && out.body ? jobBodyMesh(out.body) : null;
+  if (mesh) jobShow(job, mesh, false);
+  job.stepNow = '';
+  return { mesh, body: out && out.body, bounds: out && out.body ? out.body.boundingBox.bounds : null,
+    vol: out && out.body ? out.R.measureVolume(out.body) : null, valid: !!mesh, solids: mesh ? 1 : 0 };
+}
 /* build one cad in the kernel, step by step when it has steps; shows each step on screen */
 async function jobBuild(job, cad) {
+  if (cad && Array.isArray(cad.feature_tree) && cad.feature_tree.length) return jobBuildTree(job, cad);
   await genWorker(); const P = Object.fromEntries((cad.params || []).filter((q) => q && q.k != null).map((q) => [q.k, +q.value]));
   const steps = Array.isArray(cad.steps) && cad.steps.length > 1 ? cad.steps : null;
   if (steps) for (const [i, s] of steps.slice(0, -1).entries()) {
@@ -13435,17 +13478,46 @@ const JV_CAM = [0.62, 0.42];
 let jvLastParts = [];
 { const sp = viewer && viewer.setParts; if (sp) viewer.setParts = function (parts) { jvLastParts = Array.isArray(parts) ? parts : []; return sp.call(this, parts); }; }
 function jobFeatures(cad) {
-  const steps = Array.isArray(cad && cad.steps) ? cad.steps : [];
-  if (steps.length) return steps.map((s) => String((s && s.name) || '')).filter(Boolean).slice(0, 24);
   const ft = Array.isArray(cad && cad.feature_tree) ? cad.feature_tree : [];
-  return ft.map((f) => String((f && (f.name || f.type)) || '')).filter(Boolean).slice(0, 24);
+  if (ft.length) return ft.map((f) => String((f && (f.name || f.type)) || '')).filter(Boolean).slice(0, 24);
+  const steps = Array.isArray(cad && cad.steps) ? cad.steps : [];
+  return steps.map((s) => String((s && s.name) || '')).filter(Boolean).slice(0, 24);
 }
-/** one row of the variants tree: what it is called, whether it was built, and why not when it was not */
+/** one row of the variants tree: what it is called, which rung built it, and why not when it did not */
 function jobVariantInfo(c, i) {
-  const cad = c && c.cad, ok = !!(c && c.ok && cad && typeof cad.code === 'string' && cad.code.trim());
+  const cad = c && c.cad, tree = Array.isArray(cad && cad.feature_tree) ? cad.feature_tree : [];
+  const byCode = !!(cad && typeof cad.code === 'string' && cad.code.trim());
+  /* rule 5: a variant built from its feature tree is a built variant; the tree is what the Studio can edit */
+  const ok = !!(c && c.ok && cad && (byCode || tree.length));
   return { n: i + 1, name: String((c && c.name) || `Variant ${i + 1}`), idea: String((c && c.idea) || ''), ok,
-    reason: ok ? '' : String((c && (c.error || c.answer)) || L('no code was written', 'tidak ada kode')),
-    features: ok ? jobFeatures(cad) : [] };
+    rung: String((c && c.rung) || (c && c.ok ? (tree.length ? (c.ai_code_step ? 'hybrid' : 'features') : 'code') : 'failed')),
+    reason: ok ? '' : String((c && (c.error || c.answer)) || L('no feature tree and no code were written', 'tidak ada feature tree atau kode')),
+    features: ok ? jobFeatures(cad) : [], tree, code: byCode ? cad.code : null };
+}
+/** the design basis of stages 1-4: the labelled numbers, the references and the process limits every variant was
+ * written from. Read from the job result, never recomputed here. */
+function jobBasisBox(job) {
+  const b = job && job.result && job.result.basis;
+  if (!b || !Array.isArray(b.numbers) || !b.numbers.length) return null;
+  const lbl = (n) => n.label === 'given' ? L('given', 'dari kamu') : n.label === 'computed' ? L('computed', 'dihitung')
+    : n.label === 'assumed' ? L('assumed', 'diasumsikan') : String(n.label || '—');
+  const box = h('div', { class: 'jb' }, h('div', { class: 'jv-h' }, h('b', null, L('Design basis', 'Dasar desain')),
+    h('span', null, L('sent to every variant writer', 'dikirim ke setiap penulis varian'))));
+  box.append(h('table', { class: 'grid jb-num' },
+    h('tr', null, h('th', null, L('Number', 'Angka')), h('th', null, L('Value', 'Nilai')), h('th', null, L('Label', 'Label')), h('th', null, L('Source', 'Sumber'))),
+    ...b.numbers.map((n) => h('tr', { 'data-k': String(n.k) }, h('td', { style: 'text-align:left' }, String(n.k)),
+      h('td', null, `${n.value}${n.unit ? ' ' + n.unit : ''}`), h('td', null, lbl(n)),
+      h('td', { style: 'text-align:left' }, String(n.source || '—').slice(0, 140))))));
+  const refs = Array.isArray(b.references) ? b.references : [];
+  if (refs.length) box.append(h('div', { class: 'jb-ref' }, h('b', null, L('References', 'Referensi')),
+    h('ul', null, refs.slice(0, 4).map((r) => h('li', null, r.url
+      ? h('a', { href: String(r.url), target: '_blank', rel: 'noopener' }, String(r.title || r.url))
+      : String(r.title || ''))))));
+  const lims = Array.isArray(b.limits) ? b.limits : [];
+  if (lims.length) box.append(h('div', { class: 'jb-ref' }, h('b', null, L('Process limits', 'Batas proses')),
+    h('ul', null, lims.slice(0, 4).map((l) => h('li', null, `${l.process || ''}: ${l.rule || ''} (`
+      + Object.entries(l.values_mm || {}).map(([k, v]) => `${k} = ${v} mm`).join(', ') + `) — ${String(l.source || '').slice(0, 120)}`)))));
+  return box;
 }
 function jobSnap(mesh) {
   if (!viewer || !viewer.ok || !mesh || !mesh.v) return null;
@@ -13476,10 +13548,32 @@ async function jobThumbs(job) {
     if (!info.ok) { jobVariantPaint(job, i); continue; }
     const cad = cs[i].cad;
     try {
-      const P = Object.fromEntries((cad.params || []).filter((q) => q && q.k != null).map((q) => [q.k, +q.value]));
-      const r = await genCall({ t: 'run', code: cad.code, params: P }, 60000);
-      if (r && r.mesh) job.thumbs[i] = jobSnap(r.mesh);
-    } catch (e) { /* a variant the kernel cannot build shows its own reason, and no picture */ }
+      let mesh = null, why = '';
+      const tree = Array.isArray(cad.feature_tree) ? cad.feature_tree : [];
+      if (tree.length) {
+        /* a feature-tree variant is built by buildPart, the same builder the Studio uses for a single part */
+        const out = await jobBuildFull({ id: 'jv-thumb-' + i, name: String(cad.title || 'variant'),
+          material: cad.material || 'aluminium', params: [], configs: [], features: tree.slice(),
+          tree: { numbers: Array.isArray(cad.numbers) ? cad.numbers : [] } });
+        if (out && out.body) mesh = jobBodyMesh(out.body);
+        else {
+          const bad = tree.map((f, k) => (f && f.err) ? `${k + 1}: ${f.err}` : null).filter(Boolean);
+          why = bad.length ? L('the kernel refused step ', 'kernel menolak langkah ') + bad.join('; ').slice(0, 180)
+            : L('the kernel built no solid for this variant', 'kernel tidak membangun solid untuk varian ini')
+              + ` (${tree.length} step(s), builder ${out ? 'returned no body' : 'returned null'})`;
+        }
+      } else {
+        const P = Object.fromEntries((cad.params || []).filter((q) => q && q.k != null).map((q) => [q.k, +q.value]));
+        const r = await genCall({ t: 'run', code: cad.code, params: P }, 60000);
+        mesh = r && r.mesh;
+        if (!mesh) why = L('the kernel returned no mesh for this code', 'kernel tidak mengembalikan mesh untuk kode ini');
+      }
+      if (mesh) job.thumbs[i] = jobSnap(mesh);
+      else { job.thumbErr = job.thumbErr || {}; job.thumbErr[i] = why || L('no picture', 'tanpa gambar'); }
+    } catch (e) {
+      /* a variant the kernel cannot build shows its own reason, and no picture: never a placeholder drawing */
+      job.thumbErr = job.thumbErr || {}; job.thumbErr[i] = String((e && e.message) || e).slice(0, 200);
+    }
     jobVariantPaint(job, i);
   }
   job.thumbDone = true;
@@ -13507,6 +13601,7 @@ function jobVariantsBox(job) {
   const box = h('div', { class: 'jv' }, h('div', { class: 'jv-h' }, h('b', null, L(`Variants (${cs.length})`, `Varian (${cs.length})`)),
     h('span', null, job.thumbDone ? L('click one to open it in the viewport', 'klik satu untuk membukanya di viewport')
       : L('rendering their thumbnails…', 'membuat thumbnail-nya…'))));
+  const basis = jobBasisBox(job); if (basis) box.append(basis);
   const rows = h('div', { class: 'jv-rows' });
   cs.forEach((c, i) => {
     const info = jobVariantInfo(c, i), chosen = !!(job.chosen && +job.chosen.variant === i + 1);
@@ -13520,8 +13615,11 @@ function jobVariantsBox(job) {
       onkeydown: (e) => { if (info.ok && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); jobPick(job, i); } } },
       h('div', { class: 'jv-pic' + (has || !info.ok ? '' : ' pending') }, thumb, info.ok ? null : h('span', { class: 'badge bad' }, L('failed', 'gagal'))),
       h('div', { class: 'jv-txt' }, h('b', null, `${info.n}. ${info.name}`),
+        h('small', { class: 'jv-rung' }, L(`built by: ${info.rung}`, `dibangun lewat: ${info.rung}`)),
         info.ok ? (info.idea ? h('small', null, info.idea) : null)
-          : h('small', { class: 'bad' }, L('did not build: ', 'gagal dibangun: ') + info.reason.slice(0, 300)))));
+          : h('small', { class: 'bad' }, L('did not build: ', 'gagal dibangun: ') + info.reason.slice(0, 300)),
+        info.ok && !has && job.thumbErr && job.thumbErr[i]
+          ? h('small', { class: 'bad' }, L('no picture: ', 'tanpa gambar: ') + String(job.thumbErr[i]).slice(0, 200)) : null)));
   });
   box.append(rows);
   const sel = job.chosen ? cs[+job.chosen.variant - 1] : null;
@@ -13572,9 +13670,11 @@ async function jobFeedback(job) {
   } finally { job.feeding = false; renderJob(); }
 }
 async function jobFinish(job) {
-  const r = job.result || {}, okC = Array.isArray(r.concepts) ? r.concepts.filter((c) => c && c.ok && c.cad && c.cad.code) : [], cad = r.cad || (okC[0] && okC[0].cad);
+  const r = job.result || {}, okC = Array.isArray(r.concepts) ? r.concepts.filter((c) => c && c.ok && c.cad
+    && (c.cad.code || (Array.isArray(c.cad.feature_tree) && c.cad.feature_tree.length))) : [], cad = r.cad || (okC[0] && okC[0].cad);
   feaHideContour && feaHideContour();
-  if (cad && typeof cad.code === 'string' && cad.code.trim()) {
+  /* a variant built from its feature tree opens as an editable part too (2e), not only a code variant */
+  if (cad && ((typeof cad.code === 'string' && cad.code.trim()) || (Array.isArray(cad.feature_tree) && cad.feature_tree.length))) {
     /* a concept job (5–10 concepts) ends like a chat with concepts: one card per concept, built and checked here */
     genLastText = job.message; genAnswered = true; genLib = null; genConcepts = Array.isArray(r.concepts) && r.concepts.length > 1 ? r.concepts : null;
     genFromAI(cad);
@@ -13582,6 +13682,15 @@ async function jobFinish(job) {
   }
   if (r.answer) say(para(String(r.answer)));
 }
+/* open a finished design job by id (?job=<id>): the same GET the poller reads, so a job can be reviewed or shown to
+ * someone else without sending the request again. Nothing is invented: the panel reads that job's own result. */
+{ const jid = qs.get('job') || qs.get('job_id');
+  if (jid) setTimeout(() => {
+    if (designJob) return;
+    designJob = { status: 'running', message: L('Opening job ', 'Membuka job ') + jid, events: [], round: 0,
+      id: jid, t0: Date.now(), ghost: null };
+    renderJob(); pollJob(designJob);
+  }, 500); }
 const jobMeta = (o) => ({ fidelity: o.fidelity || null, validated: o.validated == null ? null : !!o.validated, target_check: o.target_check || null, not_checked: Array.isArray(o.not_checked) ? o.not_checked.map(String) : [],
   /* v0.43 design ladder: which rung produced this, the failure report, and the sizes with their sources */
   rung: o.rung || null, design_report: o.design_report && typeof o.design_report === 'object' ? o.design_report : null,
