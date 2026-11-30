@@ -1,0 +1,438 @@
+{
+ "success": true,
+ "job_id": "asm-big",
+ "status": "awaiting_review",
+ "request": "A welding table 1200 x 800 x 900 mm with a lower shelf",
+ "plan": {
+  "parts": [
+   {
+    "id": "frame",
+    "name": "Frame",
+    "qty": 1,
+    "role": "structure"
+   },
+   {
+    "id": "gusset",
+    "name": "Gusset",
+    "qty": 1,
+    "role": "stiffener"
+   },
+   {
+    "id": "bolt_m8",
+    "name": "M8 x 25 bolt",
+    "qty": 8,
+    "role": "fastener",
+    "standard": true
+   }
+  ],
+  "interfaces": [
+   {
+    "between": [
+     "frame",
+     "gusset"
+    ],
+    "kind": "welded",
+    "params": {
+     "fillet_mm": 5
+    }
+   }
+  ],
+  "questions": []
+ },
+ "review": {
+  "parts": [
+   {
+    "id": "frame",
+    "name": "Frame",
+    "qty": 1,
+    "rung": "features",
+    "dims": [],
+    "assumptions": [],
+    "questions": [],
+    "chosen": 0,
+    "failed_report": null,
+    "variants": [
+     {
+      "variant": 1,
+      "name": "Frame A",
+      "rung": "features",
+      "ok": true,
+      "chosen": true,
+      "dfm": {
+       "state": "ok",
+       "failed": 0,
+       "warned": 0
+      },
+      "error": null,
+      "features": [
+       "base box",
+       "holes"
+      ]
+     },
+     {
+      "variant": 2,
+      "name": "Frame B",
+      "rung": "hybrid",
+      "ok": true,
+      "chosen": false,
+      "dfm": {
+       "state": "ok",
+       "failed": 0,
+       "warned": 0
+      },
+      "error": null,
+      "features": []
+     },
+     {
+      "variant": 3,
+      "name": "Frame C",
+      "rung": "code",
+      "ok": false,
+      "chosen": false,
+      "dfm": {
+       "state": "failed",
+       "failed": 2,
+       "warned": 0
+      },
+      "error": "the kernel refused the last step",
+      "features": []
+     }
+    ]
+   },
+   {
+    "id": "gusset",
+    "name": "Gusset",
+    "qty": 1,
+    "rung": "features",
+    "dims": [],
+    "assumptions": [],
+    "questions": [],
+    "chosen": 0,
+    "failed_report": null,
+    "variants": [
+     {
+      "variant": 1,
+      "name": "Gusset A",
+      "rung": "features",
+      "ok": true,
+      "chosen": true,
+      "dfm": {
+       "state": "ok",
+       "failed": 0,
+       "warned": 0
+      },
+      "error": null,
+      "features": [
+       "base box",
+       "holes"
+      ]
+     },
+     {
+      "variant": 2,
+      "name": "Gusset B",
+      "rung": "hybrid",
+      "ok": true,
+      "chosen": false,
+      "dfm": {
+       "state": "ok",
+       "failed": 0,
+       "warned": 0
+      },
+      "error": null,
+      "features": []
+     },
+     {
+      "variant": 3,
+      "name": "Gusset C",
+      "rung": "code",
+      "ok": false,
+      "chosen": false,
+      "dfm": {
+       "state": "failed",
+       "failed": 2,
+       "warned": 0
+      },
+      "error": "the kernel refused the last step",
+      "features": []
+     }
+    ]
+   }
+  ]
+ },
+ "assembly": null,
+ "skipped": [],
+ "subassemblies": [],
+ "review_gate": true,
+ "events": [],
+ "elapsed_s": 130.0,
+ "eta_s": 0.0,
+ "seconds_per_part": 20.0,
+ "not_checked": [
+  "kinematics of the assembly, loads between parts, and the assembly as one system"
+ ],
+ "rule": "big_assembly",
+ "rule_parts": 3,
+ "stages": [
+  {
+   "stage": "brief",
+   "state": "done"
+  },
+  {
+   "stage": "references",
+   "state": "done"
+  },
+  {
+   "stage": "assembly_plan",
+   "state": "done"
+  },
+  {
+   "stage": "part_design",
+   "state": "done"
+  },
+  {
+   "stage": "joining_manufacturing",
+   "state": "waiting"
+  },
+  {
+   "stage": "subassembly_review",
+   "state": "not_run"
+  },
+  {
+   "stage": "simulation",
+   "state": "not_run"
+  },
+  {
+   "stage": "dfm",
+   "state": "not_run"
+  },
+  {
+   "stage": "outputs",
+   "state": "not_run"
+  }
+ ],
+ "stage": "joining_manufacturing",
+ "variants_per_part": 3,
+ "variant_roles": [
+  "features",
+  "hybrid",
+  "code"
+ ],
+ "needs_approval": true,
+ "progress": {
+  "done": 2,
+  "total": 3,
+  "text": "2/3"
+ },
+ "paused": false,
+ "stored": 0,
+ "choice_needed": [],
+ "error": null,
+ "stopped": null,
+ "parts": [
+  {
+   "id": "frame",
+   "name": "Frame",
+   "qty": 1,
+   "status": "done",
+   "fidelity": null,
+   "cad": null,
+   "chosen": 0,
+   "variants": [
+    {
+     "variant": 1,
+     "name": "Frame A",
+     "idea": "",
+     "ok": true,
+     "rung": "features",
+     "features": [
+      "base box",
+      "holes"
+     ],
+     "error": null,
+     "dfm": {
+      "state": "ok",
+      "failed": 0,
+      "warned": 0
+     },
+     "score": [
+      2,
+      1,
+      0,
+      0
+     ],
+     "chosen": true,
+     "cad": {
+      "title": "Frame A",
+      "material": "aluminium",
+      "params": [],
+      "feature_tree": [],
+      "code": "def build(p):\n    s = make_base_box(140, 90, 40)\n    s = cut_holes(s, [[(35, 45), 2.7], [(105, 45), 2.7]])\n    return s\n"
+     }
+    },
+    {
+     "variant": 2,
+     "name": "Frame B",
+     "idea": "",
+     "ok": true,
+     "rung": "hybrid",
+     "features": [],
+     "error": null,
+     "dfm": {
+      "state": "ok",
+      "failed": 0,
+      "warned": 0
+     },
+     "score": [
+      1,
+      0,
+      0,
+      0
+     ],
+     "chosen": false,
+     "cad": {
+      "title": "Frame B",
+      "material": "aluminium",
+      "params": [],
+      "feature_tree": [],
+      "code": "def build(p):\n    s = make_base_box(140, 90, 40)\n    s = cut_holes(s, [[(35, 45), 2.7], [(105, 45), 2.7]])\n    return s\n"
+     }
+    },
+    {
+     "variant": 3,
+     "name": "Frame C",
+     "idea": "",
+     "ok": false,
+     "rung": "code",
+     "features": [],
+     "error": "the kernel refused the last step",
+     "dfm": {
+      "state": "failed",
+      "failed": 2,
+      "warned": 0
+     },
+     "score": [
+      1,
+      0,
+      0,
+      0
+     ],
+     "chosen": false,
+     "cad": {
+      "title": "Frame C",
+      "material": "aluminium",
+      "params": [],
+      "feature_tree": [],
+      "code": "def build(p):\n    s = make_base_box(140, 90, 40)\n    s = cut_holes(s, [[(35, 45), 2.7], [(105, 45), 2.7]])\n    return s\n"
+     }
+    }
+   ]
+  },
+  {
+   "id": "gusset",
+   "name": "Gusset",
+   "qty": 1,
+   "status": "done",
+   "fidelity": null,
+   "cad": null,
+   "chosen": 0,
+   "variants": [
+    {
+     "variant": 1,
+     "name": "Gusset A",
+     "idea": "",
+     "ok": true,
+     "rung": "features",
+     "features": [
+      "base box",
+      "holes"
+     ],
+     "error": null,
+     "dfm": {
+      "state": "ok",
+      "failed": 0,
+      "warned": 0
+     },
+     "score": [
+      2,
+      1,
+      0,
+      0
+     ],
+     "chosen": true,
+     "cad": {
+      "title": "Gusset A",
+      "material": "aluminium",
+      "params": [],
+      "feature_tree": [],
+      "code": "def build(p):\n    s = make_base_box(140, 90, 40)\n    s = cut_holes(s, [[(35, 45), 2.7], [(105, 45), 2.7]])\n    return s\n"
+     }
+    },
+    {
+     "variant": 2,
+     "name": "Gusset B",
+     "idea": "",
+     "ok": true,
+     "rung": "hybrid",
+     "features": [],
+     "error": null,
+     "dfm": {
+      "state": "ok",
+      "failed": 0,
+      "warned": 0
+     },
+     "score": [
+      1,
+      0,
+      0,
+      0
+     ],
+     "chosen": false,
+     "cad": {
+      "title": "Gusset B",
+      "material": "aluminium",
+      "params": [],
+      "feature_tree": [],
+      "code": "def build(p):\n    s = make_base_box(140, 90, 40)\n    s = cut_holes(s, [[(35, 45), 2.7], [(105, 45), 2.7]])\n    return s\n"
+     }
+    },
+    {
+     "variant": 3,
+     "name": "Gusset C",
+     "idea": "",
+     "ok": false,
+     "rung": "code",
+     "features": [],
+     "error": "the kernel refused the last step",
+     "dfm": {
+      "state": "failed",
+      "failed": 2,
+      "warned": 0
+     },
+     "score": [
+      1,
+      0,
+      0,
+      0
+     ],
+     "chosen": false,
+     "cad": {
+      "title": "Gusset C",
+      "material": "aluminium",
+      "params": [],
+      "feature_tree": [],
+      "code": "def build(p):\n    s = make_base_box(140, 90, 40)\n    s = cut_holes(s, [[(35, 45), 2.7], [(105, 45), 2.7]])\n    return s\n"
+     }
+    }
+   ]
+  },
+  {
+   "id": "bolt_m8",
+   "name": "M8 x 25 bolt",
+   "qty": 8,
+   "status": "standard",
+   "cad": null,
+   "chosen": null,
+   "variants": []
+  }
+ ]
+}
