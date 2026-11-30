@@ -2652,6 +2652,9 @@ async function chatAI(text) {
   /* v56.1 (Arya 11 Nov): IDRIS always answers in English; the user may write in any language */
   via.append(`via IDRIS AI${d.provider && d.provider !== 'rules' ? ' (' + String(d.provider) + ')' : ''}${d.intent ? ' · ' + d.intent.replace('_', ' ') : ''}`);
   if (d.route && typeof d.route === 'object' && d.route.route) via.append(h('span', { class: 'route', title: L('Who handled this sentence, and why (solver v0.34)', 'Siapa yang menangani kalimat ini, dan kenapa (solver v0.34)') }, ` · ${String(d.route.route).replace('_', ' ')}${d.route.library_id ? ' ' + d.route.library_id : ''}${d.route.reason ? ': ' + String(d.route.reason).slice(0, 140) : ''}`));
+  /* Bagian 1 (30 Nov 2026): a part brief is answered by route "design_job" (a string now), and the job's own
+   * stages are drawn above the chat. The route is shown as the solver wrote it. */
+  else if (typeof d.route === 'string' && d.route) via.append(h('span', { class: 'route', title: L('Which door answered this sentence (solver)', 'Pintu mana yang menjawab kalimat ini (solver)') }, ` · ${d.route.replace('_', ' ')}`));
   if (d.numbers_verified === false) via.append(h('span', { class: 'unver', title: L('Some numbers in this answer did not come from the solver: ', 'Beberapa angka di jawaban ini tidak berasal dari solver: ') + (d.unverified_numbers || []).join(', ') }, L(' · ⚠ unverified numbers', ' · ⚠ angka belum terverifikasi')));
   let answer = (d.answer || '').trim();
   /* second guard (solver v0.19): never show raw model JSON as the answer */
@@ -13768,7 +13771,7 @@ let lastChatMeta = null;
 { const f3 = window.fetch; window.fetch = async function (url, opt) {
     const r = await f3(url, opt);
     if (typeof url === 'string' && url === API + '/chat' && !(opt && opt.headers && opt.headers['X-Idris-Concept'])) {
-      try { const j = await r.clone().json(); if (j && j.stage) { try { procSetStage(j.stage); } catch (e) { /* UI only */ } } lastChatMeta = j ? { ...jobMeta(j), references: j.references || null, job: j.job_id ? { id: j.job_id, estimate: j.estimate || null } : j.design_job || null, status: r.status, budget: budgetHit(r.status, j), context_reset: j.context_reset || null, stage: j.stage || null, stage_name: j.stage_name || null, trace: Array.isArray(j.trace) ? j.trace : null, concepts: Array.isArray(j.concepts) ? j.concepts.length : 0, had_cad: !!j.cad, loads: !!(j.cad && j.cad.requirements && ((j.cad.requirements.loads || []).length)) } : null; } catch (e) { lastChatMeta = null; } }
+      try { const j = await r.clone().json(); if (j && j.stage) { try { procSetStage(j.stage); } catch (e) { /* UI only */ } } lastChatMeta = j ? { ...jobMeta(j), references: j.references || null, job: j.job_id ? { id: j.job_id, estimate: j.estimate || null } : j.design_job || null, status: r.status, budget: budgetHit(r.status, j), context_reset: j.context_reset || null, stage: j.stage || null, stage_name: j.stage_name || null, /* the reply already names the job's own stages: the bar is drawn before the first poll */ stages: Array.isArray(j.stages) ? j.stages : null, rule: j.rule || null, stage_count: j.stage_count || null, concept_count: j.concept_count || null, trace: Array.isArray(j.trace) ? j.trace : null, concepts: Array.isArray(j.concepts) ? j.concepts.length : 0, had_cad: !!j.cad, loads: !!(j.cad && j.cad.requirements && ((j.cad.requirements.loads || []).length)) } : null; } catch (e) { lastChatMeta = null; } }
     return r; }; }
 { const ga = genFromAI; genFromAI = function (cad) { const before = state.part, meta = lastChatMeta; const r = ga.apply(this, arguments); const p = state.part;
     if (p && p !== before && p.gen && meta && !(designJob && designJob.status === 'running')) { Object.assign(p.gen, jobMeta(meta)); if (meta.references) p.gen.references = meta.references; savePart(); }
@@ -13776,7 +13779,7 @@ let lastChatMeta = null;
 let chatResetNote = null;
 { const ca = chatAI; chatAI = async function (text) { const wb = waitBoxShow(L('IDRIS is writing the design…', 'IDRIS sedang menulis desain…')); const r = await ca.apply(this, arguments); if (wb) wb.stop(); const m = lastChatMeta; lastChatMeta = null;
     const last = [...document.querySelectorAll('#chat .msg.ai .ai-body')].pop();
-    if (m && m.job && m.job.id && !(designJob && designJob.status === 'running')) { designJob = { status: 'running', message: text, events: [], round: 0, id: m.job.id, estimate: m.job.estimate, t0: Date.now() }; renderJob(); pollJob(designJob); }
+    if (m && m.job && m.job.id && !(designJob && designJob.status === 'running')) { designJob = { status: 'running', message: text, events: [], round: 0, id: m.job.id, estimate: m.job.estimate, stages: m.stages || undefined, rule: m.rule || 'part', t0: Date.now() }; renderJob(); pollJob(designJob); }
     /* the solver says the sentence is a new product: drop the old brief and the pending sizes, and say so */
     if (m && m.context_reset) { procReset(1); clearDesignContext(m.context_reset); }
     /* a badge only when a model exists: "Full design" on a question would be a claim about nothing */
@@ -13816,7 +13819,9 @@ function clearDesignContext(reset) {
 }
 { const cf = chatFallback; chatFallback = function (text, detail, d, noAI) { const r = cf.apply(this, arguments);
     const last = [...document.querySelectorAll('#chat .msg.ai .ai-body')].pop();
-    if (last && !(noAI || state.chatOff) && !(lastChatMeta && lastChatMeta.budget) && !/daily ai budget/i.test(detail || '')) last.append(chips([{ label: L('Design it as a background job (no time limit)', 'Desain sebagai job latar (tanpa batas waktu)'), fn: () => startDesignJob(text) }]));
+    /* Bagian 1: there is no "Design it as a background job" chip any more - every part brief is a job - so a failed
+     * chat offers a plain retry of the sentence instead of a second door. */
+    if (last && !(noAI || state.chatOff) && !(lastChatMeta && lastChatMeta.budget) && !/daily ai budget/i.test(detail || '')) last.append(chips([{ label: L('Send it again', 'Kirim lagi'), fn: () => chatAI(text) }]));
     return r; }; }
 const RUNG = {
   features: ['ok', L('Built from features (editable)', 'Dibangun dari fitur (bisa diedit)')],
@@ -13861,8 +13866,6 @@ function designReportCard(rep, meta, text) {
     box.append(saveRow);
     failedReportSave(r, text, saveRow).catch(() => {});
   }
-  if (typeof startDesignJob === 'function' && text) box.append(h('div', { class: 'gen-var' },
-    h('button', { class: 'chip', onclick: () => startDesignJob(String(text)) }, L('Design it as a background job', 'Desain sebagai job latar'))));
   return box;
 }
 function metaBox(m) {
