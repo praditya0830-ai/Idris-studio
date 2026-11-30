@@ -1,0 +1,930 @@
+{
+ "success": true,
+ "job_id": "dcfeb4d90681",
+ "status": "done",
+ "request": "a wheel hub on an axle with a stand",
+ "plan": {
+  "parts": [
+   {
+    "id": "p1",
+    "name": "Hub",
+    "role": "carries the load",
+    "qty": 1,
+    "needs": [],
+    "shape_class": null,
+    "dims": {
+     "shaft_d_mm": 20.0
+    },
+    "sources": {
+     "shaft_d_mm": "you"
+    },
+    "assumptions": [
+     "wall thickness 2 mm until the engineer says otherwise"
+    ],
+    "standard": false
+   },
+   {
+    "id": "p2",
+    "name": "Shaft",
+    "role": "carries the load",
+    "qty": 1,
+    "needs": [],
+    "shape_class": null,
+    "dims": {
+     "shaft_d_mm": 20.0
+    },
+    "sources": {
+     "shaft_d_mm": "you"
+    },
+    "assumptions": [
+     "wall thickness 2 mm until the engineer says otherwise"
+    ],
+    "standard": false
+   },
+   {
+    "id": "p3",
+    "name": "Bearing",
+    "role": "carries the load",
+    "qty": 1,
+    "needs": [],
+    "shape_class": null,
+    "dims": {
+     "bolt_d_mm": 8.0
+    },
+    "sources": {
+     "bolt_d_mm": "you"
+    },
+    "assumptions": [
+     "wall thickness 2 mm until the engineer says otherwise"
+    ],
+    "standard": false
+   },
+   {
+    "id": "p4",
+    "name": "Wheel",
+    "role": "carries the load",
+    "qty": 1,
+    "needs": [],
+    "shape_class": null,
+    "dims": {
+     "shaft_d_mm": 12.0
+    },
+    "sources": {
+     "shaft_d_mm": "you"
+    },
+    "assumptions": [
+     "wall thickness 2 mm until the engineer says otherwise"
+    ],
+    "standard": false
+   },
+   {
+    "id": "p5",
+    "name": "Axle",
+    "role": "carries the load",
+    "qty": 1,
+    "needs": [],
+    "shape_class": null,
+    "dims": {
+     "shaft_d_mm": 12.0
+    },
+    "sources": {
+     "shaft_d_mm": "you"
+    },
+    "assumptions": [
+     "wall thickness 2 mm until the engineer says otherwise"
+    ],
+    "standard": false
+   },
+   {
+    "id": "p6",
+    "name": "Stand",
+    "role": "carries the load",
+    "qty": 1,
+    "needs": [],
+    "shape_class": null,
+    "dims": {
+     "length_mm": 300.0
+    },
+    "sources": {
+     "length_mm": "you"
+    },
+    "assumptions": [
+     "wall thickness 2 mm until the engineer says otherwise"
+    ],
+    "standard": false
+   },
+   {
+    "id": "p7",
+    "name": "M6 bolt",
+    "role": "carries the load",
+    "qty": 1,
+    "needs": [],
+    "shape_class": null,
+    "dims": {
+     "d_mm": 6.0
+    },
+    "sources": {
+     "d_mm": "you"
+    },
+    "assumptions": [
+     "wall thickness 2 mm until the engineer says otherwise"
+    ],
+    "standard": false
+   }
+  ],
+  "interfaces": [
+   {
+    "between": [
+     "p1",
+     "p2"
+    ],
+    "kind": "bolted",
+    "params": {
+     "shaft_d_mm": 20.0
+    },
+    "source": "you",
+    "param_sources": {
+     "shaft_d_mm": "you"
+    },
+    "unsourced": []
+   },
+   {
+    "between": [
+     "p2",
+     "p3"
+    ],
+    "kind": "bolted",
+    "params": {
+     "bolt_d_mm": 8.0
+    },
+    "source": "",
+    "param_sources": {
+     "bolt_d_mm": "unsourced"
+    },
+    "unsourced": [
+     "bolt_d_mm"
+    ]
+   },
+   {
+    "between": [
+     "p4",
+     "p5"
+    ],
+    "kind": "contact",
+    "params": {
+     "shaft_d_mm": 12.0
+    },
+    "source": "you",
+    "param_sources": {
+     "shaft_d_mm": "you"
+    },
+    "unsourced": []
+   },
+   {
+    "between": [
+     "p6",
+     "p7"
+    ],
+    "kind": "bolted",
+    "params": {
+     "d_mm": 6.0
+    },
+    "source": "",
+    "param_sources": {
+     "d_mm": "unsourced"
+    },
+    "unsourced": [
+     "d_mm"
+    ]
+   }
+  ],
+  "frames": [],
+  "sources": {},
+  "questions": [
+   "Confirm bolt_d_mm = 8 mm for p2-p3? It has no source yet (user, standard: <name>, or default: <reason>).",
+   "Confirm d_mm = 6 mm for p6-p7? It has no source yet (user, standard: <name>, or default: <reason>)."
+  ],
+  "unsourced": [
+   {
+    "between": [
+     "p2",
+     "p3"
+    ],
+    "param": "bolt_d_mm",
+    "value": 8.0,
+    "key": "p2-p3.bolt_d_mm"
+   },
+   {
+    "between": [
+     "p6",
+     "p7"
+    ],
+    "param": "d_mm",
+    "value": 6.0,
+    "key": "p6-p7.d_mm"
+   }
+  ]
+ },
+ "parts": [
+  {
+   "id": "p1",
+   "name": "Hub",
+   "qty": 1,
+   "status": "done",
+   "fidelity": "features",
+   "cad": {
+    "feature_tree": [
+     {
+      "type": "sketch",
+      "name": "profile"
+     },
+     {
+      "type": "push",
+      "name": "extrude"
+     }
+    ],
+    "code": "const body = null;"
+   },
+   "error": null,
+   "repaired": false
+  },
+  {
+   "id": "p2",
+   "name": "Shaft",
+   "qty": 1,
+   "status": "done",
+   "fidelity": "features",
+   "cad": {
+    "feature_tree": [
+     {
+      "type": "sketch",
+      "name": "profile"
+     },
+     {
+      "type": "push",
+      "name": "extrude"
+     }
+    ],
+    "code": "const body = null;"
+   },
+   "error": null,
+   "repaired": false
+  },
+  {
+   "id": "p3",
+   "name": "Bearing",
+   "qty": 1,
+   "status": "done",
+   "fidelity": "features",
+   "cad": {
+    "feature_tree": [
+     {
+      "type": "sketch",
+      "name": "profile"
+     },
+     {
+      "type": "push",
+      "name": "extrude"
+     }
+    ],
+    "code": "const body = null;"
+   },
+   "error": null,
+   "repaired": false
+  },
+  {
+   "id": "p4",
+   "name": "Wheel",
+   "qty": 1,
+   "status": "done",
+   "fidelity": "features",
+   "cad": {
+    "feature_tree": [
+     {
+      "type": "sketch",
+      "name": "profile"
+     },
+     {
+      "type": "push",
+      "name": "extrude"
+     }
+    ],
+    "code": "const body = null;"
+   },
+   "error": null,
+   "repaired": false
+  },
+  {
+   "id": "p5",
+   "name": "Axle",
+   "qty": 1,
+   "status": "done",
+   "fidelity": "features",
+   "cad": {
+    "feature_tree": [
+     {
+      "type": "sketch",
+      "name": "profile"
+     },
+     {
+      "type": "push",
+      "name": "extrude"
+     }
+    ],
+    "code": "const body = null;"
+   },
+   "error": null,
+   "repaired": false
+  },
+  {
+   "id": "p6",
+   "name": "Stand",
+   "qty": 1,
+   "status": "done",
+   "fidelity": "features",
+   "cad": {
+    "feature_tree": [
+     {
+      "type": "sketch",
+      "name": "profile"
+     },
+     {
+      "type": "push",
+      "name": "extrude"
+     }
+    ],
+    "code": "const body = null;"
+   },
+   "error": null,
+   "repaired": false
+  },
+  {
+   "id": "p7",
+   "name": "M6 bolt",
+   "qty": 1,
+   "status": "done",
+   "fidelity": "features",
+   "cad": {
+    "feature_tree": [
+     {
+      "type": "sketch",
+      "name": "profile"
+     },
+     {
+      "type": "push",
+      "name": "extrude"
+     }
+    ],
+    "code": "const body = null;"
+   },
+   "error": null,
+   "repaired": false
+  }
+ ],
+ "assembly": {
+  "parts": [
+   {
+    "id": "p1",
+    "name": "Hub",
+    "status": "done",
+    "fidelity": "features",
+    "origin_mm": [
+     0,
+     0,
+     0
+    ],
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "x_axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "y_axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "x_axis_source": "derived"
+   },
+   {
+    "id": "p2",
+    "name": "Shaft",
+    "status": "done",
+    "fidelity": "features",
+    "origin_mm": [
+     0,
+     0,
+     0
+    ],
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "x_axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "y_axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "x_axis_source": "derived"
+   },
+   {
+    "id": "p3",
+    "name": "Bearing",
+    "status": "done",
+    "fidelity": "features",
+    "origin_mm": [
+     0,
+     0,
+     0
+    ],
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "x_axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "y_axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "x_axis_source": "derived"
+   },
+   {
+    "id": "p4",
+    "name": "Wheel",
+    "status": "done",
+    "fidelity": "features",
+    "origin_mm": [
+     0,
+     0,
+     0
+    ],
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "x_axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "y_axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "x_axis_source": "derived"
+   },
+   {
+    "id": "p5",
+    "name": "Axle",
+    "status": "done",
+    "fidelity": "features",
+    "origin_mm": [
+     0,
+     0,
+     0
+    ],
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "x_axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "y_axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "x_axis_source": "derived"
+   },
+   {
+    "id": "p6",
+    "name": "Stand",
+    "status": "done",
+    "fidelity": "features",
+    "origin_mm": [
+     0,
+     0,
+     0
+    ],
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "x_axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "y_axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "x_axis_source": "derived"
+   },
+   {
+    "id": "p7",
+    "name": "M6 bolt",
+    "status": "done",
+    "fidelity": "features",
+    "origin_mm": [
+     0,
+     0,
+     0
+    ],
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "x_axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "y_axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "x_axis_source": "derived"
+   }
+  ],
+  "interfaces": [
+   {
+    "between": [
+     "p1",
+     "p2"
+    ],
+    "kind": "bolted",
+    "params": {
+     "shaft_d_mm": 20.0
+    },
+    "source": "you",
+    "param_sources": {
+     "shaft_d_mm": "you"
+    },
+    "unsourced": []
+   },
+   {
+    "between": [
+     "p2",
+     "p3"
+    ],
+    "kind": "bolted",
+    "params": {
+     "bolt_d_mm": 8.0
+    },
+    "source": "",
+    "param_sources": {
+     "bolt_d_mm": "unsourced"
+    },
+    "unsourced": [
+     "bolt_d_mm"
+    ]
+   },
+   {
+    "between": [
+     "p4",
+     "p5"
+    ],
+    "kind": "contact",
+    "params": {
+     "shaft_d_mm": 12.0
+    },
+    "source": "you",
+    "param_sources": {
+     "shaft_d_mm": "you"
+    },
+    "unsourced": []
+   },
+   {
+    "between": [
+     "p6",
+     "p7"
+    ],
+    "kind": "bolted",
+    "params": {
+     "d_mm": 6.0
+    },
+    "source": "",
+    "param_sources": {
+     "d_mm": "unsourced"
+    },
+    "unsourced": [
+     "d_mm"
+    ]
+   }
+  ],
+  "frames_complete": false,
+  "frame_contract": "a part is placed at origin_mm and turned so its own +Z points along axis and its own +X along x_axis; y_axis = axis x x_axis. x_axis_source says whether the plan chose x_axis or it was derived (derived means the part could have been turned differently about axis)",
+  "not_checked": "kinematics of the assembly, loads between parts, and the assembly as one system: IDRIS checks geometry, interference and each part on its own"
+ },
+ "review": null,
+ "skipped": [],
+ "subassemblies": [
+  {
+   "id": "sa_p1_p2_p3",
+   "name": "Hub + Shaft + Bearing",
+   "parts": [
+    "p1",
+    "p2",
+    "p3"
+   ],
+   "state": "running",
+   "endpoint": "/assembly/job/<id>",
+   "numbers": [
+    {
+     "value": 20.0,
+     "label": "given",
+     "source": "you",
+     "unit": "mm",
+     "k": "shaft_d_mm",
+     "between": [
+      "p1",
+      "p2"
+     ]
+    }
+   ],
+   "fit": "ok",
+   "mismatches": [],
+   "uncompared": [
+    "bolt_d_mm is stated on the interface between p2 and p3 but not on both parts, so that fit was not compared"
+   ],
+   "geometry": {
+    "state": "unavailable",
+    "endpoint": "the CAD kernel in the browser",
+    "reason": "interference and clearance need the built geometry, which runs in IDRIS Studio's browser"
+   },
+   "checked_at": 1796023500.7373009
+  },
+  {
+   "id": "sa_p4_p5",
+   "name": "Wheel + Axle",
+   "parts": [
+    "p4",
+    "p5"
+   ],
+   "state": "running",
+   "endpoint": "/assembly/job/<id>",
+   "numbers": [
+    {
+     "value": 12.0,
+     "label": "given",
+     "source": "you",
+     "unit": "mm",
+     "k": "shaft_d_mm",
+     "between": [
+      "p4",
+      "p5"
+     ]
+    }
+   ],
+   "fit": "ok",
+   "mismatches": [],
+   "uncompared": [],
+   "geometry": {
+    "state": "unavailable",
+    "endpoint": "the CAD kernel in the browser",
+    "reason": "interference and clearance need the built geometry, which runs in IDRIS Studio's browser"
+   },
+   "checked_at": 1796023500.7373087
+  },
+  {
+   "id": "sa_p6_p7",
+   "name": "Stand + M6 bolt",
+   "parts": [
+    "p6",
+    "p7"
+   ],
+   "state": "needs_input",
+   "endpoint": "/assembly/job/<id>",
+   "missing": [
+    "d_mm is stated on the interface between p6 and p7 but not on both parts, so that fit was not compared"
+   ],
+   "fit": null,
+   "uncompared": [
+    "d_mm is stated on the interface between p6 and p7 but not on both parts, so that fit was not compared"
+   ],
+   "geometry": null,
+   "checked_at": 1796023500.7373135
+  }
+ ],
+ "review_gate": false,
+ "events": [
+  {
+   "t": 1796023500.7,
+   "step": "design",
+   "message": "Designing Hub",
+   "part": "p1"
+  },
+  {
+   "t": 1796023500.74,
+   "step": "design",
+   "message": "Hub ready (features)",
+   "part": "p1"
+  },
+  {
+   "t": 1796023500.74,
+   "step": "design",
+   "message": "Designing Shaft",
+   "part": "p2"
+  },
+  {
+   "t": 1796023500.74,
+   "step": "design",
+   "message": "Shaft ready (features)",
+   "part": "p2"
+  },
+  {
+   "t": 1796023500.74,
+   "step": "design",
+   "message": "Designing Bearing",
+   "part": "p3"
+  },
+  {
+   "t": 1796023500.74,
+   "step": "design",
+   "message": "Bearing ready (features)",
+   "part": "p3"
+  },
+  {
+   "t": 1796023500.74,
+   "step": "subassembly",
+   "message": "Sub-assembly Hub + Shaft + Bearing: fit ok"
+  },
+  {
+   "t": 1796023500.74,
+   "step": "design",
+   "message": "Designing Wheel",
+   "part": "p4"
+  },
+  {
+   "t": 1796023500.74,
+   "step": "design",
+   "message": "Wheel ready (features)",
+   "part": "p4"
+  },
+  {
+   "t": 1796023500.74,
+   "step": "subassembly",
+   "message": "Sub-assembly Hub + Shaft + Bearing: fit ok"
+  },
+  {
+   "t": 1796023500.74,
+   "step": "design",
+   "message": "Designing Axle",
+   "part": "p5"
+  },
+  {
+   "t": 1796023500.74,
+   "step": "design",
+   "message": "Axle ready (features)",
+   "part": "p5"
+  },
+  {
+   "t": 1796023500.74,
+   "step": "subassembly",
+   "message": "Sub-assembly Hub + Shaft + Bearing: fit ok"
+  },
+  {
+   "t": 1796023500.74,
+   "step": "subassembly",
+   "message": "Sub-assembly Wheel + Axle: fit ok"
+  },
+  {
+   "t": 1796023500.74,
+   "step": "design",
+   "message": "Designing Stand",
+   "part": "p6"
+  },
+  {
+   "t": 1796023500.74,
+   "step": "design",
+   "message": "Stand ready (features)",
+   "part": "p6"
+  },
+  {
+   "t": 1796023500.74,
+   "step": "subassembly",
+   "message": "Sub-assembly Hub + Shaft + Bearing: fit ok"
+  },
+  {
+   "t": 1796023500.74,
+   "step": "subassembly",
+   "message": "Sub-assembly Wheel + Axle: fit ok"
+  },
+  {
+   "t": 1796023500.74,
+   "step": "design",
+   "message": "Designing M6 bolt",
+   "part": "p7"
+  },
+  {
+   "t": 1796023500.74,
+   "step": "design",
+   "message": "M6 bolt ready (features)",
+   "part": "p7"
+  },
+  {
+   "t": 1796023500.74,
+   "step": "subassembly",
+   "message": "Sub-assembly Hub + Shaft + Bearing: fit ok"
+  },
+  {
+   "t": 1796023500.74,
+   "step": "subassembly",
+   "message": "Sub-assembly Wheel + Axle: fit ok"
+  }
+ ],
+ "elapsed_s": 0.0,
+ "eta_s": 0.0,
+ "seconds_per_part": 0.1,
+ "not_checked": [
+  "kinematics of the assembly, loads between parts, and the assembly as one system: IDRIS checks geometry, interference and each part on its own"
+ ],
+ "rule": "big_assembly",
+ "rule_parts": 7,
+ "stages": [
+  {
+   "stage": "brief",
+   "state": "done"
+  },
+  {
+   "stage": "references",
+   "state": "not_run"
+  },
+  {
+   "stage": "assembly_plan",
+   "state": "done"
+  },
+  {
+   "stage": "part_design",
+   "state": "done"
+  },
+  {
+   "stage": "joining_manufacturing",
+   "state": "done"
+  },
+  {
+   "stage": "subassembly_review",
+   "state": "done"
+  },
+  {
+   "stage": "simulation",
+   "state": "not_run"
+  },
+  {
+   "stage": "dfm",
+   "state": "not_run"
+  },
+  {
+   "stage": "outputs",
+   "state": "done"
+  }
+ ],
+ "stage": "outputs",
+ "variants_per_part": 3,
+ "variant_roles": [
+  "recommended",
+  "alternative",
+  "alternative"
+ ],
+ "needs_approval": [
+  "assembly_plan",
+  "subassembly_review"
+ ],
+ "progress": {
+  "parts_total": 7,
+  "parts_done": 7,
+  "current_part": null,
+  "text": "part 7 of 7"
+ },
+ "paused": false,
+ "stored": 7,
+ "error": null,
+ "stopped": null
+}
