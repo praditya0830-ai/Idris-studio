@@ -17,6 +17,11 @@ jobs:
     name: Studio browser specs (Playwright)
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    env:
+      BASE: http://127.0.0.1:3000/index.html
+      BASE_URL: http://127.0.0.1:3000
+      FEED_BASE_URL: http://127.0.0.1:3001
+      PW: /tmp/pw2/node_modules/playwright/index.mjs
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -28,6 +33,13 @@ jobs:
           npm init -y >/dev/null 2>&1 || true
           npm i --no-save playwright@1.48.2
           npx playwright install --with-deps chromium
+          # the older specs import Playwright from /tmp/pw and /tmp/pw2 by absolute path; link both at the one installed copy
+          mkdir -p /tmp/pw/node_modules /tmp/pw2/node_modules
+          for d in /tmp/pw /tmp/pw2; do
+            ln -sfn "$PWD/node_modules/playwright" "$d/node_modules/playwright"
+            ln -sfn "$PWD/node_modules/playwright-core" "$d/node_modules/playwright-core"
+          done
+          ls -l /tmp/pw2/node_modules
 
       - name: Serve the Studio and the feed fixture
         run: |
@@ -40,11 +52,6 @@ jobs:
           echo "both servers answer"
 
       - name: Run every spec
-        env:
-          BASE: http://127.0.0.1:3000/index.html
-          BASE_URL: http://127.0.0.1:3000
-          FEED_BASE_URL: http://127.0.0.1:3001
-          PW: ${{ github.workspace }}/node_modules/playwright/index.mjs
         run: node tests/run-specs.mjs
 
       - name: Upload the screenshots and the evidence

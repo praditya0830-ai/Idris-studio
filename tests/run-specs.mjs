@@ -17,7 +17,9 @@ import { fileURLToPath } from 'node:url';
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const DIR = fileURLToPath(new URL('./', import.meta.url));
 const only = process.argv.slice(2);
-let files = readdirSync(DIR).filter((f) => f.endsWith('.spec.mjs')).sort();
+/* toolbar.audit clicks every tool in two states and runs for minutes; it is an audit, not a gate, so it runs
+ * only when it is named on the command line */
+let files = readdirSync(DIR).filter((f) => f.endsWith('.spec.mjs') && !f.startsWith('toolbar.audit')).sort();
 if (only.length) files = files.filter((f) => only.some((o) => f.includes(o)));
 if (!files.length) { console.log('no spec matched'); process.exit(1); }
 

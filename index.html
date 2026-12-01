@@ -13493,7 +13493,7 @@ async function pollJob(job) {
       const rows = Array.isArray(ev.d.events) ? ev.d.events : [];
       if (rows.length) { job.activity.push(...rows); job.lastEventAt = Date.now(); }
       if (ev.d.next_after != null) job.nextAfter = +ev.d.next_after || job.nextAfter;
-      job.activity = job.activity.slice(-400);
+      job.activity = (job.activity || []).slice(-400);
     }
     job.events = Array.isArray(b.events) ? b.events : job.events; job.stage = b.stage || job.stage; job.elapsed = b.elapsed_s;
     /* the job's own stage table: 6 stages for a part (design_rules.PART_STAGES); the bar is drawn from it */
@@ -13943,7 +13943,7 @@ async function jobFinish(job) {
 { const jid = qs.get('job') || qs.get('job_id');
   if (jid) setTimeout(() => {
     if (designJob) return;
-    designJob = { status: 'running', message: L('Opening job ', 'Membuka job ') + jid, events: [], round: 0,
+    designJob = { status: 'running', message: L('Opening job ', 'Membuka job ') + jid, events: [], activity: [], nextAfter: 0, lastEventAt: Date.now(), round: 0, queue: [],
       id: jid, t0: Date.now(), ghost: null };
     renderJob(); pollJob(designJob);
   }, 500); }
@@ -14094,7 +14094,7 @@ let lastChatMeta = null;
 let chatResetNote = null;
 { const ca = chatAI; chatAI = async function (text) { const wb = waitBoxShow(L('IDRIS is writing the design…', 'IDRIS sedang menulis desain…')); const r = await ca.apply(this, arguments); if (wb) wb.stop(); const m = lastChatMeta; lastChatMeta = null;
     const last = [...document.querySelectorAll('#chat .msg.ai .ai-body')].pop();
-    if (m && m.job && m.job.id && !(designJob && designJob.status === 'running')) { designJob = { status: 'running', message: text, events: [], round: 0, id: m.job.id, estimate: m.job.estimate, stages: m.stages || undefined, rule: m.rule || 'part', t0: Date.now() }; renderJob(); pollJob(designJob); }
+    if (m && m.job && m.job.id && !(designJob && designJob.status === 'running')) { designJob = { status: 'running', message: text, events: [], activity: [], nextAfter: 0, lastEventAt: Date.now(), round: 0, queue: [], id: m.job.id, estimate: m.job.estimate, stages: m.stages || undefined, rule: m.rule || 'part', t0: Date.now() }; renderJob(); pollJob(designJob); }
     /* the solver says the sentence is a new product: drop the old brief and the pending sizes, and say so */
     if (m && m.context_reset) { procReset(1); clearDesignContext(m.context_reset); }
     /* a badge only when a model exists: "Full design" on a question would be a claim about nothing */
