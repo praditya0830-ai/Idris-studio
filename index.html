@@ -1009,6 +1009,16 @@ body.focus:not(.focus-tree) .edge-l,body.focus:not(.focus-chat) .edge-r{display:
 .job-tl li.run{color:var(--accent);border-color:var(--accent);background:var(--accent-bg)} .job-tl li.warn{color:var(--warn);border-color:var(--warn);background:var(--warn-bg)}
 .job-now{margin:0;font-weight:600;color:var(--accent)}
 .job-ev{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px} .job-ev li{display:flex;gap:6px;align-items:flex-start} .job-ev em{color:var(--text);font-style:normal} .job-ev small{color:var(--dim)}
+/* v0.45 Bagian 5: a live feed, a real timer, a queue and a Stop that keeps the work */
+.job-panel > *{flex:0 0 auto} /* the panel scrolls as a whole; a list with overflow must not shrink to nothing */
+.job-timer{margin:0;font-size:11.5px;color:var(--dim)} .job-timer b{color:var(--text)} .job-idle{margin:0;font-size:11.5px;color:var(--warn)}
+.bc-vars{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:3px 6px;font:inherit;font-size:12.5px}
+.job-feed{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;max-height:200px;overflow:auto}
+.job-feed li{display:flex;gap:6px;align-items:flex-start;line-height:1.35} .jf-ic{flex:0 0 16px;text-align:center}
+.jf b{font-weight:600} .jf small{color:var(--dim);display:block;white-space:pre-wrap}
+.jf-thinking b{color:var(--accent)} .jf-thinking details summary{cursor:pointer}
+.jf-error b{color:var(--bad)} .jf-heartbeat{opacity:.55;font-size:11px}
+.job-reason summary{cursor:pointer;color:var(--dim);font-size:11.5px}
 .cdot.muted{background:var(--line2)}
 /* A (review item A): the design job's variants, each with its own isometric thumbnail rendered from the same kernel */
 .jv{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line);padding-top:8px}
@@ -6415,6 +6425,11 @@ attWrap.addEventListener('drop', (e) => { const dt = e.dataTransfer; if (dt && d
 async function send() {
   const t = inp.value, atts = attTake();
   if (!t.trim() && !atts.length) return;
+  /* rule 9: while a job runs, a typed message waits in line and goes out when the job ends, not as a second job */
+  if (designJob && designJob.status === 'running' && !atts.length) {
+    if (!designJob.queue) designJob.queue = [];
+    designJob.queue.push(t.trim()); inp.value = ''; inp.style.height = 'auto'; renderJob(); return;
+  }
   inp.value = ''; inp.style.height = 'auto';
   attDraw();
   if (atts.length) await Promise.all(atts.map((a) => a.ready));
@@ -13210,6 +13225,8 @@ const PMAT_SRC = { cast_iron: 'EN 1561 GJL-250: 7.20 g/cm³', aluminium: 'ASM Ha
  * concept_count. "Remember my choice" sends the count with every message, so the solver stops asking.
  * Typed commands: "use 5 concepts" (remember), "ask me each time" (forget). */
 const CONC_OPTS = [3, 5, 7, 10];
+/* rule "build first, ask while it runs": the brief starts a job with 5 variants; this chip changes it */
+let briefVars = 5;
 let conceptNext = null, conceptAsk = null;
 const conceptSaved = () => { try { const n = +localStorage.getItem('idris-concepts'); return CONC_OPTS.includes(n) ? n : null; } catch (e) { return null; } };
 const conceptSave = (n) => { try { if (n) localStorage.setItem('idris-concepts', String(n)); else localStorage.removeItem('idris-concepts'); } catch (e) { /* in-memory only */ } };
@@ -13301,12 +13318,15 @@ function renderBriefCard() {
   if (feats.length) body.append(h('div', { class: 'bc-f' }, h('b', null, L('Added', 'Ditambahkan')), ...feats.map((t) => h('span', { class: 'bc-tag' }, t))));
   el.append(body);
   if (b.ready) {
-    const st = briefStart(b, 3), go = h('div', { class: 'bc-go' });
+    const st = briefStart(b, briefVars), go = h('div', { class: 'bc-go' });
     if (st.kind === 'assembly') go.append(h('button', { class: 'chip primary', onclick: () => { briefHide(); handleText(st.text); } }, st.text));
     else {
-      go.append(h('span', { class: 'bc-k' }, L('Concepts', 'Konsep')));
-      [3, 5, 7, 10].forEach((n) => go.append(h('button', { class: 'chip', title: L(`${n} concepts`, `${n} konsep`), onclick: () => { conceptNext = n; briefHide(); handleText(st.text); } }, String(n))));
-      go.append(h('button', { class: 'chip primary', onclick: () => { briefHide(); handleText(st.text); } }, st.text));
+      /* one small chip instead of four buttons that hold the start; it can change until the job reaches Variants */
+      const vars = h('select', { id: 'briefVars', class: 'bc-vars', 'aria-label': L('Variants', 'Varian') },
+        CONC_OPTS.map((n) => h('option', { value: n, selected: n === briefVars }, L(`${n} variants`, `${n} varian`))));
+      vars.addEventListener('change', () => { briefVars = +vars.value || 5; });
+      go.append(h('span', { class: 'bc-k' }, L('Variants', 'Varian')), vars,
+        h('button', { class: 'chip primary', onclick: () => { conceptNext = briefVars; briefHide(); handleText(st.text); } }, st.text));
     }
     el.append(go);
   }
@@ -13422,9 +13442,10 @@ function stepCode(code) {
 }
 async function startDesignJob(message, ctx) {
   if (designJob && designJob.status === 'running') return say(para(L('A design job is already running. Wait for it, or stop it first.', 'Job desain sedang berjalan. Tunggu, atau hentikan dulu.'), 'm'));
-  designJob = { status: 'running', message, events: [], round: 0, steps: [], stage: L('Sending to the solver', 'Mengirim ke solver'), t0: Date.now(), ghost: null };
+  designJob = { status: 'running', message, events: [], activity: [], nextAfter: 0, lastEventAt: Date.now(), round: 0, steps: [], stage: L('Sending to the solver', 'Mengirim ke solver'), t0: Date.now(), ghost: null, queue: [] };
+  const inp0 = $('#inp'); if (inp0) inp0.placeholder = L('Type a follow-up; it is queued and sent when the job finishes…', 'Tulis lanjutan; masuk antrean dan dikirim setelah job selesai…');
   renderJob();
-  let res; try { res = await apiJSON('/design/job', { message, context: ctx || undefined, reply_language: 'en' }, 30000); } catch (e) { res = { status: 0, d: null, err: e.name === 'AbortError' ? 'timed out' : 'unreachable' }; }
+  let res; try { res = await apiJSON('/design/job', { message, context: ctx || undefined, reply_language: 'en', concept_count: Number(briefVars) || 5 }, 30000); } catch (e) { res = { status: 0, d: null, err: e.name === 'AbortError' ? 'timed out' : 'unreachable' }; }
   const d = res.d || {};
   if (!res.ok || !d.job_id) {
     designJob.status = 'failed'; designJob.error = budgetHit(res.status, d) ? String(d.error || d.answer || 'Daily AI budget reached') + L(' Try again later.', ' Coba lagi nanti.')
@@ -13437,9 +13458,19 @@ async function pollJob(job) {
   let misses = 0;
   while (designJob === job && job.status === 'running') {
     await new Promise((r) => setTimeout(r, 2000)); if (designJob !== job) return;
-    let res; try { res = await apiJSON('/design/job/' + encodeURIComponent(job.id), undefined, 20000); } catch (e) { if (++misses > 15) { job.status = 'failed'; job.error = L('The solver stopped answering.', 'Solver berhenti menjawab.'); } renderJob(); continue; }
+    let res, ev; try {
+      [res, ev] = await Promise.all([
+        apiJSON('/design/job/' + encodeURIComponent(job.id), undefined, 20000),
+        apiJSON('/design/job/' + encodeURIComponent(job.id) + '/events?after=' + (job.nextAfter || 0), undefined, 20000).catch(() => null)]);
+    } catch (e) { if (++misses > 15) { job.status = 'failed'; job.error = L('The solver stopped answering.', 'Solver berhenti menjawab.'); } renderJob(); continue; }
     misses = 0; const b = res.d || {};
     if (res.status === 404) { job.status = 'failed'; job.error = L('The solver no longer knows this job (it may have restarted).', 'Solver tidak lagi mengenal job ini (mungkin server restart).'); break; }
+    if (ev && ev.ok && ev.d) {
+      const rows = Array.isArray(ev.d.events) ? ev.d.events : [];
+      if (rows.length) { job.activity.push(...rows); job.lastEventAt = Date.now(); }
+      if (ev.d.next_after != null) job.nextAfter = +ev.d.next_after || job.nextAfter;
+      job.activity = job.activity.slice(-400);
+    }
     job.events = Array.isArray(b.events) ? b.events : job.events; job.stage = b.stage || job.stage; job.elapsed = b.elapsed_s;
     /* the job's own stage table: 6 stages for a part (design_rules.PART_STAGES); the bar is drawn from it */
     job.stages = Array.isArray(b.stages) ? b.stages : job.stages; job.rule = b.rule || job.rule;
@@ -13448,11 +13479,15 @@ async function pollJob(job) {
     if (rc && rc.code && (!job.cad || rc.code !== job.cad.code)) { job.ghost = job.mesh || null; job.cad = rc; job.built = null; }
     if (b.waiting_for && b.waiting_round != null && job.busyRound !== `${b.waiting_round}:${b.waiting_for}` && !job.feeding) { job.waiting = { need: b.waiting_for, round: +b.waiting_round, how: b.how_to_continue || '' }; jobFeedback(job); }
     else if (!b.waiting_for) job.waiting = null;
-    if (b.status === 'done') { job.status = 'done'; job.result = b.result || {}; await jobFinish(job); }
+    if (b.result && typeof b.result === 'object') job.result = b.result;
+    if (b.stopped || (b.result && b.result.stopped)) { job.status = 'stopped'; job.stopping = false; }
+    else if (b.status === 'done') { job.status = 'done'; job.result = b.result || {}; await jobFinish(job); }
     else if (b.status === 'failed') { job.status = 'failed'; job.error = String(b.error || L('the job failed', 'job gagal')); }
     renderJob();
   }
+  const inp1 = $('#inp'); if (inp1) inp1.placeholder = L('Describe the part…', 'Ceritakan part-nya…');
   renderJob();
+  if (designJob === job && job.status !== 'running') flushQueue();
 }
 /* ---- rule 5: a variant that carries a feature tree is built from that tree, one feature at a time, exactly as a
  * single part is built; the frames are the kernel's own result for the prefix of the tree, nothing is animated after
@@ -13737,6 +13772,42 @@ const jobMeta = (o) => ({ fidelity: o.fidelity || null, validated: o.validated =
   /* v0.43 design ladder: which rung produced this, the failure report, and the sizes with their sources */
   rung: o.rung || null, design_report: o.design_report && typeof o.design_report === 'object' ? o.design_report : null,
   numbers: Array.isArray(o.numbers) ? o.numbers.filter((n) => n && typeof n === 'object') : [], has_preview: !!o.preview_cad });
+/* ---- v0.45 Bagian 5: the solver's own activity rows, drawn as they arrive (GET /design/job/<id>/events) */
+const JF_ICON = { search: '\u2315', read: '\u{1F4D6}', read_doc: '\u{1F4D6}', solver: '\u{1F9EE}', recipe: '\u270F', recipe_step: '\u270F',
+  build: '\u{1F9F1}', check: '\u2714', note: '\u2022', thinking: '\u{1F4AD}', error: '\u26A0', preview: '\u25A2', heartbeat: '\u00B7',
+  measure: '\u{1F4CF}', dfm: '\u2699', select: '\u2192' };
+function jfTime(t) { const v = Math.max(0, Math.round(+t || 0)); return v < 60 ? `${v}s` : `${Math.floor(v / 60)}m ${String(v % 60).padStart(2, '0')}s`; }
+/* the rows are the solver's; this draws them and never adds a step of its own */
+function jobFeed(job) {
+  const rows = (job.activity || []).slice(-60);
+  const ul = h('ul', { class: 'job-feed', id: 'jobFeed', 'aria-live': 'polite' });
+  rows.forEach((e) => {
+    const kind = String(e.kind || 'note'), t = e.t != null ? jfTime(e.t) : '';
+    const title = String(e.title || e.step || e.stage || ''), body = e.detail ? String(e.detail) : '';
+    const li = h('li', { class: 'jf jf-' + kind });
+    li.append(h('span', { class: 'jf-ic', 'aria-hidden': 'true' }, JF_ICON[kind] || '\u2022'));
+    if (kind === 'thinking') {
+      /* rule 9: the summary is shown closed; the whole thinking opens on click, and nothing is invented here */
+      li.append(h('details', null, h('summary', null, h('b', null, title || L('Thinking', 'Berpikir')), h('small', null, ' ' + t)),
+        h('small', null, body || L('no summary was sent for this step', 'tidak ada ringkasan untuk langkah ini'))));
+    } else li.append(h('div', null, h('b', null, title), h('small', null, body + (t ? ` \u00B7 ${t}` : ''))));
+    ul.append(li);
+  });
+  return ul;
+}
+/* messages typed while the job runs go out in order, one after the other, once it ends */
+function flushQueue() {
+  const job = designJob; if (!job || !job.queue || !job.queue.length) return;
+  const q = job.queue.slice(); job.queue = []; renderJob();
+  q.reduce((p, text) => p.then(() => new Promise((done) => { handleText(text); setTimeout(done, 1200); })), Promise.resolve());
+}
+async function jobStop(job) {
+  if (!job || job.stopping) return;
+  job.stopping = true; job.note = L('Stopping at the next safe point; the variants already made are kept.', 'Berhenti di titik aman berikutnya; varian yang sudah jadi tetap ada.'); renderJob();
+  let res; try { res = await apiJSON(`/design/job/${encodeURIComponent(job.id)}/stop`, {}, 20000); } catch (e) { res = { status: 0, d: null }; }
+  if (!res.ok) { job.stopping = false; job.note = L(`Stop was not accepted (HTTP ${res.status}); the job is still running.`, `Stop tidak diterima (HTTP ${res.status}); job masih berjalan.`); }
+  renderJob();
+}
 const statusDot = (s) => s === 'pass' ? 'ok' : s === 'fail' ? 'bad' : s === 'running' || s === 'waiting' ? 'run' : s === 'warn' ? 'warn' : 'muted';
 function renderJob() {
   const vp = $('#viewport'); let box = $('#jobPanel'); const job = designJob;
@@ -13754,17 +13825,35 @@ function estText(est) {
 }
 
   box.innerHTML = '';
+  const stopBtn = job.status === 'running'
+    ? h('button', { class: 'chip', id: 'jobStop', onclick: () => jobStop(job) }, job.stopping ? L('Stopping…', 'Berhenti…') : L('Stop', 'Stop'))
+    : h('button', { class: 'chip', onclick: () => { designJob = null; renderJob(); } }, L('Close', 'Tutup'));
   const head = h('div', { class: 'job-h' }, h('b', null, job.status === 'running' ? L('IDRIS is designing', 'IDRIS sedang mendesain') : job.status === 'done' ? L('Design job finished', 'Job desain selesai') : L('Design job stopped', 'Job desain berhenti')),
     h('span', null, [job.round ? L(`round ${job.round}`, `ronde ${job.round}`) : '', job.elapsed != null ? `${f(job.elapsed, 0)} s` : '', job.estimate && job.status === 'running' ? estText(job.estimate) : ''].filter(Boolean).join(' · ')),
-    h('button', { class: 'chip', onclick: () => { if (job.status === 'running') { job.status = 'failed'; job.error = L('Stopped watching (the job may still run on the server).', 'Berhenti memantau (job mungkin masih jalan di server).'); } else { designJob = null; } renderJob(); } }, job.status === 'running' ? L('Stop watching', 'Berhenti pantau') : L('Close', 'Tutup')));
+    stopBtn);
   box.append(head);
+  /* the timer counts the seconds since the job started; it never guesses how long thinking takes */
+  if (job.status === 'running') {
+    const secs = job.elapsed != null ? job.elapsed : Math.round((Date.now() - (job.t0 || Date.now())) / 1000);
+    box.append(h('p', { class: 'job-timer', id: 'jobTimer' }, L('Working for ', 'Berjalan '), h('b', null, jfTime(secs))));
+    const idle = Math.round((Date.now() - (job.lastEventAt || job.t0 || Date.now())) / 1000);
+    if (idle >= 60) box.append(h('p', { class: 'job-idle', id: 'jobIdle' }, L(`Still thinking — last activity ${jfTime(idle)} ago`, `Masih berpikir — aktivitas terakhir ${jfTime(idle)} lalu`)));
+  }
+  /* the feed is the solver's own rows, in order; a finished job keeps them behind "See reasoning" */
+  if (job.status === 'running') box.append(jobFeed(job));
+  else if ((job.activity || []).length) {
+    const n = job.activity.filter((e) => e.kind !== 'heartbeat').length;
+    const mins = Math.max(1, Math.round(((job.elapsed || (Date.now() - (job.t0 || Date.now())) / 1000) / 60)));
+    box.append(h('details', { class: 'job-reason' }, h('summary', null, L(`See reasoning (${n} steps, ${mins} min)`, `Lihat penalaran (${n} langkah, ${mins} menit)`)), jobFeed(job)));
+  }
+  if (job.stopping) box.append(h('p', { class: 'job-timer' }, L('Stopping at the next safe point…', 'Berhenti di titik aman berikutnya…')));
   /* one bar for the whole flow, above the chat: the job's own stages, not a second timeline here */
   try { procSetJob(job, 'part'); } catch (e) { /* UI only */ }
   if (job.stepNow) box.append(h('p', { class: 'job-now' }, job.stepNow + '…'));
   else if (job.waiting) box.append(h('p', { class: 'job-now' }, job.waiting.need === 'fea' ? L('Running Part Stress for the job…', 'Menjalankan Part Stress untuk job…') : L('Building and measuring this round in the kernel…', 'Membangun dan mengukur ronde ini di kernel…')));
   if (job.note) box.append(h('div', { class: 'warnbox' }, job.note));
   if (job.error) box.append(h('div', { class: 'warnbox bad' }, job.error));
-  const ev = job.events.slice(-6).reverse();
+  const ev = (job.activity && job.activity.length) ? [] : job.events.slice(-6).reverse();
   if (ev.length) box.append(h('ul', { class: 'job-ev' }, ev.map((e) => h('li', null, h('span', { class: 'cdot ' + statusDot(e.status), 'aria-hidden': 'true' }),
     h('div', null, h('b', null, `${e.step || e.stage || '—'}${e.round ? ' · R' + e.round : ''}`), h('span', null, ` ${e.message || ''}`),
       e.numbers && Object.keys(e.numbers).length ? h('em', null, ' ' + Object.entries(e.numbers).filter(([, v]) => v != null && typeof v !== 'object').map(([k, v]) => `${k} ${typeof v === 'number' ? String(+v.toFixed(3)) : v}`).join(', ')) : null,
@@ -13773,6 +13862,7 @@ function estText(est) {
     if (Array.isArray(r.concepts) && r.concepts.length) { box.append(jobVariantsBox(job)); jobThumbs(job); }
     box.append(trustBox(r.label, Array.isArray(r.checks) ? r.checks : [], jobMeta(r).not_checked));
   }
+  if (job.queue && job.queue.length) box.append(h('div', { class: 'warnbox' }, L(`${job.queue.length} message(s) queued: `, `${job.queue.length} pesan dalam antrean: `) + job.queue.join(' \u00B7 ')));
 }
 function trustBox(label, checks, notChecked) {
   const lab = String(label || ''), cls = /^validated$/i.test(lab) ? 'ok' : /geometry/i.test(lab) ? 'warn' : 'bad';
@@ -18273,6 +18363,9 @@ window.__idris = { state, parseText, viewer, frameFit, chat: (t) => chatAI(t), p
   /* read-only: the design-flow bar, so a spec checks the stages the job really sent */
   proc: () => ({ kind: procState.kind, rule: procState.rule, open: procState.open,
     rows: procRows().map((r) => `${r.stage}:${r.state}`) }),
+  /* the design job the panel is showing, and a way to start one from a spec or the console */
+  design: { job: () => designJob, start: (m, n) => startDesignJob(m, null, n), render: () => renderJob(), stop: () => jobStop(designJob),
+    queue: (t) => { if (designJob) { (designJob.queue = designJob.queue || []).push(t); renderJob(); } } },
   /* read-only: the loaded kernel, so a spec or a console can inspect what the wrapper exposes */
   kernel: () => kernel(),
   /* read-only: what the ribbon shows for every tool, so a spec can check a tool is really active */
