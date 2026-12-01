@@ -1,0 +1,64 @@
+# The Studio's browser tests (review of 1 Dec 2026, problem 4).
+#
+# Every tests/*.spec.mjs runs on a real Chromium against a static copy of the Studio, so a spec can no longer be
+# "written but never run": the run is the evidence. The two servers are the Studio with its kernel/ files on 3000
+# and the feed fixture (tests/feed-mock-server.py), which serves the same page and replays
+# tests/fixtures/design-job-events.json, on 3001. Every screenshot a spec writes lands in docs/ and is uploaded.
+name: studio-tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  studio:
+    name: Studio browser specs (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Playwright and Chromium
+        run: |
+          npm init -y >/dev/null 2>&1 || true
+          npm i --no-save playwright@1.48.2
+          npx playwright install --with-deps chromium
+
+      - name: Serve the Studio and the feed fixture
+        run: |
+          python3 -m http.server 3000 --bind 127.0.0.1 >/tmp/studio-server.log 2>&1 &
+          python3 tests/feed-mock-server.py 3001 >/tmp/feed-server.log 2>&1 &
+          for i in $(seq 1 40); do
+            curl -fsS http://127.0.0.1:3000/index.html >/dev/null && curl -fsS http://127.0.0.1:3001/index.html >/dev/null && break || sleep 1
+          done
+          curl -fsS http://127.0.0.1:3000/index.html >/dev/null
+          echo "both servers answer"
+
+      - name: Run every spec
+        env:
+          BASE: http://127.0.0.1:3000/index.html
+          BASE_URL: http://127.0.0.1:3000
+          FEED_BASE_URL: http://127.0.0.1:3001
+          PW: ${{ github.workspace }}/node_modules/playwright/index.mjs
+        run: node tests/run-specs.mjs
+
+      - name: Upload the screenshots and the evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-screenshots
+          path: |
+            docs/*.png
+            docs/*.txt
+          if-no-files-found: warn
+
+      - name: Say it plainly when the Studio specs did not run
+        if: failure()
+        run: |
+          echo "A Studio browser spec failed: the preview grid, the build-on-click path, the brief that no longer gates, or an earlier spec must be fixed before this PR is merged."
+          tail -40 /tmp/studio-server.log /tmp/feed-server.log || true

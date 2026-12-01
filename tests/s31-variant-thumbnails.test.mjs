@@ -105,5 +105,5 @@ test('the job panel lists the variants, shows the basis, and opens one through /
   assert.match(html, /return jobBuildTree\(job, cad\)/, 'jobBuild sends a tree variant to the tree builder');
   assert.match(html, /did not build: /, 'a failed variant says why');
   assert.match(html, /badge bad' \}, L\('failed', 'gagal'\)/, 'a failed variant carries a badge');
-  assert.match(html, /built by: \$\{info\.rung\}/, 'each variant shows the rung it was built on');
+  assert.match(html, /built: \$\{info\.rung\}/, 'each variant shows the rung it was built on');
 });

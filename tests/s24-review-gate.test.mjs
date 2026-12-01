@@ -117,7 +117,7 @@ check('the panel shows rung, numbers with sources, assumptions and failure, and 
   for (const s of ['arg-badge', 'arg-nums', 'arg-asm', 'arg-fail', 'asmApproveWhy', 'asmExpired', 'asmRestart'])
     ok(html.includes(s), `the panel is missing ${s}`);
   // S29: a paused job (rule C) is not assembling either, so the pause joins running and the review gate
-  ok(/a\.status !== 'running' && a\.status !== 'paused' && a\.status !== 'awaiting_review'\) box\.append\(h\('div', \{ class: 'gen-var' \}/.test(html), 'the old Assemble row must not duplicate the review gate');
+  ok(/a\.status !== 'running' && a\.status !== 'paused' && a\.status !== 'awaiting_review'[\s\S]{0,120}class: 'gen-var'/.test(html), 'the old Assemble row must not duplicate the review gate');
 });
 
 console.log(`\n${pass} passed, ${fails.length} failed`);

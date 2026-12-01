@@ -1030,6 +1030,14 @@ body.focus:not(.focus-tree) .edge-l,body.focus:not(.focus-chat) .edge-r{display:
 .jv-thumb{width:100%;height:100%;object-fit:contain;display:none} .jv-thumb.on{display:block}
 .jv-pic.pending::after{content:'…';color:var(--dim);font-size:18px} .jv-pic .badge{position:absolute;font-size:10px;padding:2px 5px}
 .jv-txt{display:flex;flex-direction:column;gap:2px;min-width:0} .jv-txt b{font-weight:600} .jv-txt small{color:var(--muted)} .jv-txt small.bad{color:var(--bad)}
+/* rule 10: a preview is a picture and an estimate, never a built part. The card is clickable to build it. */
+.jv-row.prev{border-style:dashed} .jv-row.prev:hover{border-color:var(--muted)}
+.jv-badge{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;padding:1px 6px;border-radius:99px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.jv-badge.prev{border-color:var(--muted);color:var(--text);background:var(--accent-bg)} .jv-badge.ok{border-color:var(--muted);color:var(--text)} .jv-badge.bad{border-color:var(--bad);color:var(--bad)}
+.jv-score{color:var(--muted);font-size:11px} .jv-svgimg{width:100%;height:100%;object-fit:contain;display:block}
+.jv-building{color:var(--text);font-size:11.5px}
+.jf-link{cursor:pointer} .jf-link:hover b{text-decoration:underline} .jf-nolink{opacity:.9}
+.pft li.hl{box-shadow:0 0 0 2px var(--muted) inset;border-radius:7px;background:var(--accent-bg)}
 .jv-feat{border-top:1px dashed var(--line);padding-top:6px} .jv-feat ol{margin:4px 0 0 16px;padding:0;color:var(--muted)} .jv-feat small{color:var(--muted)}
 .jv-rung{font-size:10.5px;color:var(--muted);text-transform:lowercase;letter-spacing:.02em}
 .jb{display:flex;flex-direction:column;gap:6px;border-top:1px dashed var(--line);padding-top:6px}
@@ -13271,7 +13279,7 @@ function briefOpen(b) { return (!b || !Array.isArray(b.open) ? [] : b.open).map(
 /** what the Start button sends: the start words plus the concept count the engineer picked */
 function briefStart(b, n) {
   const kind = b && b.kind === 'assembly' ? 'assembly' : 'part';
-  return { kind, text: kind === 'assembly' ? L('Plan the assembly', 'Rencanakan rakitan') : L('Start design', 'Mulai desain'), concepts: kind === 'part' ? (Number(n) || 3) : null };
+  return { kind, text: kind === 'assembly' ? L('Plan the assembly', 'Rencanakan rakitan') : L('Start design', 'Mulai desain'), concepts: kind === 'part' ? (Number(n) || 5) : null };
 }
 /* ---- end brief helpers */
 
@@ -13296,6 +13304,19 @@ function editBriefField(k, cell) {
   inp.addEventListener('blur', () => done(true));
 }
 let briefLearn = null;
+/* rule A: a part brief is a summary, never a gate. When the solver has a ready part brief, Studio starts the design
+ * itself (once per brief), so the engineer does not have to press anything to see the job run. */
+let briefAuto = null;
+function autoStartBrief(b) {
+  if (!b || !b.ready || b.kind === 'assembly') return;
+  const key = JSON.stringify([b.object, b.key_sizes, b.loads, b.material]);
+  if (briefAuto === key) return;
+  briefAuto = key;
+  setTimeout(() => {
+    if (designJob && designJob.status === 'running') return;
+    conceptNext = briefVars; briefHide(); handleText(L('Start design', 'Mulai desain'));
+  }, 900);
+}
 function renderBriefCard() {
   const el = $('#briefCard'); if (!el) return;
   const lb = $('#learn');
@@ -13319,14 +13340,17 @@ function renderBriefCard() {
   el.append(body);
   if (b.ready) {
     const st = briefStart(b, briefVars), go = h('div', { class: 'bc-go' });
-    if (st.kind === 'assembly') go.append(h('button', { class: 'chip primary', onclick: () => { briefHide(); handleText(st.text); } }, st.text));
-    else {
-      /* one small chip instead of four buttons that hold the start; it can change until the job reaches Variants */
+    if (st.kind === 'assembly') {
+      /* rule C: a big assembly is the one flow that still waits for the engineer before it designs */
+      go.append(h('button', { class: 'chip primary', onclick: () => { briefHide(); handleText(st.text); } }, st.text));
+    } else {
+      /* rule A: the brief is a summary, not a gate. The design is already a job; this small chip is the variant
+       * count, and it can still be changed before the job reaches the Variants stage. */
       const vars = h('select', { id: 'briefVars', class: 'bc-vars', 'aria-label': L('Variants', 'Varian') },
         CONC_OPTS.map((n) => h('option', { value: n, selected: n === briefVars }, L(`${n} variants`, `${n} varian`))));
-      vars.addEventListener('change', () => { briefVars = +vars.value || 5; });
+      vars.addEventListener('change', () => { briefVars = +vars.value || 5; conceptNext = briefVars; setJobVariants(designJob, briefVars); });
       go.append(h('span', { class: 'bc-k' }, L('Variants', 'Varian')), vars,
-        h('button', { class: 'chip primary', onclick: () => { conceptNext = briefVars; briefHide(); handleText(st.text); } }, st.text));
+        h('span', { class: 'jv-badge' }, L('the design runs as a job', 'desainnya berjalan sebagai job')));
     }
     el.append(go);
   }
@@ -13365,7 +13389,7 @@ function briefChips(j, box) {
       opt = { ...opt, body: JSON.stringify(b) }; } catch (e) { /* unchanged */ } }
     const r = await f3(url, opt);
     if (isChat) { try { const j = await r.clone().json();
-      if (j && j.brief && typeof j.brief === 'object') { chatBrief = j.brief; saveBrief(chatBrief); if (j.route && j.route.route === 'brief') briefDone = false; renderBriefCard(); }
+      if (j && j.brief && typeof j.brief === 'object') { chatBrief = j.brief; saveBrief(chatBrief); if (j.route && j.route.route === 'brief') briefDone = false; renderBriefCard(); if (j.route && j.route.route === 'brief') { try { autoStartBrief(j.brief); } catch (e) { /* a job that cannot start is reported by chat */ } } }
       else { const rt = j && j.route && j.route.route; if (rt && rt !== 'brief' && rt !== 'chat' && rt !== 'discuss') briefHide(); }
       briefReply = j && (Array.isArray(j.questions) || (j.route && j.route.route === 'brief')) ? j : null; } catch (e) { briefReply = null; } }
     return r; }; }
@@ -13440,12 +13464,12 @@ function stepCode(code) {
   const names = [...code.matchAll(/(?:^|[;\n])\s*(?:const|let|var)?\s*([A-Za-z_$][\w$]*)\s*=\s*(?!=)/g)].map((m) => m[1]).filter((n) => !/^(P|i|j|k|n|x|y|z|r|t|w|h|d|a|b)$/.test(n));
   return names.length ? `${code}\nreturn ${names[names.length - 1]};` : null;
 }
-async function startDesignJob(message, ctx) {
+async function startDesignJob(message, ctx, conceptCount) {
   if (designJob && designJob.status === 'running') return say(para(L('A design job is already running. Wait for it, or stop it first.', 'Job desain sedang berjalan. Tunggu, atau hentikan dulu.'), 'm'));
   designJob = { status: 'running', message, events: [], activity: [], nextAfter: 0, lastEventAt: Date.now(), round: 0, steps: [], stage: L('Sending to the solver', 'Mengirim ke solver'), t0: Date.now(), ghost: null, queue: [] };
   const inp0 = $('#inp'); if (inp0) inp0.placeholder = L('Type a follow-up; it is queued and sent when the job finishes…', 'Tulis lanjutan; masuk antrean dan dikirim setelah job selesai…');
   renderJob();
-  let res; try { res = await apiJSON('/design/job', { message, context: ctx || undefined, reply_language: 'en', concept_count: Number(briefVars) || 5 }, 30000); } catch (e) { res = { status: 0, d: null, err: e.name === 'AbortError' ? 'timed out' : 'unreachable' }; }
+  let res; try { res = await apiJSON('/design/job', { message, context: ctx || undefined, reply_language: 'en', concept_count: Number(conceptCount) || Number(briefVars) || 5 }, 30000); } catch (e) { res = { status: 0, d: null, err: e.name === 'AbortError' ? 'timed out' : 'unreachable' }; }
   const d = res.d || {};
   if (!res.ok || !d.job_id) {
     designJob.status = 'failed'; designJob.error = budgetHit(res.status, d) ? String(d.error || d.answer || 'Daily AI budget reached') + L(' Try again later.', ' Coba lagi nanti.')
@@ -13564,12 +13588,49 @@ function jobFeatures(cad) {
 function jobVariantInfo(c, i) {
   const cad = c && c.cad, tree = Array.isArray(cad && cad.feature_tree) ? cad.feature_tree : [];
   const byCode = !!(cad && typeof cad.code === 'string' && cad.code.trim());
-  /* rule 5: a variant built from its feature tree is a built variant; the tree is what the Studio can edit */
+  /* rule 5: a variant built from its feature tree is a built variant; the tree is what the Studio can edit.
+   * rule 10: until it is built it is a preview - a picture and an estimate, never a design. */
   const ok = !!(c && c.ok && cad && (byCode || tree.length));
+  const pv = (c && c.preview) || null;
+  const fit = c && c.score && Array.isArray(c.score.values)
+    ? (c.score.values.find((v) => v && v.k === 'brief_fit') || {}).value : null;
   return { n: i + 1, name: String((c && c.name) || `Variant ${i + 1}`), idea: String((c && c.idea) || ''), ok,
-    rung: String((c && c.rung) || (c && c.ok ? (tree.length ? (c.ai_code_step ? 'hybrid' : 'features') : 'code') : 'failed')),
+    built: !!(c && c.built), previewable: !!(c && !c.built),
+    label: String((c && c.label) || 'Preview — not built'),
+    svg: pv && pv.state === 'ok' && pv.svg ? jobSafeSvg(pv.svg) : null,
+    previewReason: String((pv && (pv.reason || pv.source)) || ''),
+    score: fit != null && fit !== '' ? `${L('brief fit', 'kesesuaian brief')} ${Math.round(+fit * 100)}%`
+      : L('estimated from concept', 'perkiraan dari konsep'),
+    rung: String((c && c.rung) || (ok ? (tree.length ? (c && c.ai_code_step ? 'hybrid' : 'features') : 'code') : 'failed')),
     reason: ok ? '' : String((c && (c.error || c.answer)) || L('no feature tree and no code were written', 'tidak ada feature tree atau kode')),
     features: ok ? jobFeatures(cad) : [], tree, code: byCode ? cad.code : null };
+}
+/** an SVG the solver drew, made safe to show: script, foreign content, links and every on* handler are removed */
+function jobSafeSvg(svg) {
+  const text = String(svg || '');
+  if (!/^\s*<svg[\s>]/i.test(text)) return null;
+  try {
+    const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
+    if (doc.querySelector('parsererror')) return null;
+    doc.querySelectorAll('script, foreignObject, iframe, image, use, a, style').forEach((n) => n.remove());
+    doc.querySelectorAll('*').forEach((n) => {
+      [...n.attributes].forEach((a) => {
+        const v = String(a.value || '');
+        if (/^on/i.test(a.name) || /javascript:/i.test(v) || (a.name === 'href' && !/^#/.test(v))) n.removeAttribute(a.name);
+      });
+    });
+    const out = new XMLSerializer().serializeToString(doc.documentElement);
+    return out ? 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(out) : null;
+  } catch (e) { return null; }
+}
+/** the DFM badge of a built variant: the kernel's own numbers, or nothing (never a made-up pass) */
+function jobDfmBadge(c) {
+  const d = c && c.dfm;
+  if (!d || d.state !== 'running') return null;
+  const n = Array.isArray(d.numbers) ? d.numbers.length : 0;
+  if (!n) return null;
+  return h('span', { class: 'jv-badge' + (d.failed ? ' bad' : '') },
+    d.failed ? L(`DFM: ${d.failed} fail`, `DFM: ${d.failed} gagal`) : L(`DFM: ${n} checks`, `DFM: ${n} cek`));
 }
 /** the design basis of stages 1-4: the labelled numbers, the references and the process limits every variant was
  * written from. Read from the job result, never recomputed here. */
@@ -13656,13 +13717,110 @@ async function jobThumbs(job) {
   job.thumbDone = true;
   if (designJob === job) renderJob();
 }
+/* rule 10: a preview is built when the engineer clicks it, through the job's own build route. While the solver
+ * builds, the card says so and the job's feed is polled for that variant's steps; a failed build keeps the preview
+ * and shows the reason next to it. */
+async function jobBuildPreview(job, i) {
+  const c = (job && job.result && Array.isArray(job.result.concepts)) ? job.result.concepts[i] : null;
+  if (!job || !job.id || !c || job.building || jobVariantInfo(c, i).ok) return;
+  job.building = i + 1; job.buildStep = L('sending it to the solver', 'dikirim ke solver');
+  job.buildErr = job.buildErr || {}; delete job.buildErr[i]; job.chosenErr = null; renderJob();
+  let res;
+  try { res = await apiJSON(`/design/job/${encodeURIComponent(job.id)}/build`, { variant: i + 1 }, 60000); }
+  catch (e) { res = { status: 0, ok: false, d: { error: String((e && e.message) || e) } }; }
+  if (!res.ok && res.status !== 202) {
+    job.buildErr[i] = String((res.d && (res.d.error || res.d.detail)) || `HTTP ${res.status}`).slice(0, 240);
+    job.building = null; job.buildStep = ''; renderJob(); return;
+  }
+  const row = await jobPollBuild(job, i);
+  job.building = null; job.buildStep = '';
+  if (!row) {
+    job.buildErr[i] = L('The solver did not finish building this variant in time; its preview is still here.',
+      'Solver belum selesai membangun varian ini; pratinjaunya tetap ada.');
+    return renderJob();
+  }
+  if (!row.built) {
+    job.buildErr[i] = String(row.error || L('the variant did not build', 'varian gagal dibangun')).slice(0, 240);
+    renderJob(); return;
+  }
+  /* the preview stays on the row; the built geometry and its rung take over the card */
+  job.result.concepts[i] = { ...c, ...row, name: c.name, idea: c.idea, preview: c.preview };
+  renderJob();
+  try { await jobPick(job, i); } catch (e) { job.buildErr[i] = String((e && e.message) || e).slice(0, 240); renderJob(); }
+}
+/** poll one job until the variant being built reports a result; the feed rows for it are shown meanwhile */
+async function jobPollBuild(job, i, timeoutMs = 180000) {
+  const t0 = Date.now(), id = encodeURIComponent(job.id);
+  while (Date.now() - t0 < timeoutMs) {
+    const [res, ev] = await Promise.all([
+      apiJSON('/design/job/' + id, undefined, 20000).catch(() => null),
+      apiJSON('/design/job/' + id + '/events?after=' + (job.nextAfter || 0), undefined, 20000).catch(() => null)]);
+    if (ev && ev.ok && ev.d) {
+      const rows = Array.isArray(ev.d.events) ? ev.d.events : [];
+      if (rows.length) {
+        job.activity.push(...rows); job.activity = job.activity.slice(-400); job.lastEventAt = Date.now();
+        const mine = [...rows].reverse().find((r) => +r.variant === i + 1);
+        if (mine) job.buildStep = String(mine.title || job.buildStep || '');
+      }
+      if (ev.d.next_after != null) job.nextAfter = +ev.d.next_after || job.nextAfter;
+    }
+    if (res && res.ok && res.d && res.d.result) {
+      job.result = res.d.result;
+      const row = ((res.d.result.variants || [])[i]) || ((res.d.result.concepts || [])[i]);
+      if (row && (row.built || row.error)) return row;
+    }
+    renderJob();
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  return null;
+}
+/** the variant count before the Variants stage; the solver answers applied:false once that stage has started */
+async function setJobVariants(job, n) {
+  const count = Number(n) || 5;
+  if (!job || !job.id) return count;              // no job yet: the next brief carries the count
+  try {
+    const res = await apiJSON(`/design/job/${encodeURIComponent(job.id)}/variants`, { concept_count: count }, 15000);
+    if (res.ok && res.d) {
+      job.variantCount = count;
+      job.note = res.d.applied ? L(`Variants: ${count}.`, `Varian: ${count}.`)
+        : String(res.d.error || L('The Variants stage already started; the count applies to the next design.',
+          'Tahap Varian sudah mulai; jumlah ini berlaku untuk desain berikutnya.'));
+    } else if (res.status === 404) {
+      job.note = L('This solver cannot change the count mid-job; the next design uses it.',
+        'Solver ini belum bisa mengubah jumlah di tengah job; desain berikutnya memakainya.');
+    }
+    renderJob();
+  } catch (e) { /* the count still applies to the next design */ }
+  return count;
+}
+/* rule 5: a built variant opens as a part whose feature tree can be edited, with the node ids the solver sent, so a
+ * `recipe_step` row can point at the exact node it came from. A code variant has no tree and keeps the old path. */
+function jobOpenTree(cad) {
+  const tree = Array.isArray(cad && cad.feature_tree) ? cad.feature_tree : [];
+  if (!tree.length) return false;
+  if (state.part) savePart();
+  startPart({ id: Date.now().toString(36) + 'jv', name: String(cad.title || 'variant').slice(0, 60),
+    material: cad.material || 'aluminium', features: tree.map((f) => ({ ...f })), params: [], configs: [],
+    tree: { numbers: Array.isArray(cad.numbers) ? cad.numbers : [] } });
+  return true;
+}
 async function jobPick(job, i) {
   const c = (job && job.result && Array.isArray(job.result.concepts)) ? job.result.concepts[i] : null;
   const info = c ? jobVariantInfo(c, i) : null;
   if (!job || !job.id || !info || !info.ok || job.picking) return;
-  job.picking = true; job.chosenErr = null;
+  job.picking = true; job.chosenErr = null; job.openVariant = i + 1;
   try {
-    await jobBuild(job, c.cad);
+    const tree = Array.isArray(c.cad && c.cad.feature_tree) ? c.cad.feature_tree : [];
+    if (tree.length) {
+      jobOpenTree(c.cad);
+      /* the mass the card shows is the kernel's own: the volume it measured x the material's density */
+      for (let k = 0; k < 60 && !(partInfo && partInfo.mass != null); k++) await new Promise((r) => setTimeout(r, 100));
+      if (partInfo && partInfo.mass != null) { job.mass = job.mass || {}; job.mass[i] = partInfo.mass; }
+    } else {
+      const out = await jobBuild(job, c.cad);
+      const mat = c.cad && PMAT[c.cad.material] ? c.cad.material : (state.part && PMAT[state.part.material] ? state.part.material : null);
+      if (out && out.vol && mat) { job.mass = job.mass || {}; job.mass[i] = out.vol / 1000 * PMAT[mat][1]; }
+    }
     const res = await apiJSON(`/design/job/${encodeURIComponent(job.id)}/choose`, { variant: i + 1 }, 20000)
       .catch((err) => ({ ok: false, status: 0, d: { error: err.message } }));
     if (res.ok) job.chosen = (res.d && res.d.chosen) || { variant: i + 1 };
@@ -13675,26 +13833,47 @@ async function jobPick(job, i) {
 function jobVariantsBox(job) {
   const cs = (job.result && Array.isArray(job.result.concepts)) ? job.result.concepts : [];
   job.thumbEls = [];
+  const anyPreview = cs.some((c) => c && !c.built);
   const box = h('div', { class: 'jv' }, h('div', { class: 'jv-h' }, h('b', null, L(`Variants (${cs.length})`, `Varian (${cs.length})`)),
-    h('span', null, job.thumbDone ? L('click one to open it in the viewport', 'klik satu untuk membukanya di viewport')
-      : L('rendering their thumbnails…', 'membuat thumbnail-nya…'))));
+    h('span', null, anyPreview ? L('a preview is built when you click it; a built one opens', 'pratinjau dibangun saat diklik; yang sudah jadi langsung terbuka')
+      : job.thumbDone ? L('click one to open it in the viewport', 'klik satu untuk membukanya di viewport')
+        : L('rendering their thumbnails…', 'membuat thumbnail-nya…'))));
   const basis = jobBasisBox(job); if (basis) box.append(basis);
   const rows = h('div', { class: 'jv-rows' });
   cs.forEach((c, i) => {
     const info = jobVariantInfo(c, i), chosen = !!(job.chosen && +job.chosen.variant === i + 1);
     const has = !!(job.thumbs && job.thumbs[i]);
+    const building = job.building === i + 1;
     const thumb = h('img', { class: 'jv-thumb' + (has ? ' on' : ''), alt: '', src: has ? job.thumbs[i] : '', draggable: 'false' });
-    job.thumbEls[i] = thumb;
-    rows.append(h('div', { class: 'jv-row' + (chosen ? ' on' : '') + (info.ok ? '' : ' bad'), role: info.ok ? 'button' : 'note',
-      tabindex: info.ok ? '0' : '-1', 'aria-pressed': chosen ? 'true' : 'false',
-      title: info.ok ? info.name + (info.idea ? ' — ' + info.idea : '') : info.reason.slice(0, 300),
-      onclick: () => { if (info.ok) jobPick(job, i); },
-      onkeydown: (e) => { if (info.ok && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); jobPick(job, i); } } },
-      h('div', { class: 'jv-pic' + (has || !info.ok ? '' : ' pending') }, thumb, info.ok ? null : h('span', { class: 'badge bad' }, L('failed', 'gagal'))),
+    const pic = info.ok && has ? thumb : info.svg ? h('img', { class: 'jv-svgimg', alt: '', src: info.svg, draggable: 'false' }) : null;
+    if (info.ok) job.thumbEls[i] = thumb;
+    const click = () => {
+      if (job.building) return;
+      if (info.ok) jobPick(job, i);
+      else if (info.previewable) jobBuildPreview(job, i);
+    };
+    rows.append(h('div', { class: 'jv-row' + (chosen ? ' on' : '') + (info.ok ? '' : info.previewable ? ' prev' : ' bad'),
+      role: info.ok || info.previewable ? 'button' : 'note', tabindex: info.ok || info.previewable ? '0' : '-1',
+      'aria-pressed': chosen ? 'true' : 'false', 'aria-label': `${info.n}. ${info.name}`,
+      title: info.ok ? info.name + (info.idea ? ' — ' + info.idea : '')
+        : info.previewable ? L('Preview — not built. Click to build it.', 'Pratinjau — belum dibangun. Klik untuk membangunnya.')
+          : info.reason.slice(0, 300),
+      onclick: click,
+      onkeydown: (e) => { if ((info.ok || info.previewable) && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); click(); } } },
+      h('div', { class: 'jv-pic' + (pic ? '' : info.ok || info.previewable ? ' pending' : '') }, pic,
+        info.ok ? null : info.previewable ? h('span', { class: 'jv-badge prev' }, info.label)
+          : h('span', { class: 'badge bad' }, L('failed', 'gagal'))),
       h('div', { class: 'jv-txt' }, h('b', null, `${info.n}. ${info.name}`),
-        h('small', { class: 'jv-rung' }, L(`built by: ${info.rung}`, `dibangun lewat: ${info.rung}`)),
-        info.ok ? (info.idea ? h('small', null, info.idea) : null)
-          : h('small', { class: 'bad' }, L('did not build: ', 'gagal dibangun: ') + info.reason.slice(0, 300)),
+        info.ok ? h('span', { class: 'jv-badge ok' }, L(`built: ${info.rung}`, `dibangun: ${info.rung}`)) : null,
+        info.ok && job.mass && job.mass[i] != null
+          ? h('span', { class: 'jv-badge' }, `${f(job.mass[i], 1)} g · ${L('kernel', 'kernel')}`) : null,
+        info.ok ? jobDfmBadge(c) : null,
+        building ? h('small', { class: 'jv-building' }, L('Building… ', 'Membangun… ') + String(job.buildStep || ''))
+          : info.ok ? (info.idea ? h('small', null, info.idea) : null)
+            : info.previewable ? [h('small', { class: 'jv-score' }, `${L('score', 'skor')}: ${info.score}`),
+              h('small', null, L('click to build this one', 'klik untuk membangun yang ini'))]
+              : h('small', { class: 'bad' }, L('did not build: ', 'gagal dibangun: ') + info.reason.slice(0, 300)),
+        job.buildErr && job.buildErr[i] ? h('small', { class: 'bad' }, String(job.buildErr[i]).slice(0, 240)) : null,
         info.ok && !has && job.thumbErr && job.thumbErr[i]
           ? h('small', { class: 'bad' }, L('no picture: ', 'tanpa gambar: ') + String(job.thumbErr[i]).slice(0, 200)) : null)));
   });
@@ -13777,6 +13956,19 @@ const JF_ICON = { search: '\u2315', read: '\u{1F4D6}', read_doc: '\u{1F4D6}', so
   build: '\u{1F9F1}', check: '\u2714', note: '\u2022', thinking: '\u{1F4AD}', error: '\u26A0', preview: '\u25A2', heartbeat: '\u00B7',
   measure: '\u{1F4CF}', dfm: '\u2699', select: '\u2192' };
 function jfTime(t) { const v = Math.max(0, Math.round(+t || 0)); return v < 60 ? `${v}s` : `${Math.floor(v / 60)}m ${String(v % 60).padStart(2, '0')}s`; }
+/** problem 5: open the tree node a `recipe_step` row belongs to. Only the part that is open can be highlighted,
+ * so a row of another variant, or of a preview that was never built, returns false and does nothing. */
+function jobHighlightFeature(fid) {
+  const p = state.part;
+  if (!p || !fid || !Array.isArray(p.features)) return false;
+  const idx = p.features.findIndex((ft) => ft && String(ft.id || '') === String(fid));
+  if (idx < 0) return false;
+  partSel = idx; partArm = null; renderCad();
+  try { setLpTab('edit'); } catch (e) { /* the tab is a UI detail */ }
+  const li = document.querySelectorAll('#cadLeft ol.pft > li')[idx];
+  if (li) { li.classList.add('hl'); li.scrollIntoView({ block: 'nearest' }); setTimeout(() => li.classList.remove('hl'), 2400); }
+  return true;
+}
 /* the rows are the solver's; this draws them and never adds a step of its own */
 function jobFeed(job) {
   const rows = (job.activity || []).slice(-60);
@@ -13784,7 +13976,14 @@ function jobFeed(job) {
   rows.forEach((e) => {
     const kind = String(e.kind || 'note'), t = e.t != null ? jfTime(e.t) : '';
     const title = String(e.title || e.step || e.stage || ''), body = e.detail ? String(e.detail) : '';
-    const li = h('li', { class: 'jf jf-' + kind });
+    /* problem 5: a recipe step carries the feature id of its tree node; clicking it highlights that node. A step of
+     * a variant that is not open (or not built) is not clickable, because there is no tree to point at. */
+    const fid = e.feature_id ? String(e.feature_id) : '';
+    const linked = kind === 'recipe_step' && !!fid && !!job.openVariant && +e.variant === +job.openVariant;
+    const li = h('li', { class: 'jf jf-' + kind + (kind === 'recipe_step' ? (linked ? ' jf-link' : ' jf-nolink') : ''),
+      ...(linked ? { role: 'button', tabindex: '0', title: L('Show this feature in the tree', 'Tampilkan fitur ini di pohon'),
+        onclick: () => jobHighlightFeature(fid),
+        onkeydown: (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); jobHighlightFeature(fid); } } } : {}) });
     li.append(h('span', { class: 'jf-ic', 'aria-hidden': 'true' }, JF_ICON[kind] || '\u2022'));
     if (kind === 'thinking') {
       /* rule 9: the summary is shown closed; the whole thinking opens on click, and nothing is invented here */
@@ -13832,6 +14031,13 @@ function estText(est) {
     h('span', null, [job.round ? L(`round ${job.round}`, `ronde ${job.round}`) : '', job.elapsed != null ? `${f(job.elapsed, 0)} s` : '', job.estimate && job.status === 'running' ? estText(job.estimate) : ''].filter(Boolean).join(' · ')),
     stopBtn);
   box.append(head);
+  /* rule A: the variant count can still change while the job runs, until the Variants stage starts */
+  if (job.status === 'running' && !['variants', 'show_and_choose', 'choose'].includes(String(job.stage || ''))) {
+    const sel = h('select', { id: 'jobVars', class: 'bc-vars', 'aria-label': L('Variants', 'Varian') },
+      CONC_OPTS.map((n) => h('option', { value: n, selected: n === (job.variantCount || briefVars) }, L(`${n} variants`, `${n} varian`))));
+    sel.addEventListener('change', () => { setJobVariants(job, +sel.value || 5); });
+    box.append(h('p', { class: 'job-timer' }, h('span', null, L('Variants: ', 'Varian: ')), sel));
+  }
   /* the timer counts the seconds since the job started; it never guesses how long thinking takes */
   if (job.status === 'running') {
     const secs = job.elapsed != null ? job.elapsed : Math.round((Date.now() - (job.t0 || Date.now())) / 1000);
@@ -18365,6 +18571,7 @@ window.__idris = { state, parseText, viewer, frameFit, chat: (t) => chatAI(t), p
     rows: procRows().map((r) => `${r.stage}:${r.state}`) }),
   /* the design job the panel is showing, and a way to start one from a spec or the console */
   design: { job: () => designJob, start: (m, n) => startDesignJob(m, null, n), render: () => renderJob(), stop: () => jobStop(designJob),
+    buildPreview: (i) => jobBuildPreview(designJob, i), highlight: (fid) => jobHighlightFeature(fid),
     queue: (t) => { if (designJob) { (designJob.queue = designJob.queue || []).push(t); renderJob(); } } },
   /* read-only: the loaded kernel, so a spec or a console can inspect what the wrapper exposes */
   kernel: () => kernel(),
