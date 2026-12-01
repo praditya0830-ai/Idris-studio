@@ -88,7 +88,8 @@ function mockSolver(page, state) {
     if (path === `/design/job/${JOB_ID}/build`) {
       const body = req.postDataJSON() || {};
       state.builds.push(body.variant);
-      if (+body.variant === 3) return json(200, { success: false, status: 'failed', variant: 3, error: FAILED.error, row: FAILED });
+      /* the failure is reported by the poll as well: that is what the card reads */
+      if (+body.variant === 3) { state.failed = 3; return json(200, { success: false, status: 'failed', variant: 3, error: FAILED.error, row: FAILED }); }
       state.building = +body.variant; state.polls = 0;
       return json(202, { success: true, status: 'building', variant: +body.variant, poll: `/design/job/${JOB_ID}` });
     }
