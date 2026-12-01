@@ -2550,15 +2550,25 @@ async function handleText(text, opt = {}) {
   if (atts.length && !text) return attSummary(atts);
   if (atts.length) say(para(attLine(atts), 'm'));
   const apx = appearanceCommand(text); if (apx) { say(para(apx, 'm')); return; }
-  const refN = referenceNote(text), methN = methodNote(text);
-  if ((refN || methN) && !Object.keys(parseText(text)).filter((k) => k !== 'goals').length) return;
   if (state.busy) { say(para(L('One moment — I am still working on the previous request.', 'Sebentar — permintaan sebelumnya masih diproses.'), 'm')); return; }
-  if (!opt.local && !state.chatOff) return chatAI(text + attContext(atts));
-  if (opt.local) return handleLocal(text);
-  return chatFallback(text, L('This engine has no AI chat.', 'Mesin ini tidak punya chat AI.'), null);
+  /* Rule 1 (Arya, 1 Dec 2026): nothing in the browser decides whether a design brief is sent. A sentence that names
+     a method (LEAP 71, topology, lattice, bionic) or a standard (AGMA 2001, ISO 6336) used to be swallowed here
+     because the gearbox parser found no power/rpm/ratio in it; the note below is information shown BESIDE the
+     answer, after the job has started, and never a reason to hold the message. `parseText` is the gearbox parser:
+     it reads what the solver answered, never whether the sentence is sent. */
+  const notes = [referenceNoteBox(text), methodNoteBox(text)].filter(Boolean);
+  const done = (!opt.local && !state.chatOff) ? chatAI(text + attContext(atts))
+    : opt.local ? handleLocal(text)
+    : chatFallback(text, L('This engine has no AI chat.', 'Mesin ini tidak punya chat AI.'), null);
+  if (!notes.length) return done;
+  return Promise.resolve(done).then(() => { notes.forEach((n) => say(n)); });
 }
 
 /* ---- AI chat (POST /chat) */
+/* The old paths that could hold a message before /chat are gone: `methodNote`/`referenceNote` no longer return
+   early from handleText (the notes are nodes shown after the answer), `parseText` is the gearbox parser and is read
+   only by handleLocal/chatFallback, and both `state.chatOff`/`opt.local` branches document that there is no engine
+   to send to. The one guard left is `state.busy`, which queues a second sentence while the first is still running. */
 const PARAM_NUM = ['power_kw', 'input_rpm', 'gear_ratio', 'envelope_width', 'envelope_height', 'envelope_depth', 'wall_thickness', 'min_sf_bending', 'min_sf_contact'];
 const HOUSING_MATS = ['Al7075-T6', 'Al6061-T6', 'Steel4140'];
 const L = (en, id) => (state.lang === 'id' ? id : en);
@@ -2698,6 +2708,8 @@ async function chatAI(text) {
 
 /* ---- built-in rule parser (used offline, for chips, and as fallback) */
 function handleLocal(text) {
+  /* The built-in rule parser is the OFFLINE reader (opt.local) and the fallback after a failed /chat. It is never
+     the gate a sentence must pass: rule 1, Arya 1 Dec 2026. */
   const s = text.toLowerCase();
   const letters = [...s.matchAll(/\b(?:variant\s*)?([a-e])\b/g)].map((m) => m[1].toUpperCase());
 
@@ -2850,16 +2862,17 @@ function setReference(k) {
 }
 const REF_STD = [[/iso\s*6336/i, 'ISO 6336'], [/agma\s*2001/i, 'AGMA 2001'], [/din\s*743/i, 'DIN 743'], [/iso\s*281/i, 'ISO 281 (modified life)'], [/iso\s*\/?\s*tr\s*14179/i, 'ISO/TR 14179']];
 /** engineer asks for a calculation standard: answer honestly what is available (solver/pustaka-referensi-perhitungan.md) */
-function referenceNote(text) {
-  const hit = REF_STD.find(([re]) => re.test(text)); if (!hit) return false;
-  if (hit[1] === 'ISO 6336' && refsAll().iso6336) return false;               // available: handled as a reference switch
+/** The note as a node, or null: shown beside the answer, never instead of it (rule 1, 1 Dec 2026). */
+function referenceNoteBox(text) {
+  const hit = REF_STD.find(([re]) => re.test(text)); if (!hit) return null;
+  if (hit[1] === 'ISO 6336' && refsAll().iso6336) return null;                // available: handled as a reference switch
   const avail = state.data && state.data.references_available;
-  if (Array.isArray(avail) && avail.some((x) => String(x).toLowerCase().includes(hit[1].toLowerCase().split(' ')[0]))) return false;
-  say(h('div', { class: 'warnbox' }, h('b', null, L(`${hit[1]} is not available yet`, `${hit[1]} belum tersedia`)),
+  if (Array.isArray(avail) && avail.some((x) => String(x).toLowerCase().includes(hit[1].toLowerCase().split(' ')[0]))) return null;
+  return h('div', { class: 'warnbox' }, h('b', null, L(`${hit[1]} is not available yet`, `${hit[1]} belum tersedia`)),
     h('div', null, L(`IDRIS only reports a standard once its benchmark passes. For gear strength the nearest available method is Lewis bending (AGMA load factors) + Hertz contact, at screening level. ${hit[1] === 'ISO 6336' ? 'ISO 6336 method B is next on the solver team\'s list. ' : ''}Your request is noted.`,
-      `IDRIS hanya menyebut sebuah standar setelah benchmark-nya lulus. Untuk kekuatan gear, metode terdekat yang tersedia adalah Lewis (faktor beban AGMA) + kontak Hertz, tingkat screening. ${hit[1] === 'ISO 6336' ? 'ISO 6336 metode B ada di urutan berikutnya tim solver. ' : ''}Permintaanmu dicatat.`))));
-  return true;
+      `IDRIS hanya menyebut sebuah standar setelah benchmark-nya lulus. Untuk kekuatan gear, metode terdekat yang tersedia adalah Lewis (faktor beban AGMA) + kontak Hertz, tingkat screening. ${hit[1] === 'ISO 6336' ? 'ISO 6336 metode B ada di urutan berikutnya tim solver. ' : ''}Permintaanmu dicatat.`)));
 }
+function referenceNote(text) { const n = referenceNoteBox(text); if (n) say(n); return !!n; }
 const studyById = (id) => state.studies.find((s) => s.id === id);
 function studyTitle(d) {
   const r = d.requirements || {}, e = r.envelope_mm;
@@ -3405,9 +3418,9 @@ function renderTree() {
     prop('Gear ratio', g('gear_ratio') != null ? g('gear_ratio') + ' : 1' : '–', g('gear_ratio') != null ? 'set' : null),
     prop('Envelope (mm)', ev, state.userSet.envelope_width != null ? 'set' : null),
     ...(state.envBasis || state.userSet.envelope_basis ? [prop('Measured to', (state.userSet.envelope_basis || state.envBasis) === 'overall' ? 'shaft tips' : 'housing', 'set')] : []),
-    ...goalProps(state.userSet.goals),
+    ...    goalProps(state.userSet.goals),
     refSwitch(),
-    methodSwitch(),
+    ...(gearboxActive() ? [methodSwitch()] : []),
   ];
   const mat = [
     prop('Gear', g('gear_material') ?? DEFAULTS.gear_material, tag('gear_material')),
@@ -4456,6 +4469,8 @@ async function loadMethods() {
 }
 const curMethod = () => state.userSet.design_method || (state.data && state.data.design_method) || (state.methods && state.methods.default) || 'parametric';
 function methodSwitch() {
+  // Arya, 1 Dec 2026: the "Design shape" picker belongs to a gearbox project; a part design never shows it.
+  if (!gearboxActive()) return null;
   const all = methodsAll(), cur = curMethod();
   return h('div', { class: 'prop refrow' }, h('span', { class: 'k' }, L('Design shape', 'Bentuk desain')),
     h('span', { class: 'v' }, h('span', { class: 'seg refseg methseg' }, Object.keys(all).map((k) => { const m = all[k], ok = m.status === 'available';
@@ -4473,17 +4488,17 @@ function setMethod(k) {
 }
 const METHOD_RE = /(organi[ck]|topolog|generative design|desain generatif|leap\s*71|computational engineering|bentuk alien|alien shape|bionic|bionik|lattice|kisi)/i;
 /** engineer asks for organic / LEAP-71-style shapes: say honestly what exists, offer parametric now */
-function methodNote(text, key) {
-  if (!key && !METHOD_RE.test(text || '')) return false;
+/** The note as a node, or null. No chip and no gearbox sentence: the brief is already on its way to the solver. */
+function methodNoteBox(text, key) {
+  if (!key && !METHOD_RE.test(text || '')) return null;
   const all = methodsAll(), k = key || (/leap|computational/i.test(text) ? 'computational' : 'topology'), m = all[k] || METHOD_DEFAULT[k];
-  if (m && m.status === 'available') return false;
-  say(h('div', { class: 'warnbox' }, h('b', null, L(`${m.label} is not available yet`, `${m.label} belum tersedia`)),
-    h('div', null, L(`${m.what} Shapes: ${m.shapes}; usually made by ${String(m.manufacturing || '').toLowerCase()}. Planned for ${m.stage || 'a later stage'} of the solver plan. IDRIS only offers a shape once the solver can compute and check it, so there is no preview of an organic shape today.`,
-      `${m.what} Bentuk: ${m.shapes}; biasanya dibuat dengan ${String(m.manufacturing || '').toLowerCase()}. Direncanakan di ${m.stage || 'tahap berikutnya'} rencana solver. IDRIS hanya menawarkan bentuk yang bisa dihitung dan dicek solver, jadi belum ada pratinjau bentuk organik hari ini.`)),
-    h('div', { class: 'hint2' }, L('Available now: Normal (parametric) — regular shapes for CNC or casting, every variant checked by the solver.', 'Tersedia sekarang: Normal (parametrik) — bentuk biasa untuk CNC atau cor, setiap varian dicek solver.'))),
-    chips([{ label: L('Continue with parametric design', 'Lanjut dengan desain parametrik'), fn: () => { if (state.data) say(para(L('Parametric is already the method for these variants.', 'Varian ini memang sudah memakai metode parametrik.'))); else say(para(L('Tell me the power, speed, ratio and the space it has to fit in.', 'Sebutkan daya, putaran, rasio, dan ruang yang harus dimuat.'))); } }]));
-  return true;
+  if (m && m.status === 'available') return null;
+  return h('div', { class: 'warnbox' }, h('b', null, L(`${m.label} is not available yet`, `${m.label} belum tersedia`)),
+    h('div', null, L(`${m.what} Shapes: ${m.shapes}; usually made by ${String(m.manufacturing || '').toLowerCase()}. Planned for ${m.stage || 'a later stage'} of the solver plan. IDRIS only offers a shape once the solver can compute and check it, so this design runs on the normal feature-based flow.`,
+      `${m.what} Bentuk: ${m.shapes}; biasanya dibuat dengan ${String(m.manufacturing || '').toLowerCase()}. Direncanakan di ${m.stage || 'tahap berikutnya'} rencana solver. IDRIS hanya menawarkan bentuk yang bisa dihitung dan dicek solver, jadi desain ini memakai alur feature-based biasa.`)),
+    h('div', { class: 'hint2' }, L('Running now: Normal (parametric) — regular shapes for CNC or casting, every variant checked by the solver.', 'Yang jalan sekarang: Normal (parametrik) — bentuk biasa untuk CNC atau cor, setiap varian dicek solver.')));
 }
+function methodNote(text, key) { const n = methodNoteBox(text, key); if (n) say(n); return !!n; }
 
 /* ---------------------------------------------------------------- v37: edit a variant (solver v0.19 POST /edit-variant)
  * Drag a handle on the model, or use the Edit card. While dragging the value is a PREVIEW only; on release ONE parameter is
@@ -4539,7 +4554,8 @@ function editDiffCard(v, nv, res) {
 }
 /** Edit card (works everywhere, incl. phones): one slider per parameter, preview while sliding, send on Apply */
 function editCard(v) {
-  if (!state.asm && !v.housing_params) return null;
+  // Arya, 1 Dec 2026: the gearbox edit card belongs to a gearbox project, never to a part design.
+  if (!gearboxActive() || (!state.asm && !v.housing_params)) return null;
   const rows = Object.keys(EDIT_DEF).map((k) => { const d = EDIT_DEF[k], r = editRange(v, k), cur = d.get(v); if (!isFinite(cur)) return null;
     const out = h('b', null, `${f(cur, 1)} ${d.unit}`), btn = h('button', { class: 'chip', disabled: true, 'data-edit': k }, L('Apply', 'Terapkan'));
     const inp = h('input', { type: 'range', min: r.min, max: r.max, step: r.step, value: cur, 'data-edit': k, 'aria-label': L(d.en, d.id),
@@ -6510,7 +6526,7 @@ const LEARN_KEY = 'idris-learn';
 let learn = (() => { try { return { done: {}, seen: {}, hidden: false, fold: false, tipsOff: false, ...(JSON.parse(localStorage.getItem(LEARN_KEY) || '{}') || {}) }; } catch (e) { return { done: {}, seen: {}, hidden: false, fold: false, tipsOff: false }; } })();
 function saveLearn() { try { localStorage.setItem(LEARN_KEY, JSON.stringify(learn)); } catch (e) { /* storage unavailable */ } }
 const LEARN_STEPS = [
-  ['describe', ['Describe what you need', 'Jelaskan kebutuhanmu'], ['Power, speed, ratio and the space it must fit, in your own words.', 'Daya, putaran, rasio, dan ruang yang tersedia, dengan kata-katamu sendiri.']],
+  ['describe', ['Describe what you need', 'Jelaskan kebutuhanmu'], ['What it is, what it must carry, and the space it must fit, in your own words.', 'Benda apa, beban yang harus ditahan, dan ruang yang tersedia, dengan kata-katamu sendiri.']],
   ['compare', ['Compare two variants', 'Bandingkan dua varian'], ['Open a second variant: each one is a complete design with its own scores.', 'Buka varian kedua: tiap varian adalah desain lengkap dengan skornya sendiri.']],
   ['checks', ['Read the checks', 'Baca hasil cek'], ['Open Check, or click any number to see its formula and what it means.', 'Buka Check, atau klik angka mana pun untuk melihat rumus dan artinya.']],
   ['edit', ['Change one size', 'Ubah satu ukuran'], ['Move a slider and Apply: the solver rebuilds and re-checks, the original stays.', 'Geser slider lalu Apply: solver membangun ulang dan mengecek ulang, desain asal tetap ada.']],
@@ -10424,7 +10440,10 @@ async function exportPart(kind) {
   const ra = resetAll; resetAll = function () { if (state.part) { savePart(); state.part = null; partShape = null; partInfo = null; partSel = null; partArm = null; } return ra.apply(this, arguments); }; }
 
 /* ---- gearbox panels only while a gearbox is being designed */
-const gearboxActive = () => !state.part && (state.variants.length > 0 || !!state.data || Object.keys(state.userSet || {}).some((k) => state.userSet[k] != null) || !!state.busy);
+/* A function declaration, not a const arrow: renderTree() asks gearboxActive() while the page is being drawn, and
+   this line is reached only later, where a const would still be in its temporal dead zone (the tree then never
+   finishes drawing and window.__idris is never exposed). */
+function gearboxActive() { return !state.part && (state.variants.length > 0 || !!state.data || Object.keys(state.userSet || {}).some((k) => state.userSet[k] != null) || !!state.busy); }
 let dockAutoHidden = false;
 function syncGearboxPanels() {
   const gb = gearboxActive();

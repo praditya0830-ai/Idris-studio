@@ -1,0 +1,58 @@
+Network evidence for tests/t44-no-client-veto.spec.mjs — 1 Dec 2026, build of studio/no-client-veto.
+
+Every sentence below was typed in the composer (#inp + Enter, the same path the engineer uses) in a browser
+running this branch, and the POST /chat request shown is the one the page made. The /chat answer is a fixture
+(route "design_job" for a–f, the gearbox reader for g) so no solver credit was spent; the request itself is real,
+made by the app, not by a script calling the API.
+
+For a–f the check is: the whole sentence left the browser, and the job's six-stage bar was drawn in the chat
+pane. The note ("... is not available yet") appears after the reply, never instead of it. For g the check is:
+the gearbox sentence still goes to the gearbox reader and no rule A job bar is drawn.
+
+a) POST /chat  "Design a rocket nozzle for a 5 kN thrust engine, bell contour, in the style of LEAP 71's
+               computational rocket engines"
+   stages=6   note="Computational engineering is not available yet"
+   chat tail: "... IDRIS only offers a shape once the solver can compute and check it, so this design runs on the
+   normal feature-based flow. | Running now: Normal (parametric) — regular shapes for CNC or casting, every
+   variant checked by the solver."
+   screenshot: docs/no-client-veto-uji-a-1366.png
+
+b) POST /chat  "Design a topology-optimised bracket for 3 kN, aluminium, LPBF"
+   stages=6   note="Topology optimisation (organic) is not available yet"
+   chat tail: "... Planned for Stage 4–5 of the solver plan. ... Running now: Normal (parametric) ..."
+   screenshot: docs/no-client-veto-topology-1366.png
+
+c) POST /chat  "Generative design of a lattice drone arm, 250 mm"
+   stages=6   note="Topology optimisation (organic) is not available yet"
+   screenshot: docs/no-client-veto-generative-1366.png
+
+d) POST /chat  "Organic, bionic bike stem in the style of LEAP 71"
+   stages=6   note="Computational engineering is not available yet"
+   screenshot: docs/no-client-veto-organic-1366.png
+
+e) POST /chat  "Design a flange per AGMA 2001 bolt pattern"
+   stages=6   note="AGMA 2001 is not available yet"
+   chat tail: "... discuss | · design job | Rule A runs this brief as a job. | AGMA 2001 is not available yet |
+   IDRIS only reports a standard once its benchmark passes. ... Your request is noted."
+   screenshot: docs/no-client-veto-standard-1366.png
+
+f) POST /chat  "Design a pump impeller, 3000 rpm, ratio of outlet to inlet diameter 2"
+   stages=6   note=(none — the sentence names no method or standard; it still reached /chat)
+   chat tail: "... discuss | · design job | Rule A runs this brief as a job."
+   screenshot: docs/no-client-veto-impeller-1366.png
+
+g) POST /chat  "Design a gearbox, 15 kW, 1500 rpm, ratio 8"
+   stages=0   chat tail: "via IDRIS AI (test) · set params | The gearbox reader owns this sentence: power 15 kW,
+   ratio 8."
+   screenshot: docs/no-client-veto-gearbox-1366.png
+
+How to reproduce the request capture without this browser:
+
+  python3 -m http.server 3001 --bind 0.0.0.0          # inside the repo
+  BASE=http://127.0.0.1:3001/index.html PW=/path/to/playwright/index.mjs \
+    node tests/t44-no-client-veto.spec.mjs
+
+The spec rewrites this file and the screenshots when it runs, so a stale copy is a copy the spec did not produce.
+
+Not covered here: the real solver's answers. This file pins the browser door (does the sentence leave?), which is
+where the veto lived. The solver half is pinned by tests/test_design_flow_acceptance.py in the Idris-ai repo.
