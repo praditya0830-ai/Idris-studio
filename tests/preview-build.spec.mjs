@@ -100,6 +100,7 @@ function mockSolver(page, state) {
     if (path === `/design/job/${JOB_ID}`) {
       const concepts = PREVIEWS.map((p) => ({ ...p }));
       if (state.building) { state.polls += 1; if (state.polls > 2) { concepts[state.building - 1] = { ...BUILT }; state.building = null; } }
+      if (state.failed) concepts[state.failed - 1] = { ...FAILED };
       else if (state.done) concepts[1] = { ...BUILT };
       return json(200, { success: true, job_id: JOB_ID, status: 'done', stage: 'show_and_choose', rule: 'part', elapsed_s: 42,
         events: [], stages: STAGES.map((s) => ({ stage: s, state: s === 'show_and_choose' ? 'waiting' : 'done' })),
@@ -127,7 +128,7 @@ async function openStudio(page) {
   page.setDefaultTimeout(90000);
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   page.on('console', (m) => { if (m.type() === 'error' && !/favicon/.test(m.text())) errors.push('console: ' + m.text()); });
-  const state = { chats: [], builds: [], chooses: [], variantCalls: [], building: null, polls: 0, done: false, briefMode: false };
+  const state = { chats: [], builds: [], chooses: [], variantCalls: [], building: null, failed: null, polls: 0, done: false, briefMode: false };
   await mockSolver(page, state);
   await openStudio(page);
 
@@ -172,8 +173,11 @@ async function openStudio(page) {
   await check('the built variant opens with its editable feature tree', async () => {
     const rows = await page.$$eval('#cadLeft ol.pft > li', (n) => n.map((x) => x.innerText.replace(/\s+/g, ' ').trim()));
     eq(rows.length, 2, 'tree rows: ' + JSON.stringify(rows));
-    ok(/Sketch on XY/.test(rows[0]) && /Extrude 6 mm/.test(rows[1]), JSON.stringify(rows));
+    ok(/Sketch Rectangle 120×80/.test(rows[0]) && /Extrude 6 mm/.test(rows[1]), JSON.stringify(rows));
   });
+  /* the mass is the kernel's own number and it lands a moment after the tree, so wait for it */
+  await page.waitForFunction(() => /\d+(\.\d+)? g · kernel/.test((document.querySelector('.jv-row:nth-child(2)') || {}).innerText || ''), null, { timeout: 90000 });
+  for (let i = 0; i < 40 && !state.chooses.length; i++) await page.waitForTimeout(250);
   await check('the card now shows its rung, the kernel mass and its DFM checks', async () => {
     const t = await page.$eval('.jv-row:nth-child(2)', (n) => n.innerText.replace(/\s+/g, ' ').trim());
     ok(/built: features/.test(t), t);
