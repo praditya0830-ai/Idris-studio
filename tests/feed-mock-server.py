@@ -91,6 +91,18 @@ class H(BaseHTTPRequestHandler):
             else:
                 body.update({"status": "running", "result": result, "stage": "variants"})
             return self._json(200, body)
+        # everything else the page asks for (kernel/, icons, …) is served from the Studio folder, so the browser
+        # does not log a 404 that has nothing to do with the fixture
+        rel = u.path.lstrip("/")
+        full = os.path.normpath(os.path.join(ROOT, rel))
+        if rel and full.startswith(ROOT + os.sep) and os.path.isfile(full):
+            ctype = "text/html; charset=utf-8" if full.endswith(".html") else \
+                "application/javascript" if full.endswith((".js", ".mjs")) else \
+                "application/wasm" if full.endswith(".wasm") else \
+                "image/svg+xml" if full.endswith(".svg") else \
+                "application/octet-stream" if full.endswith((".data", ".bin")) else \
+                "text/css" if full.endswith(".css") else "application/octet-stream"
+            return self._file(full, ctype)
         self._json(404, {"success": False, "error": "unknown endpoint"})
 
     def do_POST(self):
