@@ -1,0 +1,73 @@
+{
+  "_source": "Recorded shape of GET /design/job/<id>/events rows from solver/self-check-views (Bagian 2), replayed by tests/feed-mock-server.py and by the Playwright spec. The titles, sizes and scores are the fixture's; no number here is a claim about a real run.",
+  "batches": [
+    {
+      "after": 0,
+      "events": [
+        { "t": 0.4, "kind": "search", "title": "Searched design references", "detail": "plate bracket, aluminium, CNC", "stage": "read", "step": "search" },
+        { "t": 1.2, "kind": "read_doc", "title": "Read the design basis", "detail": "120 × 80 × 6 mm · aluminium 6061-T6", "stage": "read", "step": "read" },
+        { "t": 2.1, "kind": "thinking", "title": "Thinking", "detail": "A flat plate with two M6 holes and a 6 mm wall. The rib has to meet the wall, so the outline comes first and the rib is a second feature.", "stage": "read", "step": "think" },
+        { "t": 3.6, "kind": "solver", "title": "Bearing and plate checks", "detail": "sigma 41.2 MPa · SF 2.9 · source solver", "stage": "basis", "step": "solve" }
+      ],
+      "next_after": 4
+    },
+    {
+      "after": 4,
+      "events": [
+        { "t": 5.2, "kind": "recipe_step", "title": "Plate outline", "detail": "Extrude 120 × 80 × 6 mm", "stage": "variants", "step": "outline" },
+        { "t": 6.8, "kind": "recipe_step", "title": "Two M6 holes", "detail": "Hole 6 mm at 20 mm from each edge", "stage": "variants", "step": "holes" },
+        { "t": 8.4, "kind": "build", "title": "Built variant 1", "detail": "6 faces · valid solid", "stage": "variants", "step": "build" },
+        { "t": 9.0, "kind": "heartbeat", "title": "Working: drawing previews", "detail": "previews 3/5", "stage": "variants", "step": "previews", "elapsed_s": 9 }
+      ],
+      "next_after": 8
+    }
+  ],
+  "result": {
+    "variants": [
+      {
+        "index": 1,
+        "title": "Plain plate",
+        "score": { "total": 72.5 },
+        "preview": { "state": "ok", "estimated": false, "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 80'><rect x='2' y='2' width='116' height='76' rx='4' fill='#eef2f7' stroke='#334155' stroke-width='2'/><circle cx='22' cy='40' r='4' fill='#fff' stroke='#334155' stroke-width='2'/><circle cx='98' cy='40' r='4' fill='#fff' stroke='#334155' stroke-width='2'/><text x='60' y='44' font-size='9' text-anchor='middle' fill='#475569'>120 x 80 x 6</text></svg>" }
+      },
+      {
+        "index": 2,
+        "title": "Plate with one rib",
+        "score": { "total": 78.1 },
+        "preview": { "state": "ok", "estimated": false, "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 80'><rect x='2' y='2' width='116' height='76' rx='4' fill='#eef2f7' stroke='#334155' stroke-width='2'/><rect x='56' y='4' width='6' height='72' fill='#cbd5e1' stroke='#334155' stroke-width='1.5'/><circle cx='22' cy='40' r='4' fill='#fff' stroke='#334155' stroke-width='2'/><circle cx='98' cy='40' r='4' fill='#fff' stroke='#334155' stroke-width='2'/></svg>" }
+      },
+      {
+        "index": 3,
+        "title": "Plate with two ribs",
+        "score": { "total": 81.4 },
+        "preview": { "state": "ok", "estimated": true, "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 80'><rect x='2' y='2' width='116' height='76' rx='4' fill='#eef2f7' stroke='#334155' stroke-width='2'/><rect x='36' y='4' width='6' height='72' fill='#cbd5e1' stroke='#334155' stroke-width='1.5'/><rect x='78' y='4' width='6' height='72' fill='#cbd5e1' stroke='#334155' stroke-width='1.5'/><circle cx='22' cy='40' r='4' fill='#fff' stroke='#334155' stroke-width='2'/><circle cx='98' cy='40' r='4' fill='#fff' stroke='#334155' stroke-width='2'/></svg>" }
+      },
+      {
+        "index": 4,
+        "title": "Ribbed plate, thicker wall",
+        "score": { "total": 76.0 },
+        "preview": { "state": "ok", "estimated": true, "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 80'><rect x='2' y='2' width='116' height='76' rx='4' fill='#eef2f7' stroke='#334155' stroke-width='2'/><rect x='30' y='4' width='10' height='72' fill='#cbd5e1' stroke='#334155' stroke-width='1.5'/><rect x='84' y='4' width='10' height='72' fill='#cbd5e1' stroke='#334155' stroke-width='1.5'/></svg>" }
+      },
+      {
+        "index": 5,
+        "title": "Compact plate",
+        "score": { "total": 69.3 },
+        "preview": { "state": "ok", "estimated": true, "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 80'><rect x='10' y='12' width='100' height='56' rx='4' fill='#eef2f7' stroke='#334155' stroke-width='2'/><circle cx='30' cy='40' r='4' fill='#fff' stroke='#334155' stroke-width='2'/><circle cx='90' cy='40' r='4' fill='#fff' stroke='#334155' stroke-width='2'/><text x='60' y='70' font-size='9' text-anchor='middle' fill='#475569'>preview - not built</text></svg>" }
+      }
+    ],
+    "rung": null,
+    "label": "Geometry checked in the kernel; not validated for strength",
+    "checks": [
+      { "check": "Closed solid", "status": "pass", "value": 1, "unit": "solid", "source": "OpenCascade kernel in the browser" },
+      { "check": "Mass", "status": "pass", "value": 412, "unit": "g", "source": "kernel volume × 2.70 g/cm³" }
+    ],
+    "not_checked": ["strength at the load", "flow and head", "manufacturing tolerance"]
+  },
+  "built": {
+    "index": 1,
+    "rung": "features",
+    "mass_g": 412,
+    "dfm": { "state": "pass" },
+    "cad": { "title": "Plain plate", "code": "const p = box(120, 80, 6);\nreturn p;", "params": [], "material": "aluminium_6061" }
+  }
+}

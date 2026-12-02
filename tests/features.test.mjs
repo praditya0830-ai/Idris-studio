@@ -228,7 +228,7 @@ check('Start design sends the kind and the concept count, an assembly plans', ()
   const p = B.briefStart({ kind: 'part' }, 5), a = B.briefStart({ kind: 'assembly' }, 7);
   eq(p.kind, 'part', 0, 'kind'); eq(p.concepts, 5, 0, 'count'); eq(p.text, 'Start design', 0, 'text');
   eq(a.kind, 'assembly', 0, 'kind'); eq(a.concepts, null, 0, 'no concepts for an assembly');
-  eq(B.briefStart({ kind: 'part' }, 0).concepts, 3, 0, 'default');
+  eq(B.briefStart({ kind: 'part' }, 0).concepts, 5, 0, 'default');
 });
 
 /* --------------------------------------------------------------------- S10 --- */

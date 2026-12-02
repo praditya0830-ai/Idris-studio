@@ -1,0 +1,85 @@
+# The Studio's browser tests (review of 1 Dec 2026, problem 4).
+#
+# The specs existed as files but had never run anywhere, so a spec could not fail. This job runs them on a real
+# Chromium against the static Studio:
+#
+#   gate   the specs this PR's contract depends on: the preview grid and click-to-build, the design-flow panel, the
+#          chat that starts a job, the part variants, the review gate. They decide whether the job is green.
+#   all    every tests/*.spec.mjs, reported but not blocking: many of the older specs need the Python solver on
+#          :8010 (they fetch /ai/usage, /references/status, …) and there is no engine in this runner. Their result
+#          is uploaded so the gap is visible instead of hidden.
+#
+# Two servers: the Studio with its kernel/ files on 3000, and the feed fixture (tests/feed-mock-server.py), which
+# serves the same page and replays tests/fixtures/design-job-events.json, on 3001.
+name: studio-tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  studio:
+    name: Studio browser specs (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      BASE: http://127.0.0.1:3000/index.html
+      BASE_URL: http://127.0.0.1:3000
+      FEED_BASE_URL: http://127.0.0.1:3001
+      PW: /tmp/pw2/node_modules/playwright/index.mjs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Playwright and Chromium
+        run: |
+          npm init -y >/dev/null 2>&1 || true
+          npm i --no-save playwright
+          npx playwright install --with-deps chromium
+          # the older specs import Playwright from /tmp/pw and /tmp/pw2 and some name the browser build directly
+          mkdir -p /tmp/pw/node_modules /tmp/pw2/node_modules
+          for d in /tmp/pw /tmp/pw2; do
+            ln -sfn "$PWD/node_modules/playwright" "$d/node_modules/playwright"
+            ln -sfn "$PWD/node_modules/playwright-core" "$d/node_modules/playwright-core"
+          done
+          CHROME=$(ls -d "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux*/chrome | head -1)
+          echo "CHROME=$CHROME" >> "$GITHUB_ENV"
+          echo "using $CHROME"
+
+      - name: Serve the Studio and the feed fixture
+        run: |
+          python3 -m http.server 3000 --bind 127.0.0.1 >/tmp/studio-server.log 2>&1 &
+          python3 tests/feed-mock-server.py 3001 >/tmp/feed-server.log 2>&1 &
+          for i in $(seq 1 40); do
+            curl -fsS http://127.0.0.1:3000/index.html >/dev/null && curl -fsS http://127.0.0.1:3001/index.html >/dev/null && break || sleep 1
+          done
+          curl -fsS http://127.0.0.1:3000/index.html >/dev/null
+          echo "both servers answer"
+
+      - name: Gate — the preview grid, click-to-build, the design flow and the review gate
+        run: |
+          node tests/run-specs.mjs preview-build b3-feature-rung b4-grey-tools export-empty-assembly fea3d \
+            s24-review-gate s26-gear-thermal s27-overlay s6-drawing t40-process-timeline \
+            t41-design-flow-view t42-chat-starts-job t43-assembly-part-variants t44-no-client-veto
+
+      - name: Every other spec (report only)
+        if: always()
+        continue-on-error: true
+        run: node tests/run-specs.mjs 2>&1 | tee /tmp/all-specs.log
+
+      - name: Upload the screenshots and the evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-screenshots
+          path: |
+            docs/*.png
+            docs/*.txt
+            /tmp/all-specs.log
+            /tmp/studio-server.log
+            /tmp/feed-server.log
+          if-no-files-found: warn

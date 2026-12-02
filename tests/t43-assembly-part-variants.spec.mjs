@@ -132,7 +132,7 @@ check('clicking a variant posts {part_id, variant} to /choose', () => {
 v = await look();
 check('the chosen variant is marked, the other part still waits', () => {
   ok(v.buttons.some((b) => b.part === 'enclosure' && b.variant === 2 && b.on === 'true'), 'chosen not marked');
-  ok(/chosen: 2/.test(v.gate), 'the choice is shown: ' + v.gate);
+  ok(/chosen: 2/i.test(v.gate), 'the choice is shown: ' + v.gate);   // the gate heading is drawn uppercase
   ok(v.cards.length === 2, 'the gate closed before every part had a choice');
 });
 
