@@ -29,7 +29,12 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME, args
   page.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
   page.on('console', (m) => { if (m.type() === 'error' && !/favicon/.test(m.text())) errs.push('console: ' + m.text()); });
   await page.route('**/chat', async (r) => { chats.push(await r.request().postDataJSON()); await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, intent: 'discuss', answer: 'Queued message received.', reply: 'Queued message received.', suggestions: [], questions: [] }) }); });
-  await page.route('**/design/job/feed-1/stop', async (r) => { stops.push(r.request().url()); await r.fulfill({ status: 200, contentType: 'application/json', body: '{"success":true,"stopped":true}' }); });
+  /* the page's stop must also reach the fixture server, which is what the next poll reads (status stopped) */
+  await page.route('**/design/job/feed-1/stop', async (r) => {
+    stops.push(r.request().url());
+    await fetch(BASE + '/design/job/feed-1/stop', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    await r.fulfill({ status: 200, contentType: 'application/json', body: '{"success":true,"stopped":true}' });
+  });
 
   await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.__idris && window.__idris.design);

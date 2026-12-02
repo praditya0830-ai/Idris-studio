@@ -62,6 +62,10 @@ class H(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        # the page checks these on its own origin when it loads; the fixture has no engine, so they answer plainly
+        if u.path in ("/health", "/references", "/references/status", "/design-methods", "/ai/usage"):
+            return self._json(200, {"success": True, "ok": True, "health": "ok", "references": [], "methods": [],
+                                    "status": "unknown", "usage": {"today": 0, "limit": None}})
         if u.path == "/favicon.ico":
             self.send_response(204)
             self.send_header("Content-Length", "0")
