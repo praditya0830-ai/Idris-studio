@@ -112,6 +112,9 @@ function mockSolver(page, state) {
           basis: { numbers: [{ k: 'size_1', value: 120, unit: 'mm', label: 'given', source: 'you' }], references: [], limits: [] } } });
     }
     if (/\/design\/job\//.test(path)) return json(200, { success: true, job_id: JOB_ID, status: 'running' });
+    /* the page asks for /ai/usage, /references, /health, … on the same host: answer here, so a failed lookup is
+     * never mistaken for a page error */
+    if (url.hostname === 'mock.local') return json(200, { success: true, usage: null, references: [], methods: [], health: 'ok' });
     return route.continue();
   });
 }
@@ -239,7 +242,7 @@ async function openStudio(page) {
     });
     ok(!info.start, 'the part brief still has a Start button');
     ok(info.chip, 'no Variants chip');
-    ok(/assumed:( )?3 mm/i.test(info.text), 'the assumed wall is not labelled: ' + info.text);
+    ok(/assumed wall: 3 mm/i.test(info.text), 'the assumed wall is not labelled: ' + info.text);
   });
   await page.screenshot({ path: DOCS + 's87-brief-no-gate-1366.png' });
   await page.waitForSelector('#jobPanel', { timeout: 60000 });
