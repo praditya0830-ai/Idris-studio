@@ -1034,8 +1034,6 @@ body.focus:not(.focus-tree) .edge-l,body.focus:not(.focus-chat) .edge-r{display:
 .jv-row.prev{border-style:dashed} .jv-row.prev:hover{border-color:var(--muted)}
 .jv-badge{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;padding:1px 6px;border-radius:99px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
 .jv-badge.prev{border-color:var(--muted);color:var(--text);background:var(--accent-bg)} .jv-badge.ok{border-color:var(--muted);color:var(--text)} .jv-badge.bad{border-color:var(--bad);color:var(--bad)}
-/* the whole label has to fit on the 84 px thumbnail, so it wraps instead of being clipped to "Preview —" */
-.jv-pic .jv-badge.prev{white-space:normal;text-align:center;line-height:1.15;max-width:76px;font-size:9.5px;padding:2px 4px}
 .jv-score{color:var(--muted);font-size:11px} .jv-svgimg{width:100%;height:100%;object-fit:contain;display:block}
 .jv-building{color:var(--text);font-size:11.5px}
 .jf-link{cursor:pointer} .jf-link:hover b{text-decoration:underline} .jf-nolink{opacity:.9}
@@ -13863,10 +13861,11 @@ function jobVariantsBox(job) {
       onclick: click,
       onkeydown: (e) => { if ((info.ok || info.previewable) && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); click(); } } },
       h('div', { class: 'jv-pic' + (pic ? '' : info.ok || info.previewable ? ' pending' : '') }, pic,
-        info.ok ? null : info.previewable ? h('span', { class: 'jv-badge prev' }, info.label)
-          : h('span', { class: 'badge bad' }, L('failed', 'gagal'))),
+        info.ok ? null : info.previewable ? null : h('span', { class: 'badge bad' }, L('failed', 'gagal'))),
       h('div', { class: 'jv-txt' }, h('b', null, `${info.n}. ${info.name}`),
-        info.ok ? h('span', { class: 'jv-badge ok' }, L(`built: ${info.rung}`, `dibangun: ${info.rung}`)) : null,
+        /* the label sits in the row, where it reads in full: "Preview — not built" */
+        info.ok ? h('span', { class: 'jv-badge ok' }, L(`built: ${info.rung}`, `dibangun: ${info.rung}`))
+          : info.previewable ? h('span', { class: 'jv-badge prev' }, info.label) : null,
         info.ok && job.mass && job.mass[i] != null
           ? h('span', { class: 'jv-badge' }, `${f(job.mass[i], 1)} g · ${L('kernel', 'kernel')}`) : null,
         info.ok ? jobDfmBadge(c) : null,
