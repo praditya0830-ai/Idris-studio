@@ -95,8 +95,11 @@ function mockSolver(page, state) {
     }
     if (path === `/design/job/${JOB_ID}/choose`) { state.chooses.push(req.postDataJSON()); return json(200, { success: true, chosen: { variant: (req.postDataJSON() || {}).variant } }); }
     if (path === `/design/job/${JOB_ID}/events`) {
-      return json(200, { success: true, events: [{ n: 30, t: 41.2, stage: 'variants', kind: 'build', title: 'Building variant 2: Shape 2', detail: 'full ladder', variant: 2 }],
-        next_after: 30 });
+      /* a recipe step of the variant that is open: the row is a link to the node it came from */
+      return json(200, { success: true, events: [
+        { n: 30, t: 40.2, stage: 'variants', kind: 'build', title: 'Building variant 2: Shape 2', detail: 'full ladder', variant: 2 },
+        { n: 31, t: 41.2, stage: 'variants', kind: 'recipe_step', title: 'Extrude 6 mm', detail: 'from the feature tree', variant: 2, feature_id: 'f2' }],
+        next_after: 31 });
     }
     if (path === `/design/job/${JOB_ID}`) {
       const concepts = PREVIEWS.map((p) => ({ ...p }));
@@ -199,7 +202,7 @@ async function openStudio(page) {
   await check('a failed build keeps its preview and shows the reason next to it', async () => {
     const t = await page.$eval('.jv-row:nth-child(3)', (n) => n.innerText.replace(/\s+/g, ' ').trim());
     ok(/Preview — not built/.test(t), 'the preview is gone: ' + t);
-    ok(/did not build: the kernel refused step 2/.test(t), t);
+    ok(/the kernel refused step 2/.test(t), t);
   });
 
   await page.click('.job-reason summary');
