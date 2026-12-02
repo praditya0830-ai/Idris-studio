@@ -18635,6 +18635,193 @@ window.__idris = { state, parseText, viewer, frameFit, chat: (t) => chatAI(t), p
     state: () => state.assy2, select: (cid) => { assySel = cid; renderCad(); }, tool: (k) => { asmTool = k; renderCad(); },
     run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { dfmPart, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
+
+/* ---- Bagian 3, PR 5: the work loop panel (inside the app's own scope) ---- */
+{
+
+  'use strict';
+  const $ = (s) => document.querySelector(s);
+  let busy = false, last = null, tick = null, t0 = 0;
+
+  const panel = () => {
+    let el = $('#wlPanel');
+    if (el) return el;
+    el = document.createElement('div');
+    el.id = 'wlPanel'; el.className = 'wlpanel hide';
+    el.innerHTML = '<div class="wlhead"><b>Work loop</b><span id="wlStatus" class="wlpill">—</span>'
+      + '<button class="chip" id="wlClose" title="Close">×</button></div>'
+      + '<div class="wlmeta" id="wlMeta"></div><div class="wlbody" id="wlBody"></div>'
+      + '<div class="wlfoot"><button class="chip" id="wlRun">Run the work loop</button>'
+      + '<button class="chip hide" id="wlMore">Continue working</button></div>';
+    document.body.append(el);
+    const chip = document.createElement('button');
+    chip.id = 'wlChip'; chip.className = 'chip wlchip'; chip.textContent = 'Work loop';
+    chip.title = 'Check this part against every number you gave, on the server';
+    chip.onclick = () => { el.classList.toggle('hide'); if (!el.classList.contains('hide') && !last) run(); };
+    document.body.append(chip);
+    $('#wlClose').onclick = () => el.classList.add('hide');
+    $('#wlRun').onclick = () => run();
+    $('#wlMore').onclick = () => run();
+    return el;
+  };
+  const open = () => { const el = panel(); el.classList.remove('hide'); return el; };
+  const setStatus = (text, cls) => {
+    const s = $('#wlStatus'); if (!s) return;
+    s.textContent = text; s.className = 'wlpill ' + (cls || '');
+  };
+  const givenNumbers = () => {
+    const tree = state.part && state.part.tree;
+    const nums = (tree && Array.isArray(tree.numbers)) ? tree.numbers : [];
+    return nums.filter((n) => n && n.label === 'given' && isFinite(+n.value));
+  };
+  const briefOf = () => givenNumbers().map((n) => `${String(n.k || 'size').replace(/_/g, ' ')} ${+n.value}${n.unit ? ' ' + n.unit : ' mm'}`).join(', ');
+  const stepsOf = () => ((state.part && Array.isArray(state.part.features)) ? state.part.features : []).filter((f) => f && !f.off);
+
+  function checkRow(c) {
+    const icon = c.state === 'pass' ? '✓' : c.state === 'fail' ? '✗' : '?';
+    const cls = c.state === 'pass' ? 'ok' : c.state === 'fail' ? 'bad' : 'unk';
+    const measured = c.observed != null ? String(c.observed)
+      : (c.state === 'unmeasured' ? L('not checked', 'belum dicek') : '—');
+    const why = c.reason ? h('div', { class: 'wlwhy' }, String(c.reason)) : null;
+    return h('tr', { 'data-name': String(c.name), 'data-state': c.state, class: 'wl-' + cls },
+      h('td', null, String(c.name)), h('td', null, c.given != null ? String(c.given) : '—'),
+      h('td', null, measured), h('td', { class: 'wlicon' }, icon), h('td', null, why));
+  }
+
+  function render(report) {
+    last = report || {};
+    open();
+    const r = last, st = r.status || 'not_checked';
+    setStatus(st === 'done' ? L('Done', 'Selesai') : st === 'not_finished' ? L('Not finished', 'Belum selesai')
+      : st === 'not_checked' ? L('Not checked', 'Belum dicek') : String(st), st);
+    const meta = $('#wlMeta');
+    meta.textContent = `${L('Round', 'Putaran')} ${r.rounds || 0}/${r.max_rounds || 12}`
+      + (r.message ? ' · ' + r.message : '');
+    const body = $('#wlBody'); body.innerHTML = '';
+    const checks = (r.checks && r.checks.checks) || r.red || [];
+    if (checks.length) {
+      const table = h('table', { class: 'wltable' },
+        h('tr', null, h('th', null, L('Given number', 'Angka given')), h('th', null, L('Given', 'Given')),
+          h('th', null, L('Measured', 'Terukur')), h('th', null, ''), h('th', null, '')));
+      checks.forEach((c) => table.append(checkRow(c)));
+      body.append(table);
+    } else if (r.message) {
+      body.append(h('p', { class: 'hint' }, String(r.message)));
+    }
+    const rounds = (r.history || []).filter((x) => x.remedy);
+    if (rounds.length) {
+      const ol = h('ol', { class: 'wlrounds' });
+      rounds.forEach((x) => ol.append(h('li', { 'data-round': String(x.n) },
+        h('b', null, `${L('Round', 'Putaran')} ${x.n}: `), String(x.remedy.what || x.remedy.kind))));
+      body.append(ol);
+    }
+    const changes = r.changed_from_given || [];
+    if (changes.length) {
+      const box = h('div', { class: 'wlchanges' }, h('b', null, L('Changed from given', 'Diubah dari given')));
+      changes.forEach((c) => {
+        box.append(h('div', { class: 'wlchange', 'data-field': String(c.field), 'data-old': String(c.old),
+          'data-new': String(c.new) },
+          h('span', null, `${c.field}: ${c.old != null ? c.old : '?'} → ${c.new}`),
+          h('span', { class: 'wlwhy' }, String(c.reason || '')),
+          h('button', { class: 'chip', onclick: () => revert(c) }, L('Revert', 'Kembalikan'))));
+      });
+      body.append(box);
+    }
+    // once a report exists the only action is Continue (a done has none): "Run" is for a first run.
+    // display is set directly: the panel's own flex rules are stronger than the page's .hide class.
+    $('#wlMore').style.display = (st === 'not_finished' || st === 'not_checked') ? '' : 'none';
+    $('#wlRun').style.display = last.status ? 'none' : '';
+    busy = false;
+    if (tick) { clearInterval(tick); tick = null; }
+  }
+
+  /* Revert puts the step's number back to what the engineer gave and builds again: the change was the loop's
+   * proposal, never a silent edit, so undoing it is one click. */
+  function revert(change) {
+    const features = (state.part && state.part.features) || [];
+    let done = 0;
+    features.forEach((f) => {
+      const p = f && f.p;
+      if (!p || typeof p !== 'object') return;
+      const keys = [change.field, change.field + '_mm', change.field === 'wall' ? 't' : change.field];
+      keys.forEach((k) => {
+        if (k in p && Math.abs(+p[k] - +change.new) < 1e-9) { p[k] = +change.old; done++; }
+      });
+    });
+    if (done && window.IDRIS && typeof window.IDRIS.rebuildPart === 'function') window.IDRIS.rebuildPart(true);
+    if (last) last.changed_from_given = (last.changed_from_given || []).filter((c) => c !== change);
+    if (last) render(last);
+  }
+
+  async function run() {
+    if (busy) return;
+    const steps = stepsOf(), brief = briefOf();
+    if (!steps.length || !brief) {
+      open();
+      setStatus(L('Nothing to check', 'Tidak ada yang dicek'), 'not_checked');
+      $('#wlMeta').textContent = !steps.length
+        ? L('Build a part first: the loop needs the feature tree the Studio built.',
+            'Bangun part dulu: loop butuh pohon fitur yang dibangun Studio.')
+        : L('This part carries no number labelled given, so there is nothing to check.',
+            'Part ini tidak membawa angka berlabel given, jadi tidak ada yang dicek.');
+      return;
+    }
+    busy = true; t0 = Date.now();
+    open();
+    setStatus(L('Working…', 'Bekerja…'), 'run');
+    $('#wlMeta').textContent = L('The server builds and measures this part, round by round, until every given number holds.',
+      'Server membangun dan mengukur part ini, putaran demi putaran, sampai semua angka given terpenuhi.');
+    if (tick) clearInterval(tick);
+    tick = setInterval(() => {
+      const s = Math.round((Date.now() - t0) / 1000);
+      setStatus(`${L('Working', 'Bekerja')} · ${s}s`, 'run');
+    }, 1000);
+    try {
+      const res = await fetch(API + '/design/work-loop', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ brief, steps, max_rounds: 12 }) });
+      const d = await res.json().catch(() => null);
+      if (!res.ok || !d) throw new Error((d && (d.error || d.detail)) || `HTTP ${res.status}`);
+      render(d);
+    } catch (e) {
+      if (tick) { clearInterval(tick); tick = null; }
+      busy = false;
+      setStatus(L('Not checked', 'Belum dicek'), 'not_checked');
+      $('#wlMeta').textContent = L('The server did not run the work loop: ', 'Server tidak menjalankan work loop: ')
+        + String((e && e.message) || e) + L('. Nothing is claimed about this part.', '. Tidak ada klaim tentang part ini.');
+      $('#wlBody').innerHTML = '';
+    }
+  }
+
+  const st = document.createElement('style');
+  st.textContent = `.wlchip{position:fixed;left:14px;bottom:14px;z-index:60}
+ .wlpanel{position:fixed;left:14px;bottom:52px;width:min(460px,94vw);max-height:64vh;overflow:auto;z-index:61;
+   background:#15171b;color:#e8e9ec;border:1px solid #333842;border-radius:10px;box-shadow:0 10px 30px #0008;font-size:12px}
+ .wlhead{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid #2a2e36;position:sticky;top:0;background:#15171b}
+ .wlhead b{flex:1}
+ .wlpill{padding:1px 8px;border-radius:999px;background:#2a2e36;font-size:11px}
+ .wlpill.done{background:#14361f;color:#9ff0b6}.wlpill.not_finished{background:#3a1a1a;color:#ffb4b4}
+ .wlpill.not_checked{background:#33302a;color:#ffd9a0}.wlpill.run{background:#1b2a3a;color:#a8d4ff}
+ .wlmeta{padding:6px 10px;color:#b9bec7;line-height:1.4}
+ .wlbody{padding:0 10px 8px}
+ .wltable{width:100%;border-collapse:collapse;margin:6px 0}
+ .wltable th{text-align:left;color:#9aa1ab;font-weight:600;padding:2px 4px;border-bottom:1px solid #2a2e36}
+ .wltable td{padding:3px 4px;border-bottom:1px solid #23262c;vertical-align:top}
+ .wl-ok .wlicon{color:#7fe3a1}.wl-bad .wlicon{color:#ff8f8f}.wl-unk .wlicon{color:#ffd9a0}
+ .wlwhy{color:#9aa1ab;font-size:11px}
+ .wlrounds{margin:6px 0 6px 16px;padding:0;color:#c8cdd5}
+ .wlchanges{border-top:1px solid #2a2e36;padding-top:6px;margin-top:4px}
+ .wlchange{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0}
+ .wlfoot{display:flex;gap:8px;padding:8px 10px;border-top:1px solid #2a2e36;position:sticky;bottom:0;background:#15171b}`;
+  document.head.append(st);
+
+  // the chip appears as soon as there is a part; the panel opens on it
+  const ready = () => { if (state.part && stepsOf().length) panel(); else setTimeout(ready, 1500); };
+  ready();
+  window.WORK_LOOP = { run, render, revert, briefOf, givenNumbers };
+
+}
+
 })();
 </script>
 </body>
