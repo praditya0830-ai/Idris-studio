@@ -13630,13 +13630,30 @@ function jobVariantInfo(c, i) {
   const byCode = !!(cad && typeof cad.code === 'string' && cad.code.trim());
   /* rule 5: a variant built from its feature tree is a built variant; the tree is what the Studio can edit.
    * rule 10: until it is built it is a preview - a picture and an estimate, never a design. */
-  const ok = !!(c && c.ok && cad && (byCode || tree.length));
+  /* Rule 11 (Bagian 3 of 3 Dec 2026): the build runs the work loop, so the row now carries its verdict. A variant
+   * is `building` -> `round n · retrying` -> `done` | `not_finished` | `not_checked`; only `done` opens in the
+   * viewport and only `done` can be exported. A row from before the loop (no `status`) reads as done, exactly as
+   * it did before, so the older fixtures keep their meaning. */
+  const wl = (c && c.work_loop) || null;
+  const loopStatus = String((c && c.status) || (wl && wl.status) || (c && c.built ? 'done' : ''));
+  const loopRound = (wl && wl.round) || (c && c.round) || 0;
+  const doneOrNone = !loopStatus || loopStatus === 'done';
+  const ok = !!(c && c.ok && cad && (byCode || tree.length)) && doneOrNone;
+  const loopLabel = loopStatus === 'done' ? L('All checks pass', 'Semua cek lulus')
+    : loopStatus === 'not_finished' ? L(`Not finished — round ${loopRound}`, `Belum selesai — putaran ${loopRound}`)
+      : loopStatus === 'not_checked' ? L('Not checked — server kernel unavailable', 'Belum dicek — kernel server tidak tersedia')
+        : '';
+  const loop = loopStatus && loopStatus !== 'done'
+    ? { status: loopStatus, round: loopRound, label: loopLabel,
+        message: String((wl && wl.message) || (c && c.error) || '') } : null;
   const pv = (c && c.preview) || null;
   const fit = c && c.score && Array.isArray(c.score.values)
     ? (c.score.values.find((v) => v && v.k === 'brief_fit') || {}).value : null;
   return { n: i + 1, name: String((c && c.name) || `Variant ${i + 1}`), idea: String((c && c.idea) || ''), ok,
     built: !!(c && c.built), previewable: !!(c && !c.built),
-    label: String((c && c.label) || 'Preview — not built'),
+    label: loop ? loopLabel : String((c && c.label) || 'Preview — not built'), loop, loopStatus, loopLabel,
+    /* Rule 11: only a variant the loop called done may be exported */
+    exportable: ok && doneOrNone,
     svg: pv && pv.state === 'ok' && pv.svg ? jobSafeSvg(pv.svg) : null,
     previewReason: String((pv && (pv.reason || pv.source)) || ''),
     score: fit != null && fit !== '' ? `${L('brief fit', 'kesesuaian brief')} ${Math.round(+fit * 100)}%`
@@ -13773,7 +13790,7 @@ async function jobBuildPreview(job, i) {
     job.building = null; job.buildStep = ''; renderJob(); return;
   }
   const row = await jobPollBuild(job, i);
-  job.building = null; job.buildStep = '';
+  job.building = null; job.buildStep = ''; job.buildRound = 0; job.buildRetrying = false;
   if (!row) {
     job.buildErr[i] = L('The solver did not finish building this variant in time; its preview is still here.',
       'Solver belum selesai membangun varian ini; pratinjaunya tetap ada.');
@@ -13781,6 +13798,12 @@ async function jobBuildPreview(job, i) {
   }
   if (!row.built) {
     job.buildErr[i] = String(row.error || L('the variant did not build', 'varian gagal dibangun')).slice(0, 240);
+    renderJob(); return;
+  }
+  /* built, but the loop has not called it done: the card says why, and the model does not open (no export either) */
+  const loopStatus = String(row.status || (row.work_loop || {}).status || 'done');
+  if (loopStatus !== 'done') {
+    job.result.concepts[i] = { ...c, ...row, name: c.name, idea: c.idea, preview: c.preview };
     renderJob(); return;
   }
   /* the preview stays on the row; the built geometry and its rung take over the card */
@@ -13807,7 +13830,16 @@ async function jobPollBuild(job, i, timeoutMs = 180000) {
     if (res && res.ok && res.d && res.d.result) {
       job.result = res.d.result;
       const row = ((res.d.result.variants || [])[i]) || ((res.d.result.concepts || [])[i]);
-      if (row && (row.built || row.error)) return row;
+      if (row) {
+        /* the build runs the work loop on the server: keep polling while it is still working through its rounds,
+         * and show which round it is on */
+        const wl = row.work_loop || {}, st = String(row.status || wl.status || '');
+        job.buildRound = wl.round || row.round || job.buildRound || 0;
+        job.buildRetrying = st === 'retrying';
+        if (st === 'building' || st === 'retrying') job.buildStep = L(`round ${job.buildRound}`, `putaran ${job.buildRound}`);
+        if (row.built && (st === '' || st === 'done' || st === 'not_finished' || st === 'not_checked')) return row;
+        if (row.error) return row;
+      }
     }
     renderJob();
     await new Promise((r) => setTimeout(r, 1500));
@@ -13841,6 +13873,7 @@ function jobOpenTree(cad) {
   if (state.part) savePart();
   startPart({ id: Date.now().toString(36) + 'jv', name: String(cad.title || 'variant').slice(0, 60),
     material: cad.material || 'aluminium', features: tree.map((f) => ({ ...f })), params: [], configs: [],
+    fromJob: true, loopRun: true,
     tree: { numbers: Array.isArray(cad.numbers) ? cad.numbers : [] } });
   return true;
 }
@@ -13904,16 +13937,20 @@ function jobVariantsBox(job) {
         info.ok ? null : info.previewable ? null : h('span', { class: 'badge bad' }, L('failed', 'gagal'))),
       h('div', { class: 'jv-txt' }, h('b', null, `${info.n}. ${info.name}`),
         /* the label sits in the row, where it reads in full: "Preview — not built" */
+        info.loopLabel ? h('span', { class: 'jv-badge ' + (info.ok ? 'ok' : 'bad') }, info.loopLabel) : null,
         info.ok ? h('span', { class: 'jv-badge ok' }, L(`built: ${info.rung}`, `dibangun: ${info.rung}`))
           : info.previewable ? h('span', { class: 'jv-badge prev' }, info.label) : null,
         info.ok && job.mass && job.mass[i] != null
           ? h('span', { class: 'jv-badge' }, `${f(job.mass[i], 1)} g · ${L('kernel', 'kernel')}`) : null,
         info.ok ? jobDfmBadge(c) : null,
-        building ? h('small', { class: 'jv-building' }, L('Building… ', 'Membangun… ') + String(job.buildStep || ''))
+        building ? h('small', { class: 'jv-building' }, L('Building… ', 'Membangun… ')
+          + (job.buildRound ? L(`round ${job.buildRound}`, `putaran ${job.buildRound}`)
+            + (job.buildRetrying ? ' · ' + L('retrying', 'mencoba lagi') : '') : String(job.buildStep || '')))
           : info.ok ? (info.idea ? h('small', null, info.idea) : null)
             : info.previewable ? [h('small', { class: 'jv-score' }, `${L('score', 'skor')}: ${info.score}`),
               h('small', null, L('click to build this one', 'klik untuk membangun yang ini'))]
-              : h('small', { class: 'bad' }, L('did not build: ', 'gagal dibangun: ') + info.reason.slice(0, 300)),
+              : info.loop ? h('small', { class: 'bad' }, info.loop.message.slice(0, 300) || L('the build is not done', 'bangunnya belum selesai'))
+                : h('small', { class: 'bad' }, L('did not build: ', 'gagal dibangun: ') + info.reason.slice(0, 300)),
         job.buildErr && job.buildErr[i] ? h('small', { class: 'bad' }, String(job.buildErr[i]).slice(0, 240)) : null,
         info.ok && !has && job.thumbErr && job.thumbErr[i]
           ? h('small', { class: 'bad' }, L('no picture: ', 'tanpa gambar: ') + String(job.thumbErr[i]).slice(0, 200)) : null)));
@@ -18755,6 +18792,16 @@ window.__idris = { state, parseText, viewer, frameFit, chat: (t) => chatAI(t), p
 
   async function run() {
     if (busy) return;
+    /* Rule 11 (Bagian 3 of 3 Dec 2026): a variant that came out of a design job was already checked round by round
+     * by its own build, so "Run the work loop" is for a part built by hand. Saying so is the honest answer. */
+    if (state.part && state.part.fromJob) {
+      open();
+      setStatus(L('Checked by the build', 'Dicek oleh build'), 'not_checked');
+      $('#wlMeta').textContent = L('This variant was measured and checked by its own build, round by round, before it was opened: there is nothing to run here. Build a part by hand to use this button.',
+        'Varian ini sudah diukur dan dicek oleh build-nya sendiri, putaran demi putaran, sebelum dibuka: tidak ada yang perlu dijalankan di sini. Bangun part secara manual untuk memakai tombol ini.');
+      $('#wlBody').innerHTML = '';
+      return;
+    }
     const steps = stepsOf(), brief = briefOf();
     if (!steps.length || !brief) {
       open();
@@ -18815,8 +18862,14 @@ window.__idris = { state, parseText, viewer, frameFit, chat: (t) => chatAI(t), p
  .wlfoot{display:flex;gap:8px;padding:8px 10px;border-top:1px solid #2a2e36;position:sticky;bottom:0;background:#15171b}`;
   document.head.append(st);
 
-  // the chip appears as soon as there is a part; the panel opens on it
-  const ready = () => { if (state.part && stepsOf().length) panel(); else setTimeout(ready, 1500); };
+  // the chip appears for a part built by hand; a variant a job built was already checked by its own build
+  const ready = () => {
+    const manual = !!(state.part && stepsOf().length && !state.part.fromJob);
+    const chip = document.getElementById('wlChip'), el = document.getElementById('wlPanel');
+    if (chip) chip.style.display = manual ? '' : 'none';
+    if (!manual && el) el.classList.add('hide');
+    if (manual) panel(); else setTimeout(ready, 1500);
+  };
   ready();
   window.WORK_LOOP = { run, render, revert, briefOf, givenNumbers };
 
