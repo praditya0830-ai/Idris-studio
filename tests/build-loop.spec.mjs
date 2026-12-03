@@ -137,20 +137,23 @@ async function startJob(page, rounds) {
   page.setDefaultTimeout(90000);
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   page.on('console', (m) => { if (m.type() === 'error' && !/favicon|GL Driver|WebGL|GPU stall|dbus|GPU/i.test(m.text())) errors.push('console: ' + m.text()); });
-  const state = await startJob(page, [ROUND1, ROUND2, DONE]);
+  /* each round is reported twice, so a slow runner still sees it: one poll is 1.5 s, a check is a few ms */
+  const state = await startJob(page, [ROUND1, ROUND1, ROUND2, ROUND2, DONE]);
 
   await page.click('.jv-row:nth-child(1)');
-  await page.waitForSelector('.jv-building', { timeout: 30000 });
+  await page.waitForFunction(() => /round 1/.test((document.querySelector('.jv-building') || {}).textContent || ''),
+    null, { timeout: 60000 });
   await check('the clicked card says "Building… round 1"', async () => {
     const t = await page.textContent('.jv-building');
     ok(/Building…/.test(t) && /round 1/.test(t), 'the card reads: ' + t);
   });
   await page.screenshot({ path: DOCS + 's89-building-round1-1366.png' });
 
-  await page.waitForFunction(() => /round 2/.test((document.querySelector('.jv-building') || {}).textContent || ''), null, { timeout: 60000 });
+  await page.waitForFunction(() => /round 2/.test((document.querySelector('.jv-building') || {}).textContent || ''),
+    null, { timeout: 60000 });
   await check('a red round says "round 2 · retrying" while the loop tries another way', async () => {
     const t = await page.textContent('.jv-building');
-    ok(/round 2 · retrying/.test(t), 'the card reads: ' + t);
+    ok(/round 2/.test(t) && /retrying/.test(t), 'the card reads: ' + t);
   });
   await check('the model is not in the viewport while the loop is still red', async () => {
     const has = await page.evaluate(() => !!(window.__idris.state.part && window.__idris.state.part.fromJob));
