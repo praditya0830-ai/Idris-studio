@@ -2541,13 +2541,20 @@ async function fetchSTL(url) {
 /* the engine runs on a free server that sleeps; it can take 30-60 s to wake, so keep trying for ~2 minutes */
 async function checkEngine() {
   const pill = $('#engine'), txt = $('#engineTxt'); pill.classList.remove('on', 'off');
-  txt.textContent = 'Engine: connecting…'; pill.title = 'The engine runs on a free server that sleeps when idle; waking takes 30–60 s.';
+  txt.textContent = 'Engine: connecting…'; pill.title = 'The engine runs on a free server that sleeps when idle; waking takes 30–60 s.';  // Bagian 2: /health carries the commit that is really running (RENDER_GIT_COMMIT), so a deploy that never
+  // picked a fix is visible instead of guessed at. Shown small, next to the engine state.
   const t0 = performance.now();
   for (let attempt = 0; performance.now() - t0 < 120000; attempt++) {
     const ctrl = new AbortController(), to = setTimeout(() => ctrl.abort(), 20000);
     try { const r = await fetch(API + '/health', { signal: ctrl.signal }); clearTimeout(to);
-      if (r.ok) { try { const j = await r.clone().json(); if (j && j.solver_version) state.solverVersion = j.solver_version; } catch (e) { /* plain text */ }
-        pill.classList.add('on'); txt.textContent = 'Engine online'; state.wasOnline = true; pill.title = state.solverVersion ? 'Solver ' + state.solverVersion : ''; loadRefs(); return true; } } catch (e) { clearTimeout(to); }
+      if (r.ok) { try { const j = await r.clone().json(); if (j && j.solver_version) state.solverVersion = j.solver_version;
+          if (j && j.commit) state.solverCommit = String(j.commit); } catch (e) { /* plain text */ }
+        pill.classList.add('on');
+        const sha = state.solverCommit ? String(state.solverCommit).slice(0, 7) : '';
+        txt.textContent = sha ? L(`Engine online · solver ${sha}`, `Engine online · solver ${sha}`) : 'Engine online';
+        state.wasOnline = true;
+        pill.title = (state.solverVersion ? 'Solver ' + state.solverVersion : '') + (state.solverCommit ? ' · commit ' + state.solverCommit : '');
+        loadRefs(); return true; } } catch (e) { clearTimeout(to); }
     txt.textContent = `Engine waking up… ${Math.round((performance.now() - t0) / 1000)} s`;
     await new Promise((ok) => setTimeout(ok, 5000));
   }
@@ -6789,7 +6796,7 @@ const S = (k, en, id, opts, def, extra = {}) => ({ k, en, id, opts, def, t: 'sel
 const TX = (k, en, id, def, extra = {}) => ({ k, en, id, def, t: 'txt', ...extra });
 const OPS = [['add', ['Add', 'Tambah']], ['cut', ['Cut', 'Potong']]];
 const PLANES = [['XY', ['XY (top)', 'XY (atas)']], ['XZ', ['XZ (front)', 'XZ (depan)']], ['YZ', ['YZ (side)', 'YZ (samping)']]];
-const FEAT_ICON = { shape: 'box', sketch: 'rect', push: 'ext', hole: 'hole', edge: 'fillet', repeat: 'lpat', revolve: 'rev', sweep: 'sweep', loft: 'loft', rib: 'rib', thread: 'thread', member: 'ext', endcap: 'shell', gusset: 'gusset', weld: 'weld', mold: 'move', parting: 'split', shutoff: 'fill', shrink: 'scale', draft: 'draft', wall: 'shell', bodies: 'move', dim: 'dim', scale: 'scale', surfbound: 'bound', hem: 'hem', jog: 'jog', form: 'form', weldtrim: 'trim', motion: 'motion', sizes: 'edit', curv: 'curv' }
+const FEAT_ICON = { shape: 'box', sketch: 'rect', push: 'ext', hole: 'hole', edge: 'fillet', repeat: 'lpat', revolve: 'rev', sweep: 'sweep', loft: 'loft', rib: 'rib', thread: 'thread', member: 'ext', endcap: 'shell', gusset: 'gusset', weld: 'weld', ai_code_step: 'weld', mold: 'move', parting: 'split', shutoff: 'fill', shrink: 'scale', draft: 'draft', wall: 'shell', bodies: 'move', dim: 'dim', scale: 'scale', surfbound: 'bound', hem: 'hem', jog: 'jog', form: 'form', weldtrim: 'trim', motion: 'motion', sizes: 'edit', curv: 'curv' }
 /* ---- P1d: welded frames. Two numbers on every row come from its standard's table: A (mm²) and the mass
  * per metre (kg/m). The kernel builds a SIMPLIFIED section — sharp corners, no corner or root radius — so its
  * area and the table area differ; the difference is shown, never hidden. No table value is guessed: a size
@@ -7067,6 +7074,14 @@ const FEAT = {
     label: (p) => p.kind === 'mirror' ? `${L('Mirror', 'Cermin')} ${p.plane}` : p.kind === 'line' ? `${p.count}× ${L('line', 'garis')} ${p.dx}, ${p.dy}` : `${p.count}× ${L('circle', 'lingkaran')}` },
   wall: { en: 'Wall', id: 'Wall', fields: [N('t', 'Wall thickness', 'Tebal dinding', 'mm', 2, { min: 0.2 }), S('open', 'Open face', 'Sisi terbuka', [['top', ['Top', 'Atas']], ['bottom', ['Bottom', 'Bawah']]], 'top')],
     label: (p) => `Shell ${p.t} mm · ${L('open', 'buka')} ${p.open === 'top' ? L('top', 'atas') : L('bottom', 'bawah')}` },
+  /* Bagian 4 (2 Dec 2026): rule 5's one code step. A shape IDRIS Studio has no CAD feature for is written as a
+     small replicad snippet by the solver and runs here in the same sandbox as every other code part (no eval of
+     free text, no DOM, only the kernel API). It is ONE named node in the same feature tree, and when it fails the
+     rest of the part is kept and shown: the node carries the reason and the tree says "Not validated". */
+  ai_code_step: { en: 'AI code step', id: 'Langkah kode AI',
+    fields: [TX('shape', 'Shape IDRIS cannot make yet', 'Bentuk yang belum ada di IDRIS', 'internal helical cooling channel'),
+      TX('code', 'replicad snippet (from the solver)', 'Snippet replicad (dari solver)', '', { rows: 6 })],
+    label: (p) => `${p.shape || L('one shape written as code', 'satu bentuk ditulis sebagai kode')}${p.state === 'failed' ? ' · ' + L('failed', 'gagal') : ''}` },
   bodies: { en: 'Bodies', id: 'Bodies', fields: [S('kind', 'Action', 'Aksi', [['mirror', ['Mirror the body and join', 'Cermin body lalu gabung']], ['move', ['Move the body', 'Geser body']]], 'mirror'),
       S('plane', 'Mirror plane', 'Bidang cermin', [['YZ', ['YZ', 'YZ']], ['XZ', ['XZ', 'XZ']], ['XY', ['XY', 'XY']]], 'YZ', { show: (p) => p.kind === 'mirror' }),
       N('dx', 'Move X', 'Geser X', 'mm', 0, { show: (p) => p.kind === 'move' }), N('dy', 'Move Y', 'Geser Y', 'mm', 0, { show: (p) => p.kind === 'move' }), N('dz', 'Move Z', 'Geser Z', 'mm', 0, { show: (p) => p.kind === 'move' })],
@@ -7558,11 +7573,25 @@ async function buildPart(pArg) {
   for (const ft of p.features) {
     ft.err = null; ft.note = null; if (ft.off) continue;
     let q;
-    try { q = typeof resolveParams === 'function' ? resolveParams(ft.p, pscope, ft.type) : ft.p; }
+    /* the AI code step's snippet is not a parameter set: it reaches the kernel exactly as the solver wrote it */
+    if (ft.type === 'ai_code_step') q = { ...ft.p };
+    else try { q = typeof resolveParams === 'function' ? resolveParams(ft.p, pscope, ft.type) : ft.p; }
     catch (e) { ft.err = String((e && e.message) || e).slice(0, 220); continue; }
     try {
       const pos = (v) => { if (!(+v > 0)) throw new Error(L('Sizes must be above 0 mm.', 'Ukuran harus di atas 0 mm.')); return +v; };
-      if (ft.type === 'shape') {
+      if (ft.type === 'ai_code_step') {
+        /* Rule 5: ONE shape, as one step, in the same tree. A failure is this node's failure, not the part's: the
+           steps before it are kept, the steps after it still build, and the node says "failed: <why>". */
+        const code = String((q && q.code) || '').trim();
+        const shape = String((q && q.shape) || L('one shape written as code', 'satu bentuk ditulis sebagai kode'));
+        if (!body) throw new Error(L(`failed: the ${shape} step needs a body before it`, `gagal: langkah ${shape} butuh badan sebelumnya`));
+        if (!code) throw new Error(L(`failed: the solver wrote no code for the ${shape}`, `gagal: solver tidak menulis kode untuk ${shape}`));
+        try { body = genRunStep(R, code, body); }
+        catch (e) { throw new Error(L(`failed: ${String((e && e.message) || e).slice(0, 160)}`, `gagal: ${String((e && e.message) || e).slice(0, 160)}`)); }
+        ft.aiStep = { shape, code_lines: code.split('\n').length };
+        ft.note = L(`AI code step: the ${shape}, built by the page kernel from the solver's snippet (${ft.aiStep.code_lines} line(s)). Every other step is a CAD feature.`,
+          `Langkah kode AI: ${shape}, dibangun kernel halaman dari snippet solver (${ft.aiStep.code_lines} baris). Langkah lain adalah fitur CAD.`);
+      } else if (ft.type === 'shape') {
         let t;
         if (q.kind === 'box') { const Lx = pos(q.L), Wy = pos(q.W), Hz = pos(q.H); t = R.makeBox([+q.x - Lx / 2, +q.y - Wy / 2, +q.z], [+q.x + Lx / 2, +q.y + Wy / 2, +q.z + Hz]); }
         else if (q.kind === 'cyl') t = R.makeCylinder(pos(q.D) / 2, pos(q.H), [+q.x, +q.y, +q.z], [0, 0, 1]);
@@ -11504,6 +11533,17 @@ function genRunMain(R, code, params) {
   const out = new Function(...names, ...BL, 'P', '"use strict";\n' + code)(...names.map((k) => R[k]), ...BL.map(() => undefined), Object.freeze({ ...params }));
   const body = out && out.body ? out.body : out; if (!body || typeof body.mesh !== 'function') throw new Error('no solid'); return body;
 }
+/* Bagian 4: one AI code step in the same sandbox as every other code part. The snippet gets the kernel (`R` names),
+   the body built so far as `body`, and nothing else: the same deny list as genRunMain, no DOM, no network. */
+function genRunStep(R, code, body) {
+  const bad = String(code).match(GEN_DENY_MAIN); if (bad) throw new Error('word not allowed: ' + bad[0]);
+  const BL = ['self', 'globalThis', 'window', 'document', 'fetch', 'XMLHttpRequest', 'WebSocket', 'indexedDB', 'caches', 'navigator', 'location', 'Worker', 'setTimeout', 'setInterval', 'localStorage', 'sessionStorage', 'parent', 'top', 'opener', 'frames', 'alert', 'WebAssembly'];
+  const names = Object.keys(R).filter((k) => /^[A-Za-z_$][\w$]*$/.test(k) && !BL.includes(k));
+  const out = new Function(...names, ...BL, 'body', '"use strict";\n' + code)(...names.map((k) => R[k]), ...BL.map(() => undefined), body);
+  const nb = out && out.body ? out.body : out;
+  if (!nb || typeof nb.mesh !== 'function') throw new Error('the snippet returned no solid');
+  return nb;
+}
 async function shapeOfPart(part) {
   const R = await kernel();
   if (part.gen) return genRunMain(R, part.gen.code, Object.fromEntries(part.gen.params.map((q) => [q.k, +q.v])));
@@ -14352,6 +14392,14 @@ function treeStepsFromSolver(steps) {
   (Array.isArray(steps) ? steps : []).forEach((s, i) => {
     const type = String((s && s.type) || '');
     const p = s && typeof s.p === 'object' && s.p ? s.p : {};
+    /* Bagian 4 (2 Dec 2026): an AI code step is a step this build CAN make now. It used to be "a feature this
+       build cannot make: 'ai_code_step'", which refused the whole tree and threw away the ten valid features. */
+    if (type === 'ai_code_step') {
+      out.push({ id: String((s && s.id) || `t${i + 1}`), type, p: {
+        code: String((s && s.code) || p.code || ''), shape: String((s && s.shape) || p.shape || ''),
+        state: String((s && s.state) || p.state || ''), reason: String((s && s.reason) || p.reason || (s && s.why) || '') } });
+      return;
+    }
     if (!FEAT[type]) { bad.push({ i: i + 1, type: type || '?', id: String((s && s.id) || '') }); return; }
     out.push({ id: String((s && s.id) || `t${i + 1}`), type, p: { ...p } });
   });
@@ -14382,8 +14430,10 @@ function treeFailedCard(p, bad) {
     h('b', null, L(`${bad.length} step(s) did not build`, `${bad.length} langkah gagal dibangun`)),
     h('ul', { class: 'tree-bad' }, bad.map((ft) => {
       const i = p.features.indexOf(ft);
-      return h('li', { 'data-step': String(i + 1) },
-        h('div', null, h('b', null, `${i + 1}. ${featName(ft)}`), h('span', null, ' · ' + String(ft.err))),
+      return h('li', { 'data-step': String(i + 1), 'data-type': ft.type },
+        h('div', null, h('b', null, `${i + 1}. ${featName(ft)}`), h('span', null, ' · ' + String(ft.err)),
+          ft.type === 'ai_code_step' ? h('span', { class: 'aibadge' },
+            L(`Not validated: ${String((ft.p || {}).shape || 'this shape')} missing`, `Belum tervalidasi: ${String((ft.p || {}).shape || 'bentuk ini')} belum ada`)) : null),
         h('div', { class: 'tree-fix' },
           h('button', { class: 'chip', onclick: () => { partSel = i; partArm = null; renderCad(); setLpTab('edit'); } },
             L('Fix this step', 'Perbaiki langkah ini')),
@@ -14396,6 +14446,7 @@ function treeFailedCard(p, bad) {
 { const st4 = document.createElement('style');
   st4.textContent = `.tree-src{margin:8px 0 4px}
  .tree-num{font-size:11px;margin-top:4px}
+ .aibadge{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;background:#4a2a00;color:#ffd9a0;font-size:10.5px;font-weight:600}
  .tree-bad{margin:4px 0 0 14px;padding:0;font-size:11.5px;display:flex;flex-direction:column;gap:6px}
  .tree-bad b{color:#ffd7d7}
  .tree-fix{display:flex;gap:6px;margin-top:4px;flex-wrap:wrap}`;

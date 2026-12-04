@@ -62,7 +62,7 @@ jobs:
 
       - name: Gate — the preview grid, click-to-build, the design flow and the review gate
         run: |
-          node tests/run-specs.mjs preview-build b3-feature-rung b4-grey-tools export-empty-assembly fea3d \
+          node tests/run-specs.mjs ai-code-step preview-build b3-feature-rung b4-grey-tools export-empty-assembly fea3d \
             s24-review-gate s26-gear-thermal s27-overlay s6-drawing t40-process-timeline \
             t41-design-flow-view t42-chat-starts-job t43-assembly-part-variants t44-no-client-veto
 
