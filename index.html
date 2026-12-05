@@ -1035,6 +1035,10 @@ body.focus:not(.focus-tree) .edge-l,body.focus:not(.focus-chat) .edge-r{display:
 .jv-row.prev{border-style:dashed} .jv-row.prev:hover{border-color:var(--muted)}
 .jv-badge{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;padding:1px 6px;border-radius:99px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
 .jv-badge.prev{border-color:var(--muted);color:var(--text);background:var(--accent-bg)} .jv-badge.ok{border-color:var(--muted);color:var(--text)} .jv-badge.bad{border-color:var(--bad);color:var(--bad)}
+/* Part 3/4 (5 Dec 2026): "belum dicek" is a warning, never the red of a failed build, and a broken preview is
+   marked as broken instead of reading like a normal preview. */
+.jv-badge.warn{border-color:#e8b64c;color:#e8b64c} .jv-row.broken{border-style:dashed;border-color:var(--bad)}
+.jv-stat{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px} .jv-stat .jv-badge{font-size:10px}
 .jv-score{color:var(--muted);font-size:11px} .jv-svgimg{width:100%;height:100%;object-fit:contain;display:block}
 .jv-building{color:var(--text);font-size:11.5px}
 .jf-link{cursor:pointer} .jf-link:hover b{text-decoration:underline} .jf-nolink{opacity:.9}
@@ -13633,6 +13637,50 @@ function jobFeatures(cad) {
   const steps = Array.isArray(cad && cad.steps) ? cad.steps : [];
   return steps.map((s) => String((s && s.name) || '')).filter(Boolean).slice(0, 24);
 }
+/** Part 3 (5 Dec 2026): the six statuses of one variant, each from the solver's own field. When a field is absent
+ * (an older job), it is derived the way the solver derives it: a recipe saying `built` never becomes a kernel-built
+ * solid, and a check that did not run is `not_checked`, never a pass. */
+function jobVariantStatuses(c) {
+  const pv = (c && c.preview) || {}, dfm = (c && c.dfm) || {}, st = (c && c.strength) || {};
+  const pick = (v, d) => v == null ? d : v;
+  const dfmState = String(pick(c && c.dfm_status, dfm.state === 'running' ? (dfm.failed ? 'fail' : 'pass')
+    : dfm.state === 'unavailable' ? 'unavailable' : 'not_checked'));
+  const feaState = String(pick(c && c.fea_status, st.state === 'running' ? 'pass'
+    : st.state === 'unavailable' ? 'unavailable' : st.state === 'needs_input' ? 'needs_input' : 'not_checked'));
+  return { preview_ready: !!pick(c && c.preview_ready, pv.state === 'ok'),
+    recipe_validated: c && c.recipe_validated !== undefined ? c.recipe_validated : null,
+    geometry_built: !!pick(c && c.geometry_built, false),
+    geometry_measured: !!pick(c && c.geometry_measured, false),
+    dfm_status: dfmState, fea_status: feaState, why: (c && c.status_why) || {} };
+}
+/** The six statuses as rows the card shows: label, word, and the reason when the word is not a pass. */
+function jobStatusRows(c) {
+  const s = jobVariantStatuses(c), why = s.why || {};
+  const word = (v) => v === 'pass' ? L('pass', 'lulus') : v === 'fail' ? L('fail', 'gagal')
+    : v === 'needs_input' ? L('needs input', 'butuh masukan') : v === 'unavailable' ? L('unavailable', 'tidak tersedia')
+      : v === 'running' ? L('running', 'berjalan')
+      : L('not checked', 'belum dicek');
+  const rows = [
+    ['preview', L('Preview', 'Pratinjau'), s.preview_ready ? L('ready', 'siap') : L('not ready', 'belum ada'), s.preview_ready, 'preview_ready'],
+    ['recipe', L('Recipe vs brief', 'Resep vs brief'), s.recipe_validated === true ? L('matches', 'cocok')
+      : s.recipe_validated === false ? L('does not match', 'tidak cocok') : L('not compared', 'belum dibandingkan'), s.recipe_validated === true, 'recipe_validated'],
+    ['geometry', L('Geometry (kernel)', 'Geometri (kernel)'), s.geometry_built ? L('built', 'dibangun') : L('not built', 'belum dibangun'), s.geometry_built, 'geometry_built'],
+    ['measured', L('Measured', 'Diukur'), s.geometry_measured ? L('measured', 'diukur') : L('not measured', 'belum diukur'), s.geometry_measured, 'geometry_measured'],
+    ['dfm', 'DFM', word(s.dfm_status), s.dfm_status === 'pass', 'dfm_status'],
+    ['fea', L('Strength', 'Kekuatan'), word(s.fea_status), s.fea_status === 'pass', 'fea_status']];
+  return rows.map(([k, label, value, good, key]) => ({ k, label, value, good,
+    why: String(why[key] || ''), warn: /not checked|belum dicek|not built|belum|not measured|not compared|not ready|running|berjalan/i.test(value) }));
+}
+/** What a variant card says when it has no picture: `not checked` is yellow, never the red of a failed build. */
+function jobVariantBadge(info) {
+  if (info.ok) return null;
+  if (info.broken) return h('span', { class: 'jv-badge warn', title: info.previewReason },
+    L('preview rusak — not a result', 'preview rusak — bukan hasil'));
+  if (info.previewable) return null;
+  if (info.loopStatus === 'not_checked') return h('span', { class: 'jv-badge warn', title: info.loopLabel || '' }, L('not checked', 'belum dicek'));
+  if (info.loopStatus === 'not_finished') return h('span', { class: 'jv-badge warn' }, L('not finished', 'belum selesai'));
+  return h('span', { class: 'jv-badge bad' }, L('failed', 'gagal'));
+}
 /** one row of the variants tree: what it is called, which rung built it, and why not when it did not */
 function jobVariantInfo(c, i) {
   const cad = c && c.cad, tree = Array.isArray(cad && cad.feature_tree) ? cad.feature_tree : [];
@@ -13658,13 +13706,17 @@ function jobVariantInfo(c, i) {
   const pv = (c && c.preview) || null;
   const fit = c && c.score && Array.isArray(c.score.values)
     ? (c.score.values.find((v) => v && v.k === 'brief_fit') || {}).value : null;
+  /* Part 4 (5 Dec 2026): a preview drawn only because the sketch failed is `broken`. It keeps its outline so the
+   * engineer sees it, but the card labels it `preview rusak` with the reason and it is not a normal preview. */
+  const broken = !!(pv && (pv.state === 'broken' || pv.broken));
   return { n: i + 1, name: String((c && c.name) || `Variant ${i + 1}`), idea: String((c && c.idea) || ''), ok,
-    built: !!(c && c.built), previewable: !!(c && !c.built),
+    built: !!(c && c.built), previewable: !!(c && !c.built), broken,
     label: loop ? loopLabel : String((c && c.label) || 'Preview — not built'), loop, loopStatus, loopLabel,
     /* Rule 11: only a variant the loop called done may be exported */
     exportable: ok && doneOrNone,
-    svg: pv && pv.state === 'ok' && pv.svg ? jobSafeSvg(pv.svg) : null,
-    previewReason: String((pv && (pv.reason || pv.source)) || ''),
+    statuses: jobVariantStatuses(c), statusRows: jobStatusRows(c),
+    svg: pv && (pv.state === 'ok' || broken) && pv.svg ? jobSafeSvg(pv.svg) : null,
+    previewReason: String((pv && (pv.reason || pv.sketch_error || pv.source)) || ''),
     score: fit != null && fit !== '' ? `${L('brief fit', 'kesesuaian brief')} ${Math.round(+fit * 100)}%`
       : L('estimated from concept', 'perkiraan dari konsep'),
     rung: String((c && c.rung) || (ok ? (tree.length ? (c && c.ai_code_step ? 'hybrid' : 'features') : 'code') : 'failed')),
@@ -13934,7 +13986,8 @@ function jobVariantsBox(job) {
       if (info.ok) jobPick(job, i);
       else if (info.previewable) jobBuildPreview(job, i);
     };
-    rows.append(h('div', { class: 'jv-row' + (chosen ? ' on' : '') + (info.ok ? '' : info.previewable ? ' prev' : ' bad'),
+    rows.append(h('div', { class: 'jv-row' + (chosen ? ' on' : '') + (info.ok ? '' : info.broken ? ' broken'
+      : info.previewable ? ' prev' : info.loopStatus === 'not_checked' || info.loopStatus === 'not_finished' ? ' prev' : ' bad'),
       role: info.ok || info.previewable ? 'button' : 'note', tabindex: info.ok || info.previewable ? '0' : '-1',
       'aria-pressed': chosen ? 'true' : 'false', 'aria-label': `${info.n}. ${info.name}`,
       title: info.ok ? info.name + (info.idea ? ' — ' + info.idea : '')
@@ -13943,10 +13996,15 @@ function jobVariantsBox(job) {
       onclick: click,
       onkeydown: (e) => { if ((info.ok || info.previewable) && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); click(); } } },
       h('div', { class: 'jv-pic' + (pic ? '' : info.ok || info.previewable ? ' pending' : '') }, pic,
-        info.ok ? null : info.previewable ? null : h('span', { class: 'badge bad' }, L('failed', 'gagal'))),
+        jobVariantBadge(info)),
       h('div', { class: 'jv-txt' }, h('b', null, `${info.n}. ${info.name}`),
         /* the label sits in the row, where it reads in full: "Preview — not built" */
-        info.loopLabel ? h('span', { class: 'jv-badge ' + (info.ok ? 'ok' : 'bad') }, info.loopLabel) : null,
+        info.loopLabel ? h('span', { class: 'jv-badge ' + (info.ok ? 'ok' : info.loopStatus === 'not_checked' || info.loopStatus === 'not_finished' ? 'warn' : 'bad') }, info.loopLabel) : null,
+        /* Part 3: the six statuses, each its own word; a `not_checked` one is yellow with its reason. */
+        (info.built || info.broken) && info.statusRows.length
+          ? h('span', { class: 'jv-stat' }, info.statusRows.map((r) => h('span', {
+            class: 'jv-badge ' + (r.good ? 'ok' : r.warn ? 'warn' : 'bad'), title: r.why || '' }, `${r.label}: ${r.value}`)))
+          : null,
         info.ok ? h('span', { class: 'jv-badge ok' }, L(`built: ${info.rung}`, `dibangun: ${info.rung}`))
           : info.previewable ? h('span', { class: 'jv-badge prev' }, info.label) : null,
         info.ok && job.mass && job.mass[i] != null
@@ -13956,7 +14014,9 @@ function jobVariantsBox(job) {
           + (job.buildRound ? L(`round ${job.buildRound}`, `putaran ${job.buildRound}`)
             + (job.buildRetrying ? ' · ' + L('retrying', 'mencoba lagi') : '') : String(job.buildStep || '')))
           : info.ok ? (info.idea ? h('small', null, info.idea) : null)
-            : info.previewable ? [h('small', { class: 'jv-score' }, `${L('score', 'skor')}: ${info.score}`),
+            : info.previewable ? [info.broken
+              ? h('small', { class: 'bad' }, L('preview rusak: ', 'preview rusak: ') + info.previewReason.slice(0, 240))
+              : h('small', { class: 'jv-score' }, `${L('score', 'skor')}: ${info.score}`),
               h('small', null, L('click to build this one', 'klik untuk membangun yang ini'))]
               : info.loop ? h('small', { class: 'bad' }, info.loop.message.slice(0, 300) || L('the build is not done', 'bangunnya belum selesai'))
                 : h('small', { class: 'bad' }, L('did not build: ', 'gagal dibangun: ') + info.reason.slice(0, 300)),
@@ -14123,6 +14183,14 @@ function estText(est) {
     h('span', null, [job.round ? L(`round ${job.round}`, `ronde ${job.round}`) : '', job.elapsed != null ? `${f(job.elapsed, 0)} s` : '', job.estimate && job.status === 'running' ? estText(job.estimate) : ''].filter(Boolean).join(' · ')),
     stopBtn);
   box.append(head);
+  /* Part 3 (5 Dec 2026): the job's six statuses, so "not checked" is readable as not checked (yellow, with its
+   * reason) instead of being folded into a green tick or a red failure. */
+  const jobStatus = (job.result && (job.result.status_why || job.result.preview_ready !== undefined
+    || job.result.recipe_validated !== undefined)) ? jobStatusRows(job.result) : [];
+  if (jobStatus.length) box.append(h('div', { class: 'jv-stat', id: 'jobStatuses' },
+    h('b', null, L('Status: ', 'Status: ')),
+    ...jobStatus.map((r) => h('span', { class: 'jv-badge ' + (r.good ? 'ok' : r.warn ? 'warn' : 'bad'),
+      title: r.why || '' }, `${r.label}: ${r.value}`))));
   /* Bagian 4: a job that did not finish says why, in yellow (needs input) or red (failed) - never a green tick */
   if ((job.status === 'needs_input' || job.status === 'failed') && (job.error || (job.questions || []).length)) {
     box.append(h('div', { class: job.status === 'failed' ? 'warnbox bad' : 'warnbox' },
