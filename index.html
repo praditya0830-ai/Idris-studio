@@ -5634,16 +5634,21 @@ function renderAppearance() {
  * invented: the total is shown and the assumed-price providers are listed. About shows whether search and the
  * reference database are configured and which provider is used — never a key. */
 let aiUsageCache = null, aiUsageAt = 0, refsStatusCache = null, refsStatusAt = 0;
+/* Part 5 of 5 Dec 2026: "AI today" is the solver's count from GET /ai/usage, never a count kept in this page. The
+ * divisor is the solver's own cap; when a payload leaves it out, the documented daily cap is shown - the count itself
+ * is still the solver's, so a page that was open for hours cannot report a different number from the server. */
+const AI_DAILY_CAP = 300;
 /* The same GET /ai/usage, as the small badge in the corner (Arya: the AI bill must be visible, not buried). It is
  * read when the studio starts and after each chat answer — never on a timer — and every label is the solver's. */
 function aiBadgePaint() {
   const el = $('#aiBadge'); if (!el) return;
   const d = aiUsageCache;
   if (!d || d.calls_today == null) { el.hidden = true; return; }
-  const cap = d.calls_today_cap != null ? d.calls_today_cap : null;
-  const left = d.calls_today_left != null ? d.calls_today_left : (cap != null ? Math.max(0, cap - d.calls_today) : null);
+  const cap = d.calls_today_cap != null ? d.calls_today_cap : AI_DAILY_CAP;
+  const left = d.calls_today_left != null ? d.calls_today_left : Math.max(0, cap - d.calls_today);
   el.hidden = false;
-  el.textContent = L(`AI today: ${fi(d.calls_today)}${cap != null ? ' / ' + fi(cap) : ''}`, `AI hari ini: ${fi(d.calls_today)}${cap != null ? ' / ' + fi(cap) : ''}`);
+  el.textContent = L(`AI today: ${fi(d.calls_today)} / ${fi(cap)}`, `AI hari ini: ${fi(d.calls_today)} / ${fi(cap)}`);
+  el.setAttribute('data-calls-today', String(d.calls_today));
   const near = left != null && cap != null && left <= Math.max(1, Math.round(cap * 0.1));
   el.classList.toggle('blocked', !!d.blocked);
   el.classList.toggle('hot', !d.blocked && near);
@@ -5669,7 +5674,7 @@ function aiUsageBox() {
     box.innerHTML = '';
     if (!aiUsageCache) return box.append(h('p', { class: 'apx-sub' }, L('The solver did not answer GET /ai/usage, so there is no usage to show.', 'Solver tidak menjawab GET /ai/usage, jadi tidak ada pemakaian untuk ditampilkan.')));
     const d = aiUsageCache, t = d.tokens_today || {};
-    box.append(kv(L('Calls today', 'Panggilan hari ini'), `${d.calls_today} / ${d.calls_today_cap}` + (d.calls_today_left != null ? ` · ${d.calls_today_left} ` + L('left', 'tersisa') : '')),
+    box.append(kv(L('Calls today', 'Panggilan hari ini'), `${d.calls_today} / ${d.calls_today_cap != null ? d.calls_today_cap : AI_DAILY_CAP}` + (d.calls_today_left != null ? ` · ${d.calls_today_left} ` + L('left', 'tersisa') : '')),
       kv(L('Tokens today (in / out)', 'Token hari ini (masuk / keluar)'), `${t.input ?? 0} / ${t.output ?? 0}`),
       kv(L('Estimated cost today', 'Perkiraan biaya hari ini'), `$${f(d.estimated_cost_usd_today, 4)}`),
       kv(L('Estimated cost this month', 'Perkiraan biaya bulan ini'), `$${f(d.estimated_cost_usd_month, 4)}` + (d.monthly_budget_usd != null ? ` / $${f(d.monthly_budget_usd, 2)}` : '')),
@@ -13540,7 +13545,9 @@ async function pollJob(job) {
       if (ev.d.next_after != null) job.nextAfter = +ev.d.next_after || job.nextAfter;
       job.activity = (job.activity || []).slice(-400);
     }
-    job.events = Array.isArray(b.events) ? b.events : job.events; job.stage = b.stage || job.stage; job.elapsed = b.elapsed_s;
+    job.events = Array.isArray(b.events) ? b.events : job.events; job.stage = b.stage || job.stage;
+    /* Part 5 (5 Dec 2026): the timer is the solver's elapsed_s, not this page's own clock. */
+    job.elapsed_s = b.elapsed_s != null ? b.elapsed_s : job.elapsed_s; job.elapsed = job.elapsed_s;
     /* the job's own stage table: 6 stages for a part (design_rules.PART_STAGES); the bar is drawn from it */
     job.stages = Array.isArray(b.stages) ? b.stages : job.stages; job.rule = b.rule || job.rule;
     job.round = Math.max(job.round, ...job.events.map((e) => +e.round || 0));
@@ -14205,10 +14212,12 @@ function estText(est) {
     sel.addEventListener('change', () => { setJobVariants(job, +sel.value || 5); });
     box.append(h('p', { class: 'job-timer' }, h('span', null, L('Variants: ', 'Varian: ')), sel));
   }
-  /* the timer counts the seconds since the job started; it never guesses how long thinking takes */
+  /* Part 5 (5 Dec 2026): the timer repeats the solver's elapsed_s. A page clock is used only before the first poll
+     has come back, and the row says which one it is, so a long-open tab cannot show a time the job does not have. */
   if (job.status === 'running') {
-    const secs = job.elapsed != null ? job.elapsed : Math.round((Date.now() - (job.t0 || Date.now())) / 1000);
-    box.append(h('p', { class: 'job-timer', id: 'jobTimer' }, L('Working for ', 'Berjalan '), h('b', null, jfTime(secs))));
+    const fromApi = job.elapsed_s != null;
+    const secs = fromApi ? job.elapsed_s : Math.round((Date.now() - (job.t0 || Date.now())) / 1000);
+    box.append(h('p', { class: 'job-timer', id: 'jobTimer', 'data-source': fromApi ? 'api' : 'local' }, L('Working for ', 'Berjalan '), h('b', null, jfTime(secs))));
     const idle = Math.round((Date.now() - (job.lastEventAt || job.t0 || Date.now())) / 1000);
     if (idle >= 60) box.append(h('p', { class: 'job-idle', id: 'jobIdle' }, L(`Still thinking — last activity ${jfTime(idle)} ago`, `Masih berpikir — aktivitas terakhir ${jfTime(idle)} lalu`)));
   }
@@ -14216,7 +14225,8 @@ function estText(est) {
   if (job.status === 'running') box.append(jobFeed(job));
   else if ((job.activity || []).length) {
     const n = job.activity.filter((e) => e.kind !== 'heartbeat').length;
-    const mins = Math.max(1, Math.round(((job.elapsed || (Date.now() - (job.t0 || Date.now())) / 1000) / 60)));
+    const mins = Math.max(1, Math.round(((job.elapsed_s != null ? job.elapsed_s
+      : (job.elapsed || (Date.now() - (job.t0 || Date.now())) / 1000)) / 60)));
     box.append(h('details', { class: 'job-reason' }, h('summary', null, L(`See reasoning (${n} steps, ${mins} min)`, `Lihat penalaran (${n} langkah, ${mins} menit)`)), jobFeed(job)));
   }
   if (job.stopping) box.append(h('p', { class: 'job-timer' }, L('Stopping at the next safe point…', 'Berhenti di titik aman berikutnya…')));
