@@ -28,7 +28,9 @@ const CONTRACT = {
     { id: 'f1', kind: 'feature', quote: 'dua lubang M8', value: 'M8', unit: null, value_mm: 9, label: 'assumed', bolt: 'M8' },
   ],
 };
-const JOB = { id: 'job-t45', status: 'done', result: { contract: JSON.parse(JSON.stringify(CONTRACT)) } };
+const JOB = { id: 'job-t45', status: 'done', request: 'bikin braket L dari pelat baja 3 mm', answer: '',
+  events: [], activity: [], variants: [], roundsData: [], stages: [],
+  result: { contract: JSON.parse(JSON.stringify(CONTRACT)), answer: '', checks: [], variants: [] } };
 const PART = { name: 'braket L', material: 'steel', fromJob: true,
   features: [{ id: 's1', type: 'sketch', p: { shape: 'rect', w: 40, h: 60 } },
              { id: 's2', type: 'push', p: { dist: 3 } },
