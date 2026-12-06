@@ -8506,7 +8506,19 @@ async function rebuildPart(fit) {
   } catch (e) {
     partInfo = null; say(h('div', { class: 'warnbox bad' }, h('b', null, L('The CAD kernel could not load', 'Kernel CAD tidak bisa dimuat')),
       para(L(`The part tools need the kernel files in a kernel/ (or Kernel/) folder next to index.html (${String(e.message || e).slice(0, 120)}).`, `Alat part butuh file kernel di folder kernel/ (atau Kernel/) di samping index.html (${String(e.message || e).slice(0, 120)}).`))));
-  } finally { partBusy = false; savePart(); renderCad(); renderTree(); }
+  } finally {
+    partBusy = false;
+    /* Bagian 4: an edit is a different tree than the one the job was built from. The first build of an opened
+     * variant is the baseline; every later one is an edit, and it is sent to the server to be built, measured and
+     * judged against the locked contract. */
+    if (state.part) {
+      const sig = JSON.stringify(state.part.features || []);
+      const edited = !!state.part.builtSig && state.part.builtSig !== sig;
+      state.part.builtSig = sig;
+      if (edited) scheduleJobRecheck();
+    }
+    savePart(); renderCad(); renderTree();
+  }
 }
 function startPart(saved) {
   if (state.busy) return;
@@ -13460,6 +13472,14 @@ function briefChips(j, box) {
  * 4 (D2) Report button -> POST /report/part (numbers copied from the kernel and the solver).
  * 8     Solvers & benchmarks page (GET /solvers, GET /verify); a 429 / daily budget answer is shown as it is. */
 let designJob = null;
+/* The test handle tests/t45-recheck-after-edit.spec.mjs uses to make a real edit in a real browser. It exposes only
+ * what the UI itself calls; nothing here can pass a check or edit a contract. */
+window.IDRIS = Object.assign(window.IDRIS || {}, {
+  rebuildPart: (fit) => rebuildPart(fit), jobRecheck: (j, p) => jobRecheck(j, p),
+  getJob: () => designJob, setJob: (j) => { designJob = j; renderJob(); },
+  openJobTree: (cad) => jobOpenTree(cad), state: () => state, renderJob: () => renderJob(),
+  stepsOfPart: (p) => jobStepsOf(p),
+});
 const budgetHit = (st, d) => st === 429 || /daily ai budget/i.test(String((d && (d.error || d.answer || d.detail)) || ''));
 async function apiJSON(path, body, ms = 30000, ext) {
   const ctrl = new AbortController(), to = setTimeout(() => ctrl.abort(), ms);
@@ -14188,6 +14208,55 @@ function jobContractRows(job) {
   });
 }
 function jobAllPass(rows) { return Array.isArray(rows) && rows.length > 0 && rows.every((x) => x && x.state === 'pass'); }
+
+/* Bagian 4 (6 Dec 2026): an edit in the feature tree is not judged in the browser. The tree goes to the server, the
+ * worker builds and measures it, the locked contract is checked there, and the rows come back so the panel can mark
+ * exactly the items the edit broke. The contract itself is never edited here: the server refuses a contract whose
+ * items no longer match its lock, and this side only displays what came back. */
+function jobStepsOf(part) {
+  const feats = (part && Array.isArray(part.features) ? part.features : []).filter((f) => f && !f.off && f.type !== 'ai_code_step');
+  return feats.map((f) => ({ id: f.id, type: f.type, p: { ...(f.p || {}) } }));
+}
+function jobRecheckNote(job) {
+  const r = (job && job.recheck) || null;
+  if (!r) return null;
+  const word = r.state === 'running' ? L('checking the edit on the server…', 'mengcek hasil edit di server…')
+    : r.state === 'pass' ? L('the edited tree passed every item', 'hasil edit lolos semua item')
+    : r.state === 'broken' ? L('the edit broke: ', 'hasil edit melanggar: ') + (r.broken || []).join(', ')
+    : r.state === 'failed' ? L('the edit was not checked: ', 'hasil edit tidak dicek: ') + String(r.reason || '').slice(0, 240)
+    : L('the edit was not sent: ', 'hasil edit tidak dikirim: ') + String(r.reason || '').slice(0, 240);
+  return h('div', { class: 'ck-recheck ' + (r.state === 'pass' ? 'ok' : r.state === 'running' ? '' : 'bad'),
+    id: 'jobRecheck', 'data-state': String(r.state || ''), role: 'status', 'aria-live': 'polite' }, word);
+}
+async function jobRecheck(job, part) {
+  const steps = jobStepsOf(part || state.part);
+  if (!job || !job.id) return null;
+  if (!steps.length) { job.recheck = { state: 'skipped', reason: L('the tree has no step to send', 'pohon tidak punya langkah untuk dikirim') }; renderJob(); return job.recheck; }
+  job.recheck = { state: 'running', steps: steps.length }; renderJob();
+  const res = await apiJSON(`/design/job/${encodeURIComponent(job.id)}/recheck`,
+    { steps, material: (part && part.material) || null }, 90000)
+    .catch((err) => ({ ok: false, status: 0, d: { error: err.message } }));
+  if (!res.ok) {
+    job.recheck = { state: 'failed', reason: String((res.d && (res.d.error || res.d.detail)) || ('HTTP ' + res.status)).slice(0, 300) };
+    /* The tree on screen was not judged: the verdict that came with the job belongs to the tree it arrived with, so
+     * it is dropped instead of staying green (nothing on screen may say a check passed for an unjudged edit). */
+    if (job.contract) { const { check, ...rest } = job.contract; job.contract = rest; }
+    if (job.result) job.result = { ...job.result, contract: job.contract };
+  } else {
+    const d = res.d || {}, ck = d.check || {};
+    job.recheck = { state: d.success ? 'pass' : 'broken', broken: Array.isArray(ck.broken) ? ck.broken : [],
+      at: Date.now(), verdict: ck.verdict || null };
+    if (d.contract) { job.contract = d.contract; if (job.result) job.result = { ...job.result, contract: d.contract }; }
+  }
+  renderJob();
+  return job.recheck;
+}
+let jobRecheckTimer = null;
+function scheduleJobRecheck() {
+  if (!designJob || !designJob.id || !state.part || !state.part.fromJob) return;
+  clearTimeout(jobRecheckTimer);
+  jobRecheckTimer = setTimeout(() => { jobRecheck(designJob, state.part); }, 500);
+}
 function jobRoundsRows(job) {
   const r = (job && job.result) || {};
   const cs = Array.isArray(r.concepts) ? r.concepts : [];
@@ -14233,6 +14302,7 @@ function jobContractBox(job) {
     h('div', { class: 'job-contract-h' }, h('b', null, L('Contract (locked from the brief)', 'Kontrak (dikunci dari brief)')),
       jobAllPass(rows) ? h('span', { class: 'ck-pass-all' }, L('All checks pass', 'Semua cek lolos'))
         : h('span', { class: 'ck-not-all' }, L('Not all checks pass', 'Belum semua cek lolos'))));
+  const rn = jobRecheckNote(job); if (rn) box.append(rn);
   const table = h('table', { class: 'grid ck-table' },
     h('thead', null, h('tr', null, ...[L('Item', 'Item'), L('From the brief', 'Dari brief'), L('Value', 'Nilai'),
       L('Status', 'Status'), L('Measured', 'Terukur')].map((x) => h('th', null, x)))));
@@ -14250,7 +14320,9 @@ function jobContractBox(job) {
         onclick: () => jobRevert(job, r.id) }, L('Revert', 'Kembalikan')));
     }
     if (r.reverted) status.append(h('small', null, ' ' + L('reverted to the given value', 'dikembalikan ke nilai brief')));
-    body.append(h('tr', { 'data-item': String(r.id), 'data-state': r.state },
+    const brokeNow = !!((job.recheck || {}).broken || []).includes(r.id) || !!(job.recheck && job.recheck.state === 'pass' && false);
+    body.append(h('tr', { 'data-item': String(r.id), 'data-state': r.state, class: brokeNow ? 'ck-broken' : null,
+      'data-broke-now': brokeNow ? '1' : null },
       h('td', { style: 'text-align:left' }, `${r.id} · ${r.kind || ''}`),
       h('td', { style: 'text-align:left', title: r.quote }, r.quote.length > 90 ? r.quote.slice(0, 87) + '…' : r.quote),
       h('td', null, val || '—'), status, h('td', null, measured)));
@@ -19068,7 +19140,11 @@ window.__idris = { state, parseText, viewer, frameFit, chat: (t) => chatAI(t), p
  .wlwhy{color:#9aa1ab;font-size:11px}
  .wlrounds{margin:6px 0 6px 16px;padding:0;color:#c8cdd5}
  /* Part 6 (6 Dec 2026): the contract table and the round feed in the job panel */
- .job-contract{margin:8px 0;border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:var(--panel)}
+ .ck-recheck{margin:4px 0 6px;font-size:11.5px}
+.ck-recheck.ok{color:#9fe6b0}
+.ck-recheck.bad{color:#ffb3b3}
+tr.ck-broken td{background:rgba(255,90,90,.12)}
+.job-contract{margin:8px 0;border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:var(--panel)}
  .job-contract-h{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:4px}
  .ck-pass-all{color:var(--ok);font-weight:600;font-size:11px} .ck-not-all{color:var(--warn);font-weight:600;font-size:11px}
  .ck-table{width:100%;font-size:11px} .ck-table td,.ck-table th{vertical-align:top;padding:2px 4px}
