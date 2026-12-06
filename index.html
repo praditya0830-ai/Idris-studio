@@ -14238,6 +14238,10 @@ async function jobRecheck(job, part) {
     .catch((err) => ({ ok: false, status: 0, d: { error: err.message } }));
   if (!res.ok) {
     job.recheck = { state: 'failed', reason: String((res.d && (res.d.error || res.d.detail)) || ('HTTP ' + res.status)).slice(0, 300) };
+    /* The tree on screen was not judged: the verdict that came with the job belongs to the tree it arrived with, so
+     * it is dropped instead of staying green (nothing on screen may say a check passed for an unjudged edit). */
+    if (job.contract) { const { check, ...rest } = job.contract; job.contract = rest; }
+    if (job.result) job.result = { ...job.result, contract: job.contract };
   } else {
     const d = res.d || {}, ck = d.check || {};
     job.recheck = { state: d.success ? 'pass' : 'broken', broken: Array.isArray(ck.broken) ? ck.broken : [],
