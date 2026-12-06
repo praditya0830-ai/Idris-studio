@@ -63,7 +63,8 @@ try {
         check: { items: contract.check.items, done: allPass, verdict: contract.check.verdict,
           broken: contract.check.broken } });
     }
-    if (url.includes('/kernel/') || /\.(woff2?|png|svg|css)$/.test(url)) return route.continue();
+    // the page and its own code are real; only the solver is mocked
+    if (req.resourceType() === 'document' || /\.(js|mjs|css|woff2?|png|svg|json|wasm)$/.test(url)) return route.continue();
     return json({ success: true, intent: 'discuss', answer: '' });
   });
 
