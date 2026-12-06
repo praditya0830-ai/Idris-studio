@@ -14162,6 +14162,114 @@ async function jobStop(job) {
   renderJob();
 }
 const statusDot = (s) => s === 'pass' ? 'ok' : s === 'fail' ? 'bad' : s === 'running' || s === 'waiting' ? 'run' : s === 'warn' ? 'warn' : 'muted';
+/* ---- Part 6 (6 Dec 2026): the locked contract, every item, and the rounds that got here --------------------
+ * The solver hands back the locked contract (`contract.items`) next to one check row per item (`contract.check`).
+ * This panel shows the item's own words (`quote`), the value as written and in mm, its status, and the number the
+ * kernel measured. The green line "All checks pass" is printed only when every single row is `pass`: one
+ * `not_checked`, `missing`, `conflict` or `changed_from_given` and the panel says so instead.
+ */
+function jobContractRows(job) {
+  const r = (job && job.result) || {};
+  const cs = Array.isArray(r.concepts) ? r.concepts : [];
+  const fromVariant = cs.map((c) => c && c.contract).find((c) => c && typeof c === 'object');
+  const c = (job && job.contract && typeof job.contract === 'object') ? job.contract : (fromVariant || r.contract || null);
+  if (!c || typeof c !== 'object') return [];
+  const check = (c.check && Array.isArray(c.check.items)) ? c.check.items : [];
+  const by = {};
+  for (const row of check) if (row && row.id != null) by[String(row.id)] = row;
+  const items = Array.isArray(c.items) ? c.items : [];
+  return items.map((it) => {
+    const row = by[String(it.id)] || {};
+    const changed = it.changed_from_given || (row.changed_from_given) || null;
+    return { id: it.id, kind: it.kind, quote: String(it.quote || ''), value: it.value, unit: it.unit,
+      value_mm: it.value_mm != null ? it.value_mm : null, state: String(row.state || (changed ? 'changed_from_given' : 'not_checked')),
+      observed: row.observed != null ? row.observed : null, reason: row.reason || it.note || '',
+      changed_from_given: changed, reverted: !!(job && job.reverted && job.reverted[String(it.id)]) };
+  });
+}
+function jobAllPass(rows) { return Array.isArray(rows) && rows.length > 0 && rows.every((x) => x && x.state === 'pass'); }
+function jobRoundsRows(job) {
+  const r = (job && job.result) || {};
+  const cs = Array.isArray(r.concepts) ? r.concepts : [];
+  const out = [];
+  for (let i = 0; i < cs.length; i++) {
+    const wl = (cs[i] && cs[i].work_loop) || {};
+    const hist = Array.isArray(wl.history) ? wl.history : [];
+    for (const x of hist) {
+      if (!x || !x.remedy) continue;
+      const failed = ([]).concat(x.failed || [], x.items || []).map((y) => (y && (y.id || y.name)) || y).filter(Boolean);
+      out.push({ variant: i + 1, round: x.n || x.round || 0, failed,
+        idea: String(x.remedy.what || x.remedy.kind || ''), label: String(x.remedy.label || '') });
+    }
+  }
+  return out;
+}
+function jobRevert(job, itemId) {
+  const rows = jobContractRows(job);
+  const row = rows.find((x) => String(x.id) === String(itemId));
+  if (!row || !row.changed_from_given) return null;
+  const revertTo = row.changed_from_given.revert_to != null ? row.changed_from_given.revert_to : row.value;
+  job.reverted = job.reverted || {};
+  job.reverted[String(itemId)] = revertTo;
+  const r = (job && job.result) || {};
+  for (const c of (Array.isArray(r.concepts) ? r.concepts : [])) {
+    const cad = c && c.cad; if (!cad) continue;
+    for (const q of (Array.isArray(cad.params) ? cad.params : [])) {
+      if (q && (String(q.k) === String(row.changed_from_given.field || '') || String(q.name || '') === String(row.changed_from_given.field || ''))) q.value = revertTo;
+    }
+    for (const q of (Array.isArray(cad.numbers) ? cad.numbers : [])) {
+      if (q && (String(q.name || q.k) === String(row.changed_from_given.field || '') || String(q.k) === String(itemId))) q.value = revertTo;
+    }
+  }
+  renderJob();
+  return revertTo;
+}
+const CK_LABEL = { pass: 'pass', fail: 'fail', not_checked: 'not checked', missing: 'missing',
+  conflict: 'conflict', changed_from_given: 'changed from given' };
+function jobContractBox(job) {
+  const rows = jobContractRows(job);
+  if (!rows.length) return null;
+  const box = h('div', { class: 'job-contract', id: 'jobContract' },
+    h('div', { class: 'job-contract-h' }, h('b', null, L('Contract (locked from the brief)', 'Kontrak (dikunci dari brief)')),
+      jobAllPass(rows) ? h('span', { class: 'ck-pass-all' }, L('All checks pass', 'Semua cek lolos'))
+        : h('span', { class: 'ck-not-all' }, L('Not all checks pass', 'Belum semua cek lolos'))));
+  const table = h('table', { class: 'grid ck-table' },
+    h('thead', null, h('tr', null, ...[L('Item', 'Item'), L('From the brief', 'Dari brief'), L('Value', 'Nilai'),
+      L('Status', 'Status'), L('Measured', 'Terukur')].map((x) => h('th', null, x)))));
+  const body = h('tbody', null);
+  for (const r of rows) {
+    const val = (r.value != null ? String(r.value) : '') + (r.unit ? ' ' + r.unit : '')
+      + (r.value_mm != null && r.unit && String(r.unit).toLowerCase() !== 'mm' ? ` (= ${f(r.value_mm, 2)} mm)` : '');
+    const measured = r.observed == null ? '—' : (typeof r.observed === 'object'
+      ? (r.observed.value != null ? f(r.observed.value, 2) : JSON.stringify(r.observed)).slice(0, 60) : String(r.observed));
+    const status = h('td', null, h('span', { class: 'ck ' + r.state, title: r.reason || '' },
+      L(CK_LABEL[r.state] || r.state, CK_LABEL[r.state] || r.state)));
+    if (r.changed_from_given && !r.reverted) {
+      status.append(h('button', { class: 'chip ck-revert', 'data-item': String(r.id),
+        title: L('Put the brief’s own number back and rebuild', 'Kembalikan angka brief dan bangun ulang'),
+        onclick: () => jobRevert(job, r.id) }, L('Revert', 'Kembalikan')));
+    }
+    if (r.reverted) status.append(h('small', null, ' ' + L('reverted to the given value', 'dikembalikan ke nilai brief')));
+    body.append(h('tr', { 'data-item': String(r.id), 'data-state': r.state },
+      h('td', { style: 'text-align:left' }, `${r.id} · ${r.kind || ''}`),
+      h('td', { style: 'text-align:left', title: r.quote }, r.quote.length > 90 ? r.quote.slice(0, 87) + '…' : r.quote),
+      h('td', null, val || '—'), status, h('td', null, measured)));
+  }
+  table.append(body); box.append(table);
+  const open = rows.filter((r) => r.state !== 'pass');
+  if (open.length) box.append(h('p', { class: 'ck-open' }, L('Not checked or not passed: ', 'Belum dicek atau belum lolos: ')
+    + open.map((r) => `${r.id} (${CK_LABEL[r.state] || r.state})`).join(', ')));
+  return box;
+}
+function jobRoundsBox(job) {
+  const rows = jobRoundsRows(job);
+  if (!rows.length) return null;
+  return h('div', { class: 'job-rounds', id: 'jobRounds' },
+    h('b', null, L('Rounds', 'Putaran')),
+    h('ol', null, rows.slice(-12).map((r) => h('li', { 'data-round': String(r.round) },
+      L(`round ${r.round}`, `putaran ${r.round}`) + ` · ${L('failed items', 'item gagal')}: `
+      + (r.failed.length ? r.failed.join(', ') : '—') + ` · ${L('new way', 'cara baru')}: ${r.idea || '—'}`))));
+}
 function renderJob() {
   const vp = $('#viewport'); let box = $('#jobPanel'); const job = designJob;
   if (!job) { if (box) box.remove(); return; }
@@ -14244,6 +14352,9 @@ function estText(est) {
     if (job.status === 'done') { const r = job.result || {};
     if (Array.isArray(r.concepts) && r.concepts.length) { box.append(jobVariantsBox(job)); jobThumbs(job); }
     box.append(trustBox(r.label, Array.isArray(r.checks) ? r.checks : [], jobMeta(r).not_checked));
+    /* Part 6: the locked contract, item by item, and the rounds that led here */
+    const ck = jobContractBox(job); if (ck) box.append(ck);
+    const rb = jobRoundsBox(job); if (rb) box.append(rb);
   }
   if (job.queue && job.queue.length) box.append(h('div', { class: 'warnbox' }, L(`${job.queue.length} message(s) queued: `, `${job.queue.length} pesan dalam antrean: `) + job.queue.join(' \u00B7 ')));
 }
@@ -18956,6 +19067,16 @@ window.__idris = { state, parseText, viewer, frameFit, chat: (t) => chatAI(t), p
  .wl-ok .wlicon{color:#7fe3a1}.wl-bad .wlicon{color:#ff8f8f}.wl-unk .wlicon{color:#ffd9a0}
  .wlwhy{color:#9aa1ab;font-size:11px}
  .wlrounds{margin:6px 0 6px 16px;padding:0;color:#c8cdd5}
+ /* Part 6 (6 Dec 2026): the contract table and the round feed in the job panel */
+ .job-contract{margin:8px 0;border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:var(--panel)}
+ .job-contract-h{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:4px}
+ .ck-pass-all{color:var(--ok);font-weight:600;font-size:11px} .ck-not-all{color:var(--warn);font-weight:600;font-size:11px}
+ .ck-table{width:100%;font-size:11px} .ck-table td,.ck-table th{vertical-align:top;padding:2px 4px}
+ .ck{font-size:10.5px;padding:1px 6px;border-radius:99px;border:1px solid var(--line)}
+ .ck.pass{color:var(--ok);border-color:currentColor} .ck.fail,.ck.conflict,.ck.missing{color:var(--bad);border-color:currentColor}
+ .ck.not_checked{color:var(--muted)} .ck.changed_from_given{color:var(--warn);border-color:currentColor}
+ .ck-revert{margin-left:4px;font-size:10px} .ck-open{margin:4px 0 0;color:var(--muted);font-size:10.5px}
+ .job-rounds{margin:8px 0;font-size:11px;color:var(--muted)} .job-rounds ol{margin:4px 0 0 16px;padding:0}
  .wlchanges{border-top:1px solid #2a2e36;padding-top:6px;margin-top:4px}
  .wlchange{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0}
  .wlfoot{display:flex;gap:8px;padding:8px 10px;border-top:1px solid #2a2e36;position:sticky;bottom:0;background:#15171b}`;
