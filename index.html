@@ -2,6 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- Part 1 of 10 Dec 2026: kernel/builder.mjs is the server's own builder, copied byte for byte. Its `import * as R
+     from "replicad"` is pointed at the kernel this page already loads, so the SAME file runs here. -->
+<script type="importmap">{"imports":{"replicad":"./kernel/replicad.js"}}</script>
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>IDRIS Design Studio</title>
@@ -7339,7 +7342,88 @@ const PART_TOOLS = ['shape', 'sketch', 'text', 'push', 'hole', 'edge', 'repeat',
   'surfext', 'surfrev', 'surfloft', 'surfsweep', 'surfplane', 'surfoffset', 'surfknit', 'surfthick',
   'smbase', 'smedge', 'smmiter', 'smbend', 'smunfold', 'smflatten', 'smrelief', 'smconvert',
   'surfbound', 'hem', 'jog', 'form', 'weldtrim', 'motion', 'sizes', 'curv']
-const featName = (f) => L(FEAT[f.type].en, FEAT[f.type].id);
+/* ---- Part 1 of 10 Dec 2026: the server's builder, in this page ------------------------------------------------
+ * `kernel/builder.mjs` is a byte-for-byte copy of Idris-ai's `cad_worker/builder.mjs` (same sha256, checked by
+ * tests/one-builder.test.mjs). A recipe that came from the server is built by THAT file, here and on the server, so
+ * a recipe that passed on the server cannot fail in this browser for a different vocabulary. The page's own
+ * `buildPart` vocabulary (shape / push {dist} / hole {x,y} / edge {which}) stays for a part an engineer draws by
+ * hand, on its own path, labelled as such. */
+const RECIPE_TYPES = ['sketch', 'push', 'extrude', 'revolve', 'hole', 'pattern', 'wall', 'fillet', 'chamfer', 'cut',
+  'fuse', 'translate'];
+const RECIPE_NAME = { sketch: ['Sketch', 'Sketch'], push: ['Extrude', 'Ekstrusi'], extrude: ['Extrude', 'Ekstrusi'],
+  revolve: ['Revolve', 'Putar'], hole: ['Hole', 'Lubang'], pattern: ['Hole pattern', 'Pola lubang'],
+  wall: ['Wall', 'Dinding'], fillet: ['Fillet', 'Fillet'], chamfer: ['Chamfer', 'Chamfer'], cut: ['Cut', 'Potong'],
+  fuse: ['Fuse', 'Gabung'], translate: ['Move', 'Geser'] };
+let KB = null, kBLoad = null;
+/** the shared builder module, loaded with the kernel this page already has */
+async function recipeBuilder() {
+  if (KB) return KB;
+  if (!kBLoad) kBLoad = (async () => { await kernel(); KB = await import(new URL('kernel/builder.mjs', location.href).href); return KB; })().catch((e) => { kBLoad = null; throw e; });
+  return kBLoad;
+}
+const isRecipePart = (p) => !!(p && p.recipePart && Array.isArray(p.features) && p.features.length
+  && p.features.every((f) => f && RECIPE_TYPES.includes(String(f.type))));
+/** the row the tree draws for a recipe step: the step's own words, not the old executor's */
+function recipeStepLabel(f) {
+  const p = (f && f.p) || {}, bits = [];
+  for (const k of ['plane', 'shape', 'd', 'w', 'h', 'depth', 'op', 'axis', 'at', 'origin', 'edges', 'r', 't', 'pcd', 'count', 'kind']) {
+    if (p[k] == null) continue;
+    bits.push(`${k} ${Array.isArray(p[k]) ? JSON.stringify(p[k]) : String(p[k])}`);
+  }
+  return bits.join(' · ') || '—';
+}
+const recipeFeat = (f) => ({ en: (RECIPE_NAME[f.type] || [f.type])[0], id: ((RECIPE_NAME[f.type] || [f.type, f.type])[1]),
+  label: () => recipeStepLabel(f) });
+const featOf = (f) => (f && isRecipePart(state.part) && RECIPE_TYPES.includes(String(f.type)))
+  ? recipeFeat(f) : FEAT[f.type];
+/** Build a server recipe with the shared builder -> the same shape the page's buildPart returns. */
+async function buildRecipePart(p) {
+  const B = await recipeBuilder(), R = await kernel();
+  const steps = p.features.filter((f) => !f.off).map((f) => ({ id: String(f.id), type: String(f.type), p: { ...(f.p || {}) } }));
+  p.features.forEach((f) => { f.err = null; });
+  let got;
+  try { got = B.build(steps); }
+  catch (e) {
+    const msg = String((e && e.message) || e);
+    const m = /^step ([^ ]+) \(([^)]+)\): ([\s\S]*)$/.exec(msg);
+    if (m) { const f = p.features.find((x) => String(x.id) === m[1]); if (f) f.err = m[3]; }
+    throw new Error(msg);
+  }
+  for (const b of got.record.built || []) {
+    const f = p.features.find((x) => String(x.id) === String(b.id));
+    if (f) f.note = L(`built: ${b.summary}`, `dibangun: ${b.summary}`);
+  }
+  return { R, body: got.body, open: [], surfs: [], sheet: null, recipe: true, record: got.record,
+    profile: () => { throw new Error(L('A server recipe has no profile this page can edit.', 'Resep server tidak punya profil yang bisa diedit di sini.')); } };
+}
+function recipeForm(type, p, onOk, okLabel, onCancel) {
+  const box = h('div', { class: 'pform' });
+  const draw = (schema) => {
+    box.innerHTML = '';
+    const takes = ((schema && schema[type]) || {}).takes || {};
+    const keys = Object.keys(takes).length ? Object.keys(takes) : Object.keys(p || {});
+    for (const k of keys) {
+      const v = p[k], isNum = typeof v === 'number';
+      box.append(h('label', null, h('span', null, k), h('span', { class: 'pnum' },
+        h('input', { type: 'text', 'data-k': k, value: v == null ? '' : (isNum ? String(v) : JSON.stringify(v)),
+          title: takes[k] || '',
+          oninput: (e) => { const raw = e.target.value.trim(); if (!raw) { delete p[k]; return; }
+            if (isNum || /^-?\d+(\.\d+)?$/.test(raw)) p[k] = Number(raw);
+            else { try { p[k] = JSON.parse(raw); } catch (x) { p[k] = raw; } } } }))));
+    }
+    box.append(h('p', { class: 'hint' }, L('A server builder step: these are the fields its own schema takes. A field it does not take is an error, not a silent drop.',
+      'Langkah builder server: ini kolom yang dibaca skemanya sendiri. Kolom yang tidak dikenal menjadi error, bukan dibuang diam-diam.')));
+    box.append(h('div', { class: 'pact' }, h('button', { class: 'chip primary', disabled: partBusy, onclick: onOk }, okLabel),
+      onCancel ? h('button', { class: 'chip', onclick: onCancel }, L('Cancel', 'Batal')) : null));
+  };
+  draw(null);
+  recipeBuilder().then((B) => draw(B.STEP_SCHEMA)).catch(() => { /* the fields from the step itself stay */ });
+  return box;
+}
+const featForm = (type, p, onOk, okLabel, onCancel) => (isRecipePart(state.part) && RECIPE_TYPES.includes(String(type)))
+  ? recipeForm(type, p, onOk, okLabel, onCancel) : pform(type, p, onOk, okLabel, onCancel);
+const featName = (f) => (isRecipePart(state.part) && RECIPE_TYPES.includes(String(f.type)))
+  ? L(recipeFeat(f).en, recipeFeat(f).id) : L(FEAT[f.type].en, FEAT[f.type].id);
 const defaults = (type) => Object.fromEntries(FEAT[type].fields.map((x) => [x.k, x.def]));
 
 /* the flat pattern of the chain: a plate of the developed length, with the bend lines where they develop to */
@@ -7464,6 +7548,9 @@ function s22TopFace(body) {
 }
 async function buildPart(pArg) {
   const R = await kernel(), p = pArg || state.part; if (!p) return null;
+  /* Part 1 of 10 Dec 2026: a recipe from the server is built by the server's builder (kernel/builder.mjs), never by
+     this page's older vocabulary. That is the fix for "Distance cannot be 0" and "cut is not supported". */
+  if (typeof isRecipePart === 'function' && isRecipePart(p)) return buildRecipePart(p);
   /* Import STEP (Batch B): the body is the imported B-rep read by the kernel. There is no feature tree to replay,
      so the part opens with the measured shape and the STEP kept (base64) so it survives a save and a reload. */
   if (p.step && p.step.b64) {
@@ -10413,7 +10500,7 @@ function renderPartCad() {
       title: (ft.err || ft.note || '') + '\n' + L('Double-click to edit', 'Dobel-klik untuk mengubah') },
       h('span', { class: 'pfi', 'aria-hidden': 'true' }, ribIcon(FEAT_ICON[ft.type] || 'box')),
       h('span', { class: 'cdot ' + (ft.off ? '' : ft.err ? 'bad' : ft.note ? 'warn' : 'ok'), 'aria-hidden': 'true' }),
-      h('b', null, `${i + 1}. ${featName(ft)}`), h('span', null, FEAT[ft.type].label(ft.p))),
+      h('b', null, `${i + 1}. ${featName(ft)}`), h('span', null, featOf(ft).label(ft.p))),
     h('button', { class: 'pfx', title: ft.off ? L('Turn on', 'Nyalakan') : L('Suppress (keep, but skip)', 'Nonaktifkan (disimpan, dilewati)'), 'aria-label': ft.off ? L('Turn on', 'Nyalakan') : L('Suppress', 'Nonaktifkan'), onclick: () => { ft.off = !ft.off; rebuildPart(); } }, ft.off ? '○' : '◉'),
     h('button', { class: 'pfx', title: L('Delete this step', 'Hapus langkah ini'), 'aria-label': L('Delete step', 'Hapus langkah'), onclick: () => { p.features.splice(i, 1); partSel = null; rebuildPart(); } }, '×')))
     : [h('li', { class: 'pempty' }, L('Empty. Pick a tool in the toolbar above: a primitive (Box, Cylinder…) or Sketch.', 'Kosong. Pilih alat di toolbar atas: primitive (Box, Cylinder…) atau Sketch.'))]));
@@ -10443,17 +10530,17 @@ function renderPartCad() {
   } else if (fsel && fsel.type === 'sketch' && fsel.p.prof === 'ents') {
     /* P1a: a lines-and-arcs sketch keeps its entities: show them, and reopen the session to change them */
     const ents = fsel.p.ents || [], dof = p1DOF(ents, fsel.p.rels || [], fsel.p.dims || []), loop = p1OuterLoop(ents);
-    pr.append(h('h2', null, h('span', null, `${partSel + 1}. ${featName(fsel)}`), h('span', { class: 'phd' }, h('small', null, FEAT[fsel.type].label(fsel.p)))),
+    pr.append(h('h2', null, h('span', null, `${partSel + 1}. ${featName(fsel)}`), h('span', { class: 'phd' }, h('small', null, featOf(fsel).label(fsel.p)))),
       h('p', { class: 'hint' }, L(`${ents.length} entities, ${loop ? 'one closed profile' : 'no closed loop yet'}. ${dof.status === 'fully' ? 'Fully defined' : dof.status === 'over' ? 'Over-defined' : `Under-defined (${dof.dof} free)`}.`, `${ents.length} entitas, ${loop ? 'satu profil tertutup' : 'belum ada rangkaian tertutup'}. ${dof.status === 'fully' ? 'Fully defined' : dof.status === 'over' ? 'Over-defined' : `Under-defined (${dof.dof} bebas)`}.`)),
       h('ol', { class: 'sklist' }, ents.map((e) => h('li', null, h('b', null, e.t === 'line' ? (e.c ? L('Centerline', 'Centerline') : L('Line', 'Garis')) : e.t === 'arc' ? L('Arc', 'Busur') : L('Point', 'Titik')),
         h('span', null, e.t === 'point' ? `${f(e.p[0], 1)}, ${f(e.p[1], 1)}` : `${f(p1Length(e), 1)} mm${e.t === 'arc' ? ` · R${f(p1Radius(e), 1)}` : ''}`)))),
       h('div', { class: 'sktools' }, h('button', { class: 'chip primary', onclick: () => openSketchSession('line', fsel.id) }, L('Edit sketch', 'Ubah sketch'))));
   } else if (fsel) {
     const edit = { ...fsel.p };
-    pr.append(h('h2', null, h('span', null, `${partSel + 1}. ${featName(fsel)}`), h('span', { class: 'phd' }, h('small', null, FEAT[fsel.type].label(fsel.p)))),
+    pr.append(h('h2', null, h('span', null, `${partSel + 1}. ${featName(fsel)}`), h('span', { class: 'phd' }, h('small', null, featOf(fsel).label(fsel.p)))),
       ...[fsel.err ? h('div', { class: 'warnbox bad' }, h('b', null, L('This step failed', 'Langkah ini gagal')), h('div', null, fsel.err)) : null,
         fsel.note ? h('p', { class: 'hint' }, fsel.note) : null].filter(Boolean),
-      pform(fsel.type, edit, () => { fsel.p = { ...edit }; if (narrow()) setChat(false); setLpTab('tree'); rebuildPart(); }, L('Update & rebuild', 'Perbarui & bangun ulang'), () => { partSel = null; renderCad(); setLpTab('tree'); }));
+      featForm(fsel.type, edit, () => { fsel.p = { ...edit }; if (narrow()) setChat(false); setLpTab('tree'); rebuildPart(); }, L('Update & rebuild', 'Perbarui & bangun ulang'), () => { partSel = null; renderCad(); setLpTab('tree'); }));
   } else if (partSel === 'mass') {
     /* S11-B3: Mass Properties has its own panel: kernel volume and area, mass = volume × density, and where the density comes from. */
     const mat = pmatKey(state.part.material) ? [pmatName(state.part.material), pmatRho(state.part.material)] : [pmatName(state.part.material), null];
@@ -13577,7 +13664,26 @@ async function pollJob(job) {
     else if (!b.waiting_for) job.waiting = null;
     if (b.result && typeof b.result === 'object') job.result = b.result;
     if (b.stopped || (b.result && b.result.stopped)) { job.status = 'stopped'; job.stopping = false; }
-    else if (b.status === 'done') { job.status = 'done'; job.result = b.result || {}; await jobFinish(job); }
+    else if (b.status === 'done') {
+      /* Part 2 of 10 Dec 2026: `one_status` is the only source. A job whose variants were not built and measured
+       * is `not_finished`, whatever the other field says; the Studio no longer draws it as a finished design. */
+      const one = b.one_status || (b.result && b.result.one_status) || null;
+      const oneState = String((one && one.state) || 'done');
+      if (oneState !== 'done') {
+        job.status = oneState === 'not_finished' ? 'not_finished' : oneState;
+        job.result = b.result || {};
+        job.error = String(b.job_reason || (one && one.reason)
+          || L('Not every variant was built and measured, so this job is not finished.',
+            'Tidak semua varian dibangun dan diukur, jadi job ini belum selesai.'));
+      } else { job.status = 'done'; job.result = b.result || {}; await jobFinish(job); }
+    }
+    /* Part 3 of 10 Dec 2026: a call that passed its limit is a state the panel shows, not a spinner for ever. */
+    else if (b.status === 'ai_timeout') {
+      job.status = 'ai_timeout'; job.result = b.result || {};
+      job.error = String(b.job_reason || b.error
+        || L('Claude did not answer within the 90 s limit; the job stopped at that step.',
+          'Claude tidak menjawab dalam batas 90 s; job berhenti di langkah itu.'));
+    }
     else if (b.status === 'failed') { job.status = 'failed'; job.error = String(b.job_reason || b.error || L('the job failed', 'job gagal')); }
     /* Bagian 4 (4 Des 2026): the solver reports `needs_input` when the job stopped at a question, and `failed` when
        it produced nothing it can show. Neither is a finished design, so neither is drawn as one: the panel keeps the
@@ -13609,8 +13715,36 @@ function jobBodyMesh(body) {
   const m = zUp(body.mesh({ tolerance: 0.05, angularTolerance: 0.2 }));
   return { v: m.vertices, t: m.triangles };
 }
+/* Part 1 of 10 Dec 2026: the job's own mesh, from the worker, as the viewer's {v, t}. A binary STL is three
+ * vertices per triangle, so the indices are 0, 1, 2, … in order. */
+function stlMeshFromB64(b64) {
+  const bin = atob(String(b64 || '')), u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  const dv = new DataView(u.buffer);
+  if (u.length < 84) throw new Error(L('the mesh is empty', 'mesh kosong'));
+  const n = dv.getUint32(80, true);
+  if (84 + n * 50 !== u.length) throw new Error(L('the mesh is not a binary STL', 'mesh bukan STL biner'));
+  const v = new Float32Array(n * 9), t = new Uint32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const o = 84 + i * 50 + 12;
+    for (let k = 0; k < 9; k++) v[i * 9 + k] = dv.getFloat32(o + k * 4, true);
+    t[i * 3] = i * 3; t[i * 3 + 1] = i * 3 + 1; t[i * 3 + 2] = i * 3 + 2;
+  }
+  return { v, t };
+}
+const jobMeshOf = (cad) => (cad && cad.mesh && cad.mesh.b64 ? cad.mesh : null);
 async function jobBuildTree(job, cad) {
   const tree = Array.isArray(cad && cad.feature_tree) ? cad.feature_tree : [];
+  /* The worker already built and measured this variant: draw ITS mesh. Rebuilding the recipe here would make the
+     picture a different solid from the numbers the judge used, which is the bug of 10 Dec 2026. */
+  const server = jobMeshOf(cad);
+  if (server) {
+    try {
+      const mesh = stlMeshFromB64(server.b64);
+      jobShow(job, mesh, false);
+      return { mesh, body: null, bounds: cad.bbox || null, vol: null, valid: true, solids: 1, fromServer: true };
+    } catch (e) { /* a mesh that cannot be read falls back to the shared builder below */ }
+  }
   const part = { id: 'job-variant', name: String(cad.title || 'variant'), material: cad.material || 'aluminium',
     params: [], configs: [], features: [], tree: { numbers: Array.isArray(cad.numbers) ? cad.numbers : [] } };
   const nameOf = (f) => String((f && (f.name || f.type)) || '');
@@ -13833,7 +13967,11 @@ async function jobThumbs(job) {
     try {
       let mesh = null, why = '';
       const tree = Array.isArray(cad.feature_tree) ? cad.feature_tree : [];
-      if (tree.length) {
+      const server = jobMeshOf(cad);
+      if (server) {
+        /* the worker's own mesh: the thumbnail is the solid that was measured */
+        try { mesh = stlMeshFromB64(server.b64); } catch (e) { why = String((e && e.message) || e); }
+      } else if (tree.length) {
         /* a feature-tree variant is built by buildPart, the same builder the Studio uses for a single part */
         const out = await jobBuildFull({ id: 'jv-thumb-' + i, name: String(cad.title || 'variant'),
           material: cad.material || 'aluminium', params: [], configs: [], features: tree.slice(),
@@ -13959,10 +14097,12 @@ function jobOpenTree(cad) {
   const tree = Array.isArray(cad && cad.feature_tree) ? cad.feature_tree : [];
   if (!tree.length) return false;
   if (state.part) savePart();
+  /* The tree is the server's recipe, step for step, and it opens on the shared builder: the same words, the same
+     file, the same kernel. `recipePart` marks this path, so the old executor is never used for a server recipe. */
   startPart({ id: Date.now().toString(36) + 'jv', name: String(cad.title || 'variant').slice(0, 60),
     material: cad.material || 'aluminium', features: tree.map((f) => ({ ...f })), params: [], configs: [],
-    fromJob: true, loopRun: true,
-    tree: { numbers: Array.isArray(cad.numbers) ? cad.numbers : [] } });
+    fromJob: true, loopRun: true, recipePart: true,
+    tree: { numbers: Array.isArray(cad.numbers) ? cad.numbers : [], origin: 'ai', template: 'server builder (same file)' } });
   return true;
 }
 async function jobPick(job, i) {
@@ -14364,9 +14504,14 @@ function estText(est) {
   const headText = job.status === 'running' ? L('IDRIS is designing', 'IDRIS sedang mendesain')
     : job.status === 'done' ? L('Design job finished', 'Job desain selesai')
     : job.status === 'needs_input' ? L('IDRIS needs a number from you', 'IDRIS butuh angka darimu')
+    : job.status === 'ai_timeout' ? L('The AI did not answer in time', 'AI tidak menjawab tepat waktu')
+    : job.status === 'not_finished' ? L('The design job is not finished', 'Job desain belum selesai')
+    : job.status === 'not_checked' ? L('The design job was not checked', 'Job desain belum dicek')
     : job.status === 'failed' ? L('The design job failed', 'Job desain gagal')
     : L('Design job stopped', 'Job desain berhenti');
-  const head = h('div', { class: 'job-h ' + (job.status === 'failed' ? 'bad' : job.status === 'needs_input' ? 'warn' : '') }, h('b', null, headText),
+  const head = h('div', { class: 'job-h ' + (job.status === 'failed' ? 'bad' : job.status === 'needs_input' ? 'warn' : '')
+      + (job.status === 'ai_timeout' ? ' bad' : '')
+      + (job.status === 'not_finished' || job.status === 'not_checked' ? ' warn' : '') }, h('b', null, headText),
     h('span', null, [job.round ? L(`round ${job.round}`, `ronde ${job.round}`) : '', job.elapsed != null ? `${f(job.elapsed, 0)} s` : '', job.estimate && job.status === 'running' ? estText(job.estimate) : ''].filter(Boolean).join(' · ')),
     stopBtn);
   box.append(head);
@@ -14379,11 +14524,15 @@ function estText(est) {
     ...jobStatus.map((r) => h('span', { class: 'jv-badge ' + (r.good ? 'ok' : r.warn ? 'warn' : 'bad'),
       title: r.why || '' }, `${r.label}: ${r.value}`))));
   /* Bagian 4: a job that did not finish says why, in yellow (needs input) or red (failed) - never a green tick */
-  if ((job.status === 'needs_input' || job.status === 'failed') && (job.error || (job.questions || []).length)) {
-    box.append(h('div', { class: job.status === 'failed' ? 'warnbox bad' : 'warnbox' },
-      h('b', null, job.status === 'needs_input' ? L('Needs input: ', 'Butuh masukan: ') : L('Reason: ', 'Alasan: ')),
+  if ((job.status === 'needs_input' || job.status === 'failed') || job.status === 'ai_timeout'
+      || job.status === 'not_finished' || job.status === 'not_checked') {
+   if (job.error || (job.questions || []).length) {
+    box.append(h('div', { class: (job.status === 'failed' || job.status === 'ai_timeout') ? 'warnbox bad' : 'warnbox' },
+      h('b', null, job.status === 'needs_input' ? L('Needs input: ', 'Butuh masukan: ')
+        : job.status === 'ai_timeout' ? L('AI timeout: ', 'Batas waktu AI: ') : L('Reason: ', 'Alasan: ')),
       String(job.error || ''),
       ...(job.questions || []).slice(0, 3).map((q) => h('div', null, '\u2022 ' + String((q && (q.question || q.k)) || '')))));
+   }
   }
   /* rule A: the variant count can still change while the job runs, until the Variants stage starts */
   if (job.status === 'running' && !['variants', 'show_and_choose', 'choose'].includes(String(job.stage || ''))) {
