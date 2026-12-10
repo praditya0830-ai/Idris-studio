@@ -14243,8 +14243,25 @@ async function jobFinish(job) {
   const r = job.result || {}, okC = Array.isArray(r.concepts) ? r.concepts.filter((c) => c && c.ok && c.cad
     && (c.cad.code || (Array.isArray(c.cad.feature_tree) && c.cad.feature_tree.length))) : [], cad = r.cad || (okC[0] && okC[0].cad);
   feaHideContour && feaHideContour();
+  /* A part job hands back `result.variants`, and that is checked first. Before 10 Dec 2026 the concept branch below took
+     a result that also carried one `cad`, so a job the solver called done could leave the viewport on "Empty design".
+     The first built variant now opens its own recipe as a part (`recipePart`, the shared builder) and the worker's own
+     mesh is drawn on top, so the picture is the solid the judge measured. */
+  const vs = Array.isArray(r.variants) ? r.variants.filter((v) => v && typeof v === 'object') : [];
+  if (vs.length) {
+    const v = vs.find((x) => x.built) || vs[0];
+    const vc = (v.cad && typeof v.cad === 'object') ? v.cad : {};
+    const steps = Array.isArray(vc.steps) ? vc.steps : (Array.isArray(v.steps) ? v.steps : []);
+    const tree = Array.isArray(vc.feature_tree) && vc.feature_tree.length ? vc.feature_tree
+      : steps.map((s, i) => ({ ...s, id: String((s && s.id) != null ? s.id : i + 1) }));
+    const open = { ...vc, title: vc.title || v.label || v.name || null, material: vc.material || v.material || null,
+      bbox: v.bbox || null, mesh: v.mesh || vc.mesh || null, feature_tree: tree };
+    /* the tree first (so the feature list is this variant's own recipe), then the worker's mesh on top of it */
+    if (tree.length) { try { jobOpenTree(open); } catch (e) { /* the mesh below still shows the job's solid */ } }
+    try { await jobBuildTree(job, open); } catch (e) { /* the open tree already shows the part it built */ }
+  }
   /* a variant built from its feature tree opens as an editable part too (2e), not only a code variant */
-  if (cad && ((typeof cad.code === 'string' && cad.code.trim()) || (Array.isArray(cad.feature_tree) && cad.feature_tree.length))) {
+  else if (cad && ((typeof cad.code === 'string' && cad.code.trim()) || (Array.isArray(cad.feature_tree) && cad.feature_tree.length))) {
     /* a concept job (5–10 concepts) ends like a chat with concepts: one card per concept, built and checked here */
     genLastText = job.message; genAnswered = true; genLib = null; genConcepts = Array.isArray(r.concepts) && r.concepts.length > 1 ? r.concepts : null;
     genFromAI(cad);

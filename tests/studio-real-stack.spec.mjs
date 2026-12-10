@@ -32,7 +32,7 @@ const ok = (c, what) => { if (!c) throw new Error(what || 'expected true'); };
 
 const browser = await chromium.launch({
   executablePath: process.env.CHROME || undefined,
-  args: ['--no-sandbox', '--disable-gpu', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'],
+  args: ['--no-sandbox', '--disable-gpu', '--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage'],
 });
 const page = await browser.newPage({ viewport: { width: 1366, height: 900 } });
 page.setDefaultTimeout(120000);
@@ -65,15 +65,16 @@ for (const name of WANT) {
   const panel = await page.locator('#jobPanel').count();
   check(`${name}: the job panel opened`, () => ok(panel === 1, 'no #jobPanel'));
 
-  // The panel's own header stops saying "designing" when the job ends; then the last job body is read below.
-  await page.waitForFunction(() => {
-    const h = document.querySelector('#jobPanel');
-    if (!h) return false;
-    return !/designing|mendesain/i.test(h.innerText || '');
-  }, null, { timeout: 480000 }).catch(() => {});
-
-  const job = [...responses].reverse().map((r) => r.body).find((b) => b && (b.status === 'done' || b.status === 'not_finished'
-    || b.status === 'ai_timeout' || b.status === 'needs_input' || b.status === 'conflict' || b.status === 'failed'));
+  // Wait for a poll whose status is final. The panel's own text is checked after that, not used as the clock: it can
+  // stop saying "designing" for a moment before the first poll lands.
+  const FINAL = ['done', 'not_finished', 'ai_timeout', 'needs_input', 'conflict', 'failed', 'stopped'];
+  const until = Date.now() + 8 * 60 * 1000;
+  let job = null;
+  while (Date.now() < until) {
+    job = [...responses].reverse().map((r) => r.body).find((b) => b && FINAL.includes(b.status));
+    if (job) break;
+    await page.waitForTimeout(1000);
+  }
   check(`${name}: the solver answered with a job`, () => ok(!!job, 'no finished job response was seen'));
   if (!job) continue;
 
@@ -109,7 +110,7 @@ for (const name of WANT) {
   });
   const drawn = await page.evaluate(() => {
     const info = window.__idris.partInfo ? window.__idris.partInfo() : null;
-    const v = window.__idris.viewer ? window.__idris.viewer() : null;
+    const v = window.__idris.viewer || null;
     return { size: info && info.size ? info.size : null, vol: info ? info.vol : null,
       viewer: v && v.model ? v.model.size : null, parts: v && v.parts ? v.parts.length : 0 };
   });
@@ -117,9 +118,10 @@ for (const name of WANT) {
     const server = job.result && job.result.variants && job.result.variants[0] && job.result.variants[0].bbox;
     ok(server && Array.isArray(server[0]), 'the job carries no worker bbox');
     ok(drawn.size || drawn.viewer, 'the viewer has no size');
-    const want = [0, 1, 2].map((k) => +(server[1][k] - server[0][k]).toFixed(2));
-    const got = drawn.size || drawn.viewer;
-    const close = want.every((w, k) => Math.abs(w - +got[k]) <= 1.0);
+    /* the worker's bbox is x/y/z; the viewer draws a z-up solid, so compare the three extents as a set */
+    const want = [0, 1, 2].map((k) => +(server[1][k] - server[0][k]).toFixed(2)).sort((a, b) => a - b);
+    const got = (drawn.size || drawn.viewer).map((v) => +(+v).toFixed(2)).sort((a, b) => a - b);
+    const close = want.every((w, k) => Math.abs(w - got[k]) <= 1.0);
     ok(close, `on screen ${JSON.stringify(got)} vs the worker ${JSON.stringify(want)}`);
   });
   writeFileSync(DOCS + `dec10-${name}-viewport-1366.png`, await page.screenshot({ animations: 'disabled' }));
