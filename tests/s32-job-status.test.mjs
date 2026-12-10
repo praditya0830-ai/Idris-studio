@@ -29,8 +29,9 @@ const check = (name, fn) => { try { fn(); pass++; console.log('  ok   ' + name);
 const ok = (c, what) => { if (!c) throw new Error(what || 'expected true'); };
 
 check('the poll stops on needs_input and keeps the reason and the questions', () => {
-  const poll = between('async function pollJob(', 'async function jobFinish(');
-  ok(/b\.status === 'needs_input'/.test(poll), 'the poll has no needs_input branch');
+  /* Bagian 1 of 10 Dec 2026: the terminal branches live in `jobApplyStatus`, which `pollJob` calls. */
+  const poll = between('function jobApplyStatus(job, b)', 'async function jobFinish(');
+  ok(/JOB_TERMINAL\.includes\(st\)/.test(poll) && /needs_input/.test(html), 'the poll has no needs_input branch');
   const branch = poll.slice(poll.indexOf("b.status === 'needs_input'"));
   ok(/job\.status = 'needs_input'/.test(branch), 'the job status is not carried over');
   ok(/job\.reason|job\.error = String\(b\.job_reason/.test(branch), 'the reason is not kept');
@@ -38,7 +39,8 @@ check('the poll stops on needs_input and keeps the reason and the questions', ()
 });
 
 check('a needs_input job is not sent through the finished-design path', () => {
-  const poll = between('async function pollJob(', 'async function jobFinish(');
+  /* Bagian 1 of 10 Dec 2026: the terminal branches live in `jobApplyStatus`, which `pollJob` calls. */
+  const poll = between('function jobApplyStatus(job, b)', 'async function jobFinish(');
   const start = poll.indexOf("b.status === 'needs_input'");
   const branch = poll.slice(start, poll.indexOf('else if', start) < 0 ? undefined : poll.indexOf('else if', start));
   ok(!/jobFinish/.test(branch), 'needs_input calls jobFinish, the finished path');

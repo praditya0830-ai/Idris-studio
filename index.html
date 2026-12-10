@@ -13559,6 +13559,17 @@ function briefChips(j, box) {
  * 4 (D2) Report button -> POST /report/part (numbers copied from the kernel and the solver).
  * 8     Solvers & benchmarks page (GET /solvers, GET /verify); a 429 / daily budget answer is shown as it is. */
 let designJob = null;
+/* Bagian 1 of 10 Dec 2026 (X34): the words a job can end in. One list, used by every poll, so a status the server
+ * really sends can never leave the panel spinning: `not_finished` and `unverified` had no branch before this. */
+const JOB_TERMINAL = ['done', 'needs_input', 'failed', 'not_finished', 'unverified', 'stopped', 'ai_timeout'];
+/* the contract rows the server says are red, from the check the job carries (X42/X44). One argument: the job
+ * payload (or its `result`), wherever the contract sits on it. */
+function jobRedRows(payload) {
+  const p = payload || {};
+  const c = p.contract || (p.result && p.result.contract) || {};
+  const rows = (c.check && Array.isArray(c.check.items)) ? c.check.items : [];
+  return rows.filter((r) => r && r.state !== 'pass' && r.state !== 'cited');
+}
 /* The test handle tests/t45-recheck-after-edit.spec.mjs uses to make a real edit in a real browser. It exposes only
  * what the UI itself calls; nothing here can pass a check or edit a contract. */
 window.IDRIS = Object.assign(window.IDRIS || {}, {
@@ -13635,6 +13646,47 @@ async function startDesignJob(message, ctx, conceptCount) {
   Object.assign(designJob, { id: d.job_id, estimate: d.estimate || null });
   pollJob(designJob);
 }
+/** Apply one answer from `GET /design/job/<id>` to the job. -> 'finish' when the design is done and must be opened,
+ * true when the poll must stop, false when it keeps going.
+ *
+ * Bagian 1 of 10 Dec 2026 (X34): this is the ONE place a terminal word becomes a job state. `pollJob`, `visPoll` and
+the variant poll all ask this list, so a status the server really sends (`not_finished`, `unverified`) can never
+leave the panel spinning, and a test can run this function on a payload the real server made. */
+function jobApplyStatus(job, b) {
+  b = b || {};
+  if (b.result && typeof b.result === 'object') job.result = b.result;
+  /* X38: the server's one status is the summary the panel shows; the Studio stops deriving its own. */
+  job.oneStatus = (b.result && b.result.one_status) || b.one_status || job.oneStatus || null;
+  const st = String(b.status || '');
+  if (b.stopped || (b.result && b.result.stopped)) { job.status = 'stopped'; job.stopping = false; return true; }
+  if (!JOB_TERMINAL.includes(st)) return false;
+  if (st === 'done') {
+    /* a `done` still has to pass `one_status`: the server's count is the only source (Part 2 of 10 Dec 2026) */
+    const one = (b.result && b.result.one_status) || b.one_status || null;
+    const oneState = String((one && one.state) || 'done');
+    if (oneState === 'done') { job.status = 'done'; job.result = b.result || {}; return 'finish'; }
+    job.status = JOB_TERMINAL.includes(oneState) ? oneState : 'not_finished';
+    job.result = b.result || {};
+    job.redItems = jobRedRows(job.result);
+    job.error = String(b.job_reason || (one && one.reason)
+      || L('Not every variant was built and measured, so this job is not finished.',
+        'Tidak semua varian dibangun dan diukur, jadi job ini belum selesai.'));
+    return true;
+  }
+  job.status = st; job.result = b.result || {};
+  job.redItems = jobRedRows(job.result);
+  job.error = String(b.job_reason || b.error
+    || (st === 'unverified' ? L('The server could not verify every item of this design.',
+      'Server tidak bisa memverifikasi semua item desain ini.')
+      : st === 'not_finished' ? L('Some contract items did not pass, so this design is not finished.',
+        'Sebagian item kontrak belum lolos, jadi desain ini belum selesai.')
+      : st === 'ai_timeout' ? L('Claude did not answer within the 90 s limit; the job stopped at that step.',
+        'Claude tidak menjawab dalam batas 90 s; job berhenti di langkah itu.')
+      : L('the job did not finish', 'job tidak selesai')));
+  if (st === 'needs_input') job.questions = Array.isArray(b.questions) ? b.questions
+    : ((job.result && job.result.questions) || []);
+  return true;
+}
 async function pollJob(job) {
   let misses = 0;
   while (designJob === job && job.status === 'running') {
@@ -13662,37 +13714,8 @@ async function pollJob(job) {
     if (rc && rc.code && (!job.cad || rc.code !== job.cad.code)) { job.ghost = job.mesh || null; job.cad = rc; job.built = null; }
     if (b.waiting_for && b.waiting_round != null && job.busyRound !== `${b.waiting_round}:${b.waiting_for}` && !job.feeding) { job.waiting = { need: b.waiting_for, round: +b.waiting_round, how: b.how_to_continue || '' }; jobFeedback(job); }
     else if (!b.waiting_for) job.waiting = null;
-    if (b.result && typeof b.result === 'object') job.result = b.result;
-    if (b.stopped || (b.result && b.result.stopped)) { job.status = 'stopped'; job.stopping = false; }
-    else if (b.status === 'done') {
-      /* Part 2 of 10 Dec 2026: `one_status` is the only source. A job whose variants were not built and measured
-       * is `not_finished`, whatever the other field says; the Studio no longer draws it as a finished design. */
-      const one = b.one_status || (b.result && b.result.one_status) || null;
-      const oneState = String((one && one.state) || 'done');
-      if (oneState !== 'done') {
-        job.status = oneState === 'not_finished' ? 'not_finished' : oneState;
-        job.result = b.result || {};
-        job.error = String(b.job_reason || (one && one.reason)
-          || L('Not every variant was built and measured, so this job is not finished.',
-            'Tidak semua varian dibangun dan diukur, jadi job ini belum selesai.'));
-      } else { job.status = 'done'; job.result = b.result || {}; await jobFinish(job); }
-    }
-    /* Part 3 of 10 Dec 2026: a call that passed its limit is a state the panel shows, not a spinner for ever. */
-    else if (b.status === 'ai_timeout') {
-      job.status = 'ai_timeout'; job.result = b.result || {};
-      job.error = String(b.job_reason || b.error
-        || L('Claude did not answer within the 90 s limit; the job stopped at that step.',
-          'Claude tidak menjawab dalam batas 90 s; job berhenti di langkah itu.'));
-    }
-    else if (b.status === 'failed') { job.status = 'failed'; job.error = String(b.job_reason || b.error || L('the job failed', 'job gagal')); }
-    /* Bagian 4 (4 Des 2026): the solver reports `needs_input` when the job stopped at a question, and `failed` when
-       it produced nothing it can show. Neither is a finished design, so neither is drawn as one: the panel keeps the
-       reason and the questions and stops polling instead of waiting for a `done` that will never come. */
-    else if (b.status === 'needs_input') {
-      job.status = 'needs_input'; job.result = b.result || {};
-      job.error = String(b.job_reason || b.error || L('The job needs a number before it can go on.', 'Job butuh angka sebelum bisa lanjut.'));
-      job.questions = Array.isArray(b.questions) ? b.questions : [];
-    }
+    const verdict = jobApplyStatus(job, b);
+    if (verdict === 'finish') await jobFinish(job);
     renderJob();
   }
   const inp1 = $('#inp'); if (inp1) inp1.placeholder = L('Describe the part…', 'Ceritakan part-nya…');
@@ -13853,17 +13876,22 @@ function jobVariantInfo(c, i) {
    * viewport and only `done` can be exported. A row from before the loop (no `status`) reads as done, exactly as
    * it did before, so the older fixtures keep their meaning. */
   const wl = (c && c.work_loop) || null;
-  const loopStatus = String((c && c.status) || (wl && wl.status) || (c && c.built ? 'done' : ''));
+  /* Bagian 1 of 10 Dec 2026 (X35): the server's own word, never `built ? 'done'`. A row with no status at all is
+   * `unknown`, which is not a pass: "no status" used to print "All checks pass" on a variant nobody had judged. */
+  const loopStatus = String((c && c.status) || (wl && wl.status) || '');
   const loopRound = (wl && wl.round) || (c && c.round) || 0;
-  const doneOrNone = !loopStatus || loopStatus === 'done';
-  const ok = !!(c && c.ok && cad && (byCode || tree.length)) && doneOrNone;
   const loopLabel = loopStatus === 'done' ? L('All checks pass', 'Semua cek lulus')
     : loopStatus === 'not_finished' ? L(`Not finished — round ${loopRound}`, `Belum selesai — putaran ${loopRound}`)
       : loopStatus === 'not_checked' ? L('Not checked — server kernel unavailable', 'Belum dicek — kernel server tidak tersedia')
-        : '';
-  const loop = loopStatus && loopStatus !== 'done'
-    ? { status: loopStatus, round: loopRound, label: loopLabel,
-        message: String((wl && wl.message) || (c && c.error) || '') } : null;
+        : loopStatus === 'unverified' ? L('Not verified', 'Tidak terverifikasi')
+          : loopStatus === 'build_failed' ? L('Build failed', 'Gagal dibangun')
+            : loopStatus === 'running' || loopStatus === 'retrying'
+              ? L(`Building — round ${loopRound}`, `Sedang dibangun — putaran ${loopRound}`)
+              : loopStatus === '' ? L('Status unknown', 'Status tidak diketahui') : '';
+  const ok = !!(c && c.ok && cad && (byCode || tree.length)) && loopStatus === 'done';
+  const loop = loopLabel && !ok
+    ? { status: loopStatus || 'unknown', round: loopRound, label: loopLabel,
+        message: String((wl && wl.message) || (c && (c.status_reason || c.error)) || '') } : null;
   const pv = (c && c.preview) || null;
   const fit = c && c.score && Array.isArray(c.score.values)
     ? (c.score.values.find((v) => v && v.k === 'brief_fit') || {}).value : null;
@@ -13872,16 +13900,17 @@ function jobVariantInfo(c, i) {
   const broken = !!(pv && (pv.state === 'broken' || pv.broken));
   return { n: i + 1, name: String((c && c.name) || `Variant ${i + 1}`), idea: String((c && c.idea) || ''), ok,
     built: !!(c && c.built), previewable: !!(c && !c.built), broken,
-    label: loop ? loopLabel : String((c && c.label) || 'Preview — not built'), loop, loopStatus, loopLabel,
-    /* Rule 11: only a variant the loop called done may be exported */
-    exportable: ok && doneOrNone,
+    label: loopLabel || String((c && c.label) || 'Preview — not built'), loop, loopStatus, loopLabel,
+    /* Rule 11 and X35: only a variant the server called `done` may be exported */
+    exportable: ok,
     statuses: jobVariantStatuses(c), statusRows: jobStatusRows(c),
     svg: pv && (pv.state === 'ok' || broken) && pv.svg ? jobSafeSvg(pv.svg) : null,
     previewReason: String((pv && (pv.reason || pv.sketch_error || pv.source)) || ''),
     score: fit != null && fit !== '' ? `${L('brief fit', 'kesesuaian brief')} ${Math.round(+fit * 100)}%`
       : L('estimated from concept', 'perkiraan dari konsep'),
     rung: String((c && c.rung) || (ok ? (tree.length ? (c && c.ai_code_step ? 'hybrid' : 'features') : 'code') : 'failed')),
-    reason: ok ? '' : String((c && (c.error || c.answer)) || L('no feature tree and no code were written', 'tidak ada feature tree atau kode')),
+    reason: ok ? '' : String((c && (c.status_reason || c.error || c.answer))
+      || L('no feature tree and no code were written', 'tidak ada feature tree atau kode')),
     features: ok ? jobFeatures(cad) : [], tree, code: byCode ? cad.code : null };
 }
 /** an SVG the solver drew, made safe to show: script, foreign content, links and every on* handler are removed */
@@ -14027,7 +14056,8 @@ async function jobBuildPreview(job, i) {
     renderJob(); return;
   }
   /* built, but the loop has not called it done: the card says why, and the model does not open (no export either) */
-  const loopStatus = String(row.status || (row.work_loop || {}).status || 'done');
+  /* X35: no status is not a pass. Only the server's `done` opens the model. */
+  const loopStatus = String(row.status || (row.work_loop || {}).status || '');
   if (loopStatus !== 'done') {
     job.result.concepts[i] = { ...c, ...row, name: c.name, idea: c.idea, preview: c.preview };
     renderJob(); return;
@@ -14063,7 +14093,7 @@ async function jobPollBuild(job, i, timeoutMs = 180000) {
         job.buildRound = wl.round || row.round || job.buildRound || 0;
         job.buildRetrying = st === 'retrying';
         if (st === 'building' || st === 'retrying') job.buildStep = L(`round ${job.buildRound}`, `putaran ${job.buildRound}`);
-        if (row.built && (st === '' || st === 'done' || st === 'not_finished' || st === 'not_checked')) return row;
+        if (row.built && (JOB_TERMINAL.includes(st) || st === '')) return row;
         if (row.error) return row;
       }
     }
@@ -14347,24 +14377,67 @@ const statusDot = (s) => s === 'pass' ? 'ok' : s === 'fail' ? 'bad' : s === 'run
  */
 function jobContractRows(job) {
   const r = (job && job.result) || {};
-  const cs = Array.isArray(r.concepts) ? r.concepts : [];
+  const cs = Array.isArray(r.concepts) ? r.concepts : (Array.isArray(r.variants) ? r.variants : []);
   const fromVariant = cs.map((c) => c && c.contract).find((c) => c && typeof c === 'object');
   const c = (job && job.contract && typeof job.contract === 'object') ? job.contract : (fromVariant || r.contract || null);
   if (!c || typeof c !== 'object') return [];
-  const check = (c.check && Array.isArray(c.check.items)) ? c.check.items : [];
+  /* X42 of 10 Dec 2026: read the check the server really sent. The panel used only `contract.check.items`, which a
+   * recheck writes and the gate did not, so every row said "not checked" on a job the server had judged. */
+  const variantCheck = cs.map((x) => x && x.check).find((x) => x && Array.isArray(x.items) && x.items.length);
+  const check = [c.check && c.check.items, variantCheck && variantCheck.items, r.check && r.check.items, r.checks]
+    .find((l) => Array.isArray(l) && l.length) || [];
   const by = {};
   for (const row of check) if (row && row.id != null) by[String(row.id)] = row;
-  const items = Array.isArray(c.items) ? c.items : [];
-  return items.map((it) => {
+  /* X45: the work loop's own record of a value it had to change, matched by the item it belongs to. */
+  const changedBy = {};
+  for (const v of cs) {
+    const wl = (v && v.work_loop) || {};
+    for (const x of (wl.changed_from_given || [])) {
+      if (x && (x.field != null || x.id != null)) changedBy[String(x.field != null ? x.field : x.id)] = x;
+    }
+  }
+  /* X48: the reply language is not a property of the part, so it is not a row of the part's contract. */
+  const items = (Array.isArray(c.items) ? c.items : []).filter((it) => it && String(it.kind || '') !== 'language');
+  const rows = items.map((it) => {
     const row = by[String(it.id)] || {};
-    const changed = it.changed_from_given || (row.changed_from_given) || null;
+    const changed = it.changed_from_given || row.changed_from_given || changedBy[String(it.id)] || null;
     return { id: it.id, kind: it.kind, quote: String(it.quote || ''), value: it.value, unit: it.unit,
-      value_mm: it.value_mm != null ? it.value_mm : null, state: String(row.state || (changed ? 'changed_from_given' : 'not_checked')),
-      observed: row.observed != null ? row.observed : null, reason: row.reason || it.note || '',
+      value_mm: it.value_mm != null ? it.value_mm : null, value_deg: it.value_deg != null ? it.value_deg : null,
+      label: String(it.label || row.label || 'given'), assumed_why: String(it.assumed_why || it.source || row.assumed_why || ''),
+      state: String(row.state || (changed ? 'changed_from_given' : 'not_checked')),
+      observed: row.observed != null ? row.observed : null,
+      observed_display: row.observed_display != null ? String(row.observed_display) : null,
+      reason: row.reason || it.note || '', values: Array.isArray(row.values) ? row.values : null,
+      counted: row.counted !== false,
       changed_from_given: changed, reverted: !!(job && job.reverted && job.reverted[String(it.id)]) };
   });
+  /* X44: a conflict has no item of its own; it is a row that shows both numbers and the brief's words. A job that
+   * stopped at the conflict carries them on `contract.conflicts`, so both places are read. */
+  for (const row of (Array.isArray(c.conflicts) ? c.conflicts : [])) {
+    if (!row || typeof row !== 'object') continue;
+    const ids = Array.isArray(row.items) ? row.items : [];
+    const values = items.filter((i) => i && ids.includes(i.id)).map((i) => ({ id: i.id, value: i.value,
+      value_mm: i.value_mm, unit: i.unit, quote: i.quote }));
+    rows.push({ id: row.id || 'conflict', kind: 'conflict', quote: String(row.quote || ''), value: null,
+      unit: null, value_mm: null, value_deg: null, label: 'conflict', assumed_why: '', state: 'conflict',
+      observed: null, observed_display: null, reason: String(row.why || ''), values, counted: true,
+      changed_from_given: null, reverted: false });
+  }
+  for (const row of check) {
+    if (!row || row.kind !== 'conflict') continue;
+    rows.push({ id: row.id, kind: 'conflict', quote: String(row.quote || ''), value: null, unit: null,
+      value_mm: null, value_deg: null, label: 'conflict', assumed_why: '', state: 'conflict',
+      observed: null, observed_display: null, reason: String(row.reason || ''),
+      values: Array.isArray(row.values) ? row.values : null, counted: true,
+      changed_from_given: null, reverted: false });
+  }
+  return rows;
 }
-function jobAllPass(rows) { return Array.isArray(rows) && rows.length > 0 && rows.every((x) => x && x.state === 'pass'); }
+function jobAllPass(rows) {
+  /* a cited standard is shown and counted as nothing, so it cannot keep the green line away (X46) */
+  const counted = (Array.isArray(rows) ? rows : []).filter((x) => x && x.state !== 'cited');
+  return counted.length > 0 && counted.every((x) => x.state === 'pass');
+}
 
 /* Bagian 4 (6 Dec 2026): an edit in the feature tree is not judged in the browser. The tree goes to the server, the
  * worker builds and measures it, the locked contract is checked there, and the rows come back so the panel can mark
@@ -14450,8 +14523,16 @@ function jobRevert(job, itemId) {
   renderJob();
   return revertTo;
 }
-const CK_LABEL = { pass: 'pass', fail: 'fail', not_checked: 'not checked', missing: 'missing',
-  conflict: 'conflict', changed_from_given: 'changed from given' };
+/* Bagian 5 of 10 Dec 2026: the words the panel prints, in the panel's own language, from a code. The Indonesian
+ * column is Indonesian: `not checked` was printed there too. */
+const CK_LABEL = { pass: L('pass', 'lolos'), fail: L('fail', 'gagal'), not_checked: L('not checked', 'belum dicek'),
+  missing: L('missing', 'belum terukur'), conflict: L('conflict', 'konflik'),
+  changed_from_given: L('changed from given', 'diubah dari brief'),
+  cited: L('cited, not measured', 'dikutip, tidak diukur'),
+  unknown: L('status unknown', 'status tidak diketahui') };
+const ckLabel = (s) => CK_LABEL[s] || String(s || '');
+/* a comma as the decimal mark in the Indonesian UI */
+const ckNum = (v, d) => { const s = f(v, d); return state.lang === 'id' ? s.replace('.', ',') : s; };
 function jobContractBox(job) {
   const rows = jobContractRows(job);
   if (!rows.length) return null;
@@ -14462,15 +14543,32 @@ function jobContractBox(job) {
   const rn = jobRecheckNote(job); if (rn) box.append(rn);
   const table = h('table', { class: 'grid ck-table' },
     h('thead', null, h('tr', null, ...[L('Item', 'Item'), L('From the brief', 'Dari brief'), L('Value', 'Nilai'),
-      L('Status', 'Status'), L('Measured', 'Terukur')].map((x) => h('th', null, x)))));
+      L('Label', 'Label'), L('Status', 'Status'), L('Measured', 'Terukur')].map((x) => h('th', null, x)))));
   const body = h('tbody', null);
   for (const r of rows) {
-    const val = (r.value != null ? String(r.value) : '') + (r.unit ? ' ' + r.unit : '')
-      + (r.value_mm != null && r.unit && String(r.unit).toLowerCase() !== 'mm' ? ` (= ${f(r.value_mm, 2)} mm)` : '');
-    const measured = r.observed == null ? '—' : (typeof r.observed === 'object'
-      ? (r.observed.value != null ? f(r.observed.value, 2) : JSON.stringify(r.observed)).slice(0, 60) : String(r.observed));
-    const status = h('td', null, h('span', { class: 'ck ' + r.state, title: r.reason || '' },
-      L(CK_LABEL[r.state] || r.state, CK_LABEL[r.state] || r.state)));
+    let val;
+    if (r.kind === 'conflict' && r.values && r.values.length) {
+      /* X44: both numbers, each with the brief's own words, side by side */
+      val = r.values.map((v) => `${v.value != null ? v.value : v.value_mm}${v.unit ? ' ' + v.unit : ''}`
+        + (v.quote ? ` \u201c${String(v.quote).slice(0, 40)}\u201d` : '')).join(' | ');
+    } else {
+      /* X49: `(= x mm)` also when the item states no unit but the mm value exists (the M8 -> \u00d89,0 case) */
+      val = (r.value != null ? String(r.value) : '') + (r.unit ? ' ' + r.unit : '')
+        + (r.value_mm != null && String(r.unit || '').toLowerCase() !== 'mm'
+          ? ` (= ${ckNum(r.value_mm, 2)} mm)` : '')
+        + (r.value_deg != null ? ` (= ${ckNum(r.value_deg, 2)}\u00b0)` : '');
+    }
+    /* X50: the measured number as the server wrote it readable; a bare object is only a last resort */
+    const measured = r.observed_display ? r.observed_display
+      : r.observed == null ? '\u2014' : (typeof r.observed === 'object'
+        ? (r.observed.value != null ? ckNum(r.observed.value, 2) : JSON.stringify(r.observed)).slice(0, 60)
+        : String(r.observed));
+    /* X43: the label the item carries: given | assumed (with its reason) | conflict */
+    const lbl = h('span', { class: 'ck-label ' + r.label, title: r.assumed_why || '' },
+      r.label === 'assumed' ? L('assumed', 'diasumsikan') : r.label === 'conflict' ? L('conflict', 'konflik')
+        : r.label === 'computed' ? L('computed', 'dihitung') : L('given', 'dari brief'),
+      r.label === 'assumed' && r.assumed_why ? h('small', null, ' ' + r.assumed_why.slice(0, 90)) : null);
+    const status = h('td', null, h('span', { class: 'ck ' + r.state, title: r.reason || '' }, ckLabel(r.state)));
     if (r.changed_from_given && !r.reverted) {
       status.append(h('button', { class: 'chip ck-revert', 'data-item': String(r.id),
         title: L('Put the brief’s own number back and rebuild', 'Kembalikan angka brief dan bangun ulang'),
@@ -14482,12 +14580,12 @@ function jobContractBox(job) {
       'data-broke-now': brokeNow ? '1' : null },
       h('td', { style: 'text-align:left' }, `${r.id} · ${r.kind || ''}`),
       h('td', { style: 'text-align:left', title: r.quote }, r.quote.length > 90 ? r.quote.slice(0, 87) + '…' : r.quote),
-      h('td', null, val || '—'), status, h('td', null, measured)));
+      h('td', null, val || '—'), h('td', null, lbl), status, h('td', null, measured)));
   }
   table.append(body); box.append(table);
-  const open = rows.filter((r) => r.state !== 'pass');
+  const open = rows.filter((r) => r.state !== 'pass' && r.state !== 'cited');
   if (open.length) box.append(h('p', { class: 'ck-open' }, L('Not checked or not passed: ', 'Belum dicek atau belum lolos: ')
-    + open.map((r) => `${r.id} (${CK_LABEL[r.state] || r.state})`).join(', ')));
+    + open.map((r) => `${r.id} (${ckLabel(r.state)})`).join(', ')));
   return box;
 }
 function jobRoundsBox(job) {
@@ -14523,12 +14621,13 @@ function estText(est) {
     : job.status === 'needs_input' ? L('IDRIS needs a number from you', 'IDRIS butuh angka darimu')
     : job.status === 'ai_timeout' ? L('The AI did not answer in time', 'AI tidak menjawab tepat waktu')
     : job.status === 'not_finished' ? L('The design job is not finished', 'Job desain belum selesai')
+    : job.status === 'unverified' ? L('The design was not verified', 'Desain tidak terverifikasi')
     : job.status === 'not_checked' ? L('The design job was not checked', 'Job desain belum dicek')
     : job.status === 'failed' ? L('The design job failed', 'Job desain gagal')
     : L('Design job stopped', 'Job desain berhenti');
   const head = h('div', { class: 'job-h ' + (job.status === 'failed' ? 'bad' : job.status === 'needs_input' ? 'warn' : '')
       + (job.status === 'ai_timeout' ? ' bad' : '')
-      + (job.status === 'not_finished' || job.status === 'not_checked' ? ' warn' : '') }, h('b', null, headText),
+      + (job.status === 'not_finished' || job.status === 'not_checked' || job.status === 'unverified' ? ' warn' : '') }, h('b', null, headText),
     h('span', null, [job.round ? L(`round ${job.round}`, `ronde ${job.round}`) : '', job.elapsed != null ? `${f(job.elapsed, 0)} s` : '', job.estimate && job.status === 'running' ? estText(job.estimate) : ''].filter(Boolean).join(' · ')),
     stopBtn);
   box.append(head);
@@ -14542,7 +14641,7 @@ function estText(est) {
       title: r.why || '' }, `${r.label}: ${r.value}`))));
   /* Bagian 4: a job that did not finish says why, in yellow (needs input) or red (failed) - never a green tick */
   if ((job.status === 'needs_input' || job.status === 'failed') || job.status === 'ai_timeout'
-      || job.status === 'not_finished' || job.status === 'not_checked') {
+      || job.status === 'not_finished' || job.status === 'not_checked' || job.status === 'unverified') {
    if (job.error || (job.questions || []).length) {
     box.append(h('div', { class: (job.status === 'failed' || job.status === 'ai_timeout') ? 'warnbox bad' : 'warnbox' },
       h('b', null, job.status === 'needs_input' ? L('Needs input: ', 'Butuh masukan: ')
@@ -14587,22 +14686,45 @@ function estText(est) {
     h('div', null, h('b', null, `${e.step || e.stage || '—'}${e.round ? ' · R' + e.round : ''}`), h('span', null, ` ${e.message || ''}`),
       e.numbers && Object.keys(e.numbers).length ? h('em', null, ' ' + Object.entries(e.numbers).filter(([, v]) => v != null && typeof v !== 'object').map(([k, v]) => `${k} ${typeof v === 'number' ? String(+v.toFixed(3)) : v}`).join(', ')) : null,
       e.source ? h('small', null, ` · ${e.source}`) : null)))));
-    if (job.status === 'done') { const r = job.result || {};
+    /* X38: the server's one status is the summary, with its own reason. The Studio no longer derives one. */
+    const one = job.oneStatus;
+    if (one && one.state) box.append(h('p', { class: 'job-one', id: 'jobOneStatus', 'data-state': String(one.state) },
+      h('b', null, L('Server status: ', 'Status server: ')), `${String(one.state)}`,
+      one.built != null ? ` \u00b7 ${one.built}/${one.variants != null ? one.variants : '?'}` : '',
+      one.reason ? ` \u2014 ${String(one.reason)}` : ''));
+    /* Bagian 2: the panel is drawn for a job that needs a number too, not only for a done one (X44). */
+    if (job.status === 'done' || job.status === 'needs_input' || job.status === 'not_finished'
+        || job.status === 'unverified') { const r = job.result || {};
     if (Array.isArray(r.concepts) && r.concepts.length) { box.append(jobVariantsBox(job)); jobThumbs(job); }
-    box.append(trustBox(r.label, Array.isArray(r.checks) ? r.checks : [], jobMeta(r).not_checked));
+    if (job.status === 'done') box.append(trustBox(r.label, Array.isArray(r.checks) ? r.checks : [], jobMeta(r).not_checked));
     /* Part 6: the locked contract, item by item, and the rounds that led here */
     const ck = jobContractBox(job); if (ck) box.append(ck);
     const rb = jobRoundsBox(job); if (rb) box.append(rb);
+    /* X34: a job that is not finished lists the items that are red, so the engineer sees what is missing. */
+    const red = Array.isArray(job.redItems) ? job.redItems : [];
+    if (red.length) box.append(h('ul', { class: 'job-red', id: 'jobRedItems' },
+      red.slice(0, 12).map((x) => h('li', { 'data-item': String(x.id), 'data-state': String(x.state) },
+        `${x.id} \u00b7 ${ckLabel(x.state)}${x.reason ? ' \u2014 ' + String(x.reason).slice(0, 200) : ''}`))));
   }
   if (job.queue && job.queue.length) box.append(h('div', { class: 'warnbox' }, L(`${job.queue.length} message(s) queued: `, `${job.queue.length} pesan dalam antrean: `) + job.queue.join(' \u00B7 ')));
 }
 function trustBox(label, checks, notChecked) {
   const lab = String(label || ''), cls = /^validated$/i.test(lab) ? 'ok' : /geometry/i.test(lab) ? 'warn' : 'bad';
   const box = h('div', { class: 'trust' }, lab ? h('span', { class: 'badge ' + cls }, lab) : null);
-  if (checks.length) box.append(h('table', { class: 'grid' }, h('thead', null, h('tr', null, ...[L('Check', 'Cek'), L('Result', 'Hasil'), L('Number', 'Angka'), L('Source', 'Sumber')].map((t) => h('th', null, t)))),
-    h('tbody', null, checks.map((c) => h('tr', null, h('td', { style: 'text-align:left' }, String(c.check || c.id || '')), h('td', { class: statusDot(c.status) }, String(c.status || '')),
-      h('td', null, c.value != null ? `${typeof c.value === 'number' ? String(+c.value.toFixed(3)) : c.value}${c.unit ? ' ' + c.unit : ''}${c.limit != null ? ` (${L('limit', 'batas')} ${c.limit})` : ''}` : '—'), h('td', { style: 'text-align:left' }, String(c.source || '')))))));
-  const nc = [...new Set([...(notChecked || []), ...checks.filter((c) => c.status === 'not_checked').map((c) => `${c.check}: ${c.message || ''}`)])];
+  /* X47 of 10 Dec 2026: the solver's rows carry `state`, `observed` and `reason`. The panel read `status`, `value`
+   * and `message`, so every cell was empty or "undefined". The number shown is the MEASURED one, never the brief's. */
+  const st = (c) => String(c.state || c.status || 'not_checked');
+  const observed = (c) => {
+    if (c.observed_display) return String(c.observed_display);
+    const v = c.observed !== undefined ? c.observed : c.value;
+    if (v == null) return '\u2014';
+    if (typeof v === 'object') return (v.value != null ? String(+v.value.toFixed(3)) : JSON.stringify(v)).slice(0, 60);
+    return `${typeof v === 'number' ? String(+v.toFixed(3)) : v}${c.unit ? ' ' + c.unit : ''}`;
+  };
+  if (checks.length) box.append(h('table', { class: 'grid' }, h('thead', null, h('tr', null, ...[L('Check', 'Cek'), L('Result', 'Hasil'), L('Measured', 'Terukur'), L('Source', 'Sumber')].map((t) => h('th', null, t)))),
+    h('tbody', null, checks.map((c) => h('tr', null, h('td', { style: 'text-align:left' }, String(c.check || c.id || '')), h('td', { class: statusDot(st(c)) }, ckLabel(st(c))),
+      h('td', null, observed(c)), h('td', { style: 'text-align:left' }, String(c.source || c.how || c.reason || '')))))));
+  const nc = [...new Set([...(notChecked || []), ...checks.filter((c) => st(c) === 'not_checked').map((c) => `${c.check || c.id}: ${c.reason || c.message || ''}`)])];
   if (nc.length) box.append(h('div', { class: 'notchk' }, h('b', null, L('Not checked by IDRIS', 'Tidak dicek oleh IDRIS')), h('ul', null, nc.map((x) => h('li', null, x)))));
   return box;
 }
@@ -17044,7 +17166,9 @@ function visPoll(id) {
       const j = await r.json();
       stage.textContent = `${j.status || '?'} · ${j.stage || ''} · ${j.elapsed_s != null ? j.elapsed_s + ' s' : ''}` +
         (j.waiting_for ? ` · ${L('waiting for', 'menunggu')} ${j.waiting_for}` : '');
-      if (j.status === 'done' || j.status === 'failed') {
+      /* Bagian 1 (X34): the same terminal list every poll uses. `not_finished` and `unverified` used to keep this
+       * one waiting for ever. */
+      if (JOB_TERMINAL.includes(String(j.status || ''))) {
         clearInterval(VIS.timer);
         const res = j.result || {};
         if (res.cad && typeof genFromAI === 'function') genFromAI(res.cad);
@@ -18504,7 +18628,13 @@ function procLabel(i) { return L(PROC_STAGES[i][0], PROC_STAGES[i][1]); }
 function procStageLabel(name) { const p = STAGE_LABELS[String(name || '')]; return p ? L(p[0], p[1]) : String(name || '').replace(/_/g, ' '); }
 function procStageShort(name) { const p = STAGE_SHORT[String(name || '')]; return p ? L(p[0], p[1]) : procStageLabel(name); }
 function procRows() { return Array.isArray(procState.rows) ? procState.rows : []; }
-function procRowState(row) { const s = String((row && row.state) || ''); return ['done', 'running', 'waiting', 'not_run'].includes(s) ? s : 'not_run'; }
+/* Bagian 1 (X39): one set of stage words. `failed` is its own state, and a stage that failed is never drawn as
+ * done; `not_checked` has its own muted state, not the grey of a stage that did not run. */
+function procRowState(row) {
+  const s = String((row && row.state) || '');
+  if (s === 'fail' || s === 'failed') return 'failed';
+  return ['done', 'running', 'waiting', 'not_run', 'not_checked'].includes(s) ? s : 'not_run';
+}
 function procStateText(s) { const p = PROC_STATE_LABEL[s] || PROC_STATE_LABEL.not_run; return L(p[0], p[1]); }
 /* the job's own stage table; an engine that sends none leaves the old bar alone */
 function procSetJob(job, kind) {
