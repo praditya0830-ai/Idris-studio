@@ -50,6 +50,11 @@ jobs:
           echo "CHROME=$CHROME" >> "$GITHUB_ENV"
           echo "using $CHROME"
 
+      - name: Unit tests — one builder, one status (no server needed)
+        run: |
+          node tests/one-builder.test.mjs
+          node tests/one-status.test.mjs
+
       - name: Serve the Studio and the feed fixture
         run: |
           python3 -m http.server 3000 --bind 127.0.0.1 >/tmp/studio-server.log 2>&1 &

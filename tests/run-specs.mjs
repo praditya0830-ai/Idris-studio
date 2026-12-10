@@ -18,8 +18,10 @@ const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const DIR = fileURLToPath(new URL('./', import.meta.url));
 const only = process.argv.slice(2);
 /* toolbar.audit clicks every tool in two states and runs for minutes; it is an audit, not a gate, so it runs
- * only when it is named on the command line */
-let files = readdirSync(DIR).filter((f) => f.endsWith('.spec.mjs') && !f.startsWith('toolbar.audit')).sort();
+ * only when it is named on the command line. studio-real-stack needs the solver and the CAD worker (its own
+ * workflow, .github/workflows/studio-real-stack.yml), so it is not run here. */
+let files = readdirSync(DIR).filter((f) => f.endsWith('.spec.mjs') && !f.startsWith('toolbar.audit')
+  && !f.startsWith('studio-real-stack')).sort();
 if (only.length) files = files.filter((f) => only.some((o) => f.includes(o)));
 if (!files.length) { console.log('no spec matched'); process.exit(1); }
 

@@ -1,0 +1,162 @@
+# Part 4 of 10 Dec 2026: the Studio, the real solver and the real CAD worker, in one job.
+#
+# The Studio's browser specs ran against a mock solver, and the solver's tests never opened the Studio: on 10 Dec six
+# briefs showed "Empty design" while both suites were green. This job closes that gap. It types the exact K1, K6 and
+# K4 briefs into the Studio and checks the model, the Contract panel, the one status and the size on screen.
+#
+# The solver is the real one (Idris-ai `main.py` -> `design_job` -> `design_gate` -> `design_pipeline`), the worker is
+# the real one (OpenCascade), and the Claude answers are RECORDED (`IDRIS_REPLAY_BRIEFS`): no key, no cost.
+name: studio-real-stack
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  studio-real-stack:
+    name: Studio + solver + worker (real kernel, recorded Claude)
+    # 24.04 on purpose: Playwright 1.55 refuses to install Chromium on the 26.04 image ("not officially supported"),
+    # and this job needs a browser, not the newest runner image.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    concurrency:
+      group: studio-real-stack-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - name: Check out the Studio
+        uses: actions/checkout@v4
+
+      # Idris-ai is public, so the solver can be checked out next to the Studio with the default token.
+      - name: Check out the solver (Idris-ai)
+        uses: actions/checkout@v4
+        with:
+          repository: praditya0830-ai/Idris-ai
+          path: .solver
+
+      # The two repos ship as a pair: this branch's Studio needs that branch's solver (the mesh on `/build` and
+      # `replay_briefs.py`). A branch called `studio/<name>` pairs with `solver/<name>`; when that branch does not
+      # exist (after the pair is merged, or on `main`) the solver's `main` is used.
+      - name: Use the paired solver branch when it exists
+        working-directory: .solver
+        run: |
+          br="${GITHUB_HEAD_REF:-}"
+          case "$br" in
+            */*) cand="solver/${br#*/}" ;;
+            *) cand="" ;;
+          esac
+          if [ -n "$cand" ] && git ls-remote --exit-code --heads origin "$cand" >/dev/null 2>&1; then
+            git fetch --depth=1 origin "$cand"
+            git checkout -q FETCH_HEAD
+            echo "solver: $cand ($(git log --oneline -1))"
+          else
+            echo "solver: main ($(git log --oneline -1))"
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: .solver/cad_worker/package-lock.json
+
+      - name: Install the worker's kernel
+        working-directory: .solver/cad_worker
+        run: npm ci --no-audit --no-fund
+
+      - name: Start the CAD worker (real OpenCascade kernel)
+        working-directory: .solver/cad_worker
+        env:
+          PORT: "8099"
+          IDRIS_CAD_WORKER_TOKEN: dev
+        run: |
+          nohup node server.mjs > /tmp/cad_worker.log 2>&1 &
+          echo $! > /tmp/cad_worker.pid
+
+      - name: Wait for the kernel
+        run: |
+          for i in $(seq 1 90); do
+            body=$(curl -sS --max-time 3 -H "x-idris-token: dev" http://127.0.0.1:8099/health || true)
+            if printf '%s' "$body" | grep -q '"ready"'; then echo "kernel ready"; exit 0; fi
+            if printf '%s' "$body" | grep -q '"failed"'; then echo "$body" >&2; break; fi
+            sleep 2
+          done
+          echo "the worker never reported a ready kernel" >&2
+          cat /tmp/cad_worker.log >&2
+          exit 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the solver's Python dependencies
+        run: pip install numpy scipy pytest
+
+      - name: Start the solver (recorded Claude, real worker)
+        working-directory: .solver
+        env:
+          PORT: "8010"
+          IDRIS_CAD_WORKER_URL: http://127.0.0.1:8099
+          IDRIS_CAD_WORKER_TOKEN: dev
+          IDRIS_CAD_WORKER_TIMEOUT_S: "300"
+          IDRIS_REPLAY_BRIEFS: ${{ github.workspace }}/.solver/tests/fixtures/gate_recipes
+          # no key on purpose: every answer here is a recording
+          ANTHROPIC_API_KEY: ""
+        run: |
+          nohup python3 main.py > /tmp/solver.log 2>&1 &
+          echo $! > /tmp/solver.pid
+
+      - name: Wait for the solver
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS --max-time 3 http://127.0.0.1:8010/health > /dev/null 2>&1; then echo "solver up"; exit 0; fi
+            sleep 2
+          done
+          echo "the solver never answered" >&2
+          cat /tmp/solver.log >&2
+          exit 1
+
+      - name: Serve the Studio and its kernel files
+        run: |
+          nohup python3 -m http.server 3000 > /tmp/studio.log 2>&1 &
+          echo $! > /tmp/studio.pid
+          for i in $(seq 1 30); do
+            if curl -fsS --max-time 2 http://127.0.0.1:3000/index.html > /dev/null 2>&1; then echo "studio up"; exit 0; fi
+            sleep 1
+          done
+          echo "the Studio never answered" >&2
+          exit 1
+
+      - name: Install Playwright and Chromium
+        run: |
+          npm init -y >/dev/null 2>&1 || true
+          npm i --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
+
+      - name: K1, K6 and K4 in the real Studio
+        env:
+          BASE: http://127.0.0.1:3000/index.html
+          SOLVER: http://127.0.0.1:8010
+          PW: ${{ github.workspace }}/node_modules/playwright/index.mjs
+        run: node tests/studio-real-stack.spec.mjs
+
+      - name: The Studio's own unit tests still pass
+        run: |
+          node tests/one-builder.test.mjs
+          node tests/one-status.test.mjs
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: studio-real-stack
+          path: |
+            docs/dec10-*.png
+            /tmp/solver.log
+            /tmp/cad_worker.log
+          if-no-files-found: warn
+
+      - name: Stop the servers
+        if: always()
+        run: |
+          for f in /tmp/solver.pid /tmp/cad_worker.pid /tmp/studio.pid; do
+            if [ -f "$f" ]; then kill "$(cat "$f")" 2>/dev/null || true; fi
+          done
+          tail -40 /tmp/solver.log || true
+          tail -20 /tmp/cad_worker.log || true

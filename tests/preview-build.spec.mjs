@@ -28,9 +28,12 @@ const DOCS = fileURLToPath(new URL('../docs/', import.meta.url));
 const JOB_ID = 'pv-1';
 const STAGES = ['read', 'research', 'calculate', 'concept', 'variants', 'show_and_choose'];
 const BRIEF = 'design a centrifugal pump impeller Ø120, 6 blades, closed';
+/* The server's own words (skema #118: `sketch` with points, `push` with `depth`). The Studio hands a variant from the
+   server to the shared builder, so a fixture in the old executor's words would be refused — which is the point of
+   10 Dec 2026: one builder, one vocabulary. */
 const TREE = [
-  { id: 'f1', type: 'sketch', name: 'Sketch on XY', p: { prof: 'rect', W: 120, Hh: 80, plane: 'XY' } },
-  { id: 'f2', type: 'push', name: 'Extrude 6 mm', p: { sketch: 'f1', dist: 6, op: 'add' } },
+  { id: 'f1', type: 'sketch', name: 'Sketch on XY', p: { plane: 'XY', points: [[0, 0], [120, 0], [120, 80], [0, 80]], closed: true } },
+  { id: 'f2', type: 'push', name: 'Extrude 6 mm', p: { depth: 6 } },
 ];
 const svg = (i) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 140" onload="window.__pwned=1">`
   + `<script>window.__pwned=1</script><rect x="20" y="20" width="${30 + i * 10}" height="100" fill="#dcdcdc" stroke="#333"/>`
@@ -180,7 +183,9 @@ async function openStudio(page) {
   await check('the built variant opens with its editable feature tree', async () => {
     const rows = await page.$$eval('#cadLeft ol.pft > li', (n) => n.map((x) => x.innerText.replace(/\s+/g, ' ').trim()));
     eq(rows.length, 2, 'tree rows: ' + JSON.stringify(rows));
-    ok(/Sketch Rectangle 120×80/.test(rows[0]) && /Extrude 6 mm/.test(rows[1]), JSON.stringify(rows));
+    /* the tree shows the step's own words, the same words the worker built */
+    ok(/Sketch/.test(rows[0]) && /plane XY/.test(rows[0]), JSON.stringify(rows));
+    ok(/Extrude/.test(rows[1]) && /depth 6/.test(rows[1]), JSON.stringify(rows));
   });
   /* the mass is the kernel's own number and it lands a moment after the tree, so wait for it */
   await page.waitForFunction(() => /\d+(\.\d+)? g · kernel/.test((document.querySelector('.jv-row:nth-child(2)') || {}).innerText || ''), null, { timeout: 90000 });
@@ -219,7 +224,7 @@ async function openStudio(page) {
     });
     ok(got && /\bon\b/.test(got.cls), 'the node was not selected: ' + JSON.stringify(got));
     ok(got && /\bhl\b/.test(got.cls), 'the node was not highlighted: ' + JSON.stringify(got));
-    ok(got && /Extrude 6 mm/.test(got.text), JSON.stringify(got));
+    ok(got && /Extrude/.test(got.text) && /depth 6/.test(got.text), JSON.stringify(got));
   });
   await page.close();
 }
