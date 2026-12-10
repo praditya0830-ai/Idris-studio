@@ -13880,6 +13880,8 @@ function jobVariantInfo(c, i) {
    * `unknown`, which is not a pass: "no status" used to print "All checks pass" on a variant nobody had judged. */
   const loopStatus = String((c && c.status) || (wl && wl.status) || '');
   const loopRound = (wl && wl.round) || (c && c.round) || 0;
+  /* A row that was never built is a preview, not an unknown status: its own label says so (rule 10). */
+  const previewRow = !!(c && !c.built);
   const loopLabel = loopStatus === 'done' ? L('All checks pass', 'Semua cek lulus')
     : loopStatus === 'not_finished' ? L(`Not finished — round ${loopRound}`, `Belum selesai — putaran ${loopRound}`)
       : loopStatus === 'not_checked' ? L('Not checked — server kernel unavailable', 'Belum dicek — kernel server tidak tersedia')
@@ -13887,7 +13889,7 @@ function jobVariantInfo(c, i) {
           : loopStatus === 'build_failed' ? L('Build failed', 'Gagal dibangun')
             : loopStatus === 'running' || loopStatus === 'retrying'
               ? L(`Building — round ${loopRound}`, `Sedang dibangun — putaran ${loopRound}`)
-              : loopStatus === '' ? L('Status unknown', 'Status tidak diketahui') : '';
+              : loopStatus === '' ? (previewRow ? '' : L('Status unknown', 'Status tidak diketahui')) : '';
   const ok = !!(c && c.ok && cad && (byCode || tree.length)) && loopStatus === 'done';
   const loop = loopLabel && !ok
     ? { status: loopStatus || 'unknown', round: loopRound, label: loopLabel,
