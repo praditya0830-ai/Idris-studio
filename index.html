@@ -13900,9 +13900,12 @@ function jobVariantInfo(c, i) {
   /* Part 4 (5 Dec 2026): a preview drawn only because the sketch failed is `broken`. It keeps its outline so the
    * engineer sees it, but the card labels it `preview rusak` with the reason and it is not a normal preview. */
   const broken = !!(pv && (pv.state === 'broken' || pv.broken));
-  return { n: i + 1, name: String((c && c.name) || `Variant ${i + 1}`), idea: String((c && c.idea) || ''), ok,
+  const info = { n: i + 1, name: String((c && c.name) || `Variant ${i + 1}`), idea: String((c && c.idea) || ''), ok,
     built: !!(c && c.built), previewable: !!(c && !c.built), broken,
-    label: loopLabel || String((c && c.label) || 'Preview — not built'), loop, loopStatus, loopLabel,
+    /* a card that was never built keeps its preview label; a failed build shows its reason beside that label, it
+     * does not become the label (rule 10: a preview is a picture and an estimate, never a design) */
+    label: (previewRow && !ok) ? String((c && c.label) || 'Preview — not built')
+      : loopLabel || String((c && c.label) || 'Preview — not built'), loop, loopStatus, loopLabel,
     /* Rule 11 and X35: only a variant the server called `done` may be exported */
     exportable: ok,
     statuses: jobVariantStatuses(c), statusRows: jobStatusRows(c),
@@ -13914,6 +13917,7 @@ function jobVariantInfo(c, i) {
     reason: ok ? '' : String((c && (c.status_reason || c.error || c.answer))
       || L('no feature tree and no code were written', 'tidak ada feature tree atau kode')),
     features: ok ? jobFeatures(cad) : [], tree, code: byCode ? cad.code : null };
+  return info;
 }
 /** an SVG the solver drew, made safe to show: script, foreign content, links and every on* handler are removed */
 function jobSafeSvg(svg) {

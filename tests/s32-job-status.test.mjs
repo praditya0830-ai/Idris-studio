@@ -12,6 +12,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const html = readFileSync(root + 'index.html', 'utf8');
@@ -28,14 +29,38 @@ let pass = 0; const fails = [];
 const check = (name, fn) => { try { fn(); pass++; console.log('  ok   ' + name); } catch (e) { fails.push(name); console.log('  FAIL ' + name + '\n       ' + (e && e.message)); } };
 const ok = (c, what) => { if (!c) throw new Error(what || 'expected true'); };
 
+/* ---- the shipped `jobApplyStatus`, taken out of index.html and run in a Node sandbox */
+function source(name) {
+  const at = html.indexOf(`function ${name}(`);
+  if (at < 0) throw new Error(`${name} is not in index.html`);
+  let depth = 0;
+  for (let k = html.indexOf('{', at); k < html.length; k++) {
+    if (html[k] === '{') depth++;
+    else if (html[k] === '}') { depth--; if (depth === 0) return html.slice(at, k + 1); }
+  }
+  throw new Error(`${name} has no closing brace`);
+}
+const ctx = {
+  L: (en) => en, String, Number, Array, Object, JSON, Math, console,
+  h: (tag, attrs, ...kids) => ({ tag, attrs: attrs || {}, kids: kids.flat(), append(...m) { this.kids.push(...m.flat()); } }),
+  document: undefined,
+};
+vm.createContext(ctx);
+vm.runInContext([source('jobRedRows'), source('jobApplyStatus')].join('\n')
+  + '\nglobalThis.__apply = jobApplyStatus;'
+  /* the terminal list and the label helper the page uses around it */
+  , Object.assign(ctx, { JOB_TERMINAL: ['done', 'needs_input', 'failed', 'not_finished', 'unverified', 'stopped', 'ai_timeout'] }));
+const apply = (body, job = { status: 'running' }) => { ctx.__apply(job, body); return job; };
+
 check('the poll stops on needs_input and keeps the reason and the questions', () => {
-  /* Bagian 1 of 10 Dec 2026: the terminal branches live in `jobApplyStatus`, which `pollJob` calls. */
-  const poll = between('function jobApplyStatus(job, b)', 'async function jobFinish(');
-  ok(/JOB_TERMINAL\.includes\(st\)/.test(poll) && /needs_input/.test(html), 'the poll has no needs_input branch');
-  const branch = poll.slice(poll.indexOf("b.status === 'needs_input'"));
-  ok(/job\.status = 'needs_input'/.test(branch), 'the job status is not carried over');
-  ok(/job\.reason|job\.error = String\(b\.job_reason/.test(branch), 'the reason is not kept');
-  ok(/job\.questions = Array\.isArray\(b\.questions\)/.test(branch), 'the questions are not kept');
+  /* Bagian 1 of 10 Dec 2026: the terminal branches live in `jobApplyStatus`, which `pollJob` calls. This check
+   * RUNS that function on a needs_input body instead of reading its source (Bagian 6: a regex passes when the
+   * code never runs). */
+  const job = apply({ status: 'needs_input', job_reason: 'Which wall?', questions: [{ k: 'wall', text: '3 mm?' }] });
+  ok(job.status === 'needs_input', 'the job status is not carried over: ' + job.status);
+  ok(/Which wall/.test(job.error), 'the reason is not kept: ' + job.error);
+  ok(Array.isArray(job.questions) && job.questions.length === 1, 'the questions are not kept');
+  ok(apply({ status: 'needs_input' }).questions.length === 0, 'a body with no questions leaves an undefined list');
 });
 
 check('a needs_input job is not sent through the finished-design path', () => {
