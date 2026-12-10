@@ -49,8 +49,8 @@ check('only a done one status goes through jobFinish', () => {
 });
 
 check('ai_timeout is a state the panel names, with its reason', () => {
-  ok(/JOB_TERMINAL = \['done', 'needs_input', 'failed', 'not_finished', 'unverified', 'stopped', 'ai_timeout'\]/
-    .test(html), 'the terminal list has no ai_timeout');
+  ok(/JOB_TERMINAL = \['done', 'needs_input', 'failed', 'not_finished', 'unverified', 'not_checked', 'stopped', 'ai_timeout'\]/
+    .test(html), 'the terminal list has no ai_timeout or not_checked');
   ok(/st === 'ai_timeout'/.test(poll), 'the timeout has no words of its own');
   const head = between('const headText =', 'const head = h(');
   ok(/ai_timeout/.test(head), 'the header does not know ai_timeout');
