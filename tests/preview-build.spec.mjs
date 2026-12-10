@@ -47,14 +47,17 @@ const preview = (i) => ({
   checks: { state: 'not_built', reason: 'nothing is measured or checked before it is built' },
 });
 const PREVIEWS = [1, 2, 3, 4, 5].map(preview);
+/* 10 Dec 2026: a built variant carries the judge's word. The server sends `status` and `exportable`, and the card
+ * reads that word, so the fixture says it too instead of looking like a row nobody judged. */
 const BUILT = {
-  ...PREVIEWS[1], built: true, ok: true, rung: 'features', error: null,
+  ...PREVIEWS[1], built: true, ok: true, status: 'done', exportable: true, rung: 'features', error: null,
   cad: { title: 'Shape 2', material: 'aluminium', code: '', fidelity: 'features', feature_tree: TREE, numbers: [] },
   features: TREE.map((f) => f.name), feature_count: 2,
   dfm: { state: 'running', numbers: [{ k: 'min_wall', value: 6, unit: 'mm', label: 'computed' }], failed: 0, warned: 0 },
   checks: { state: 'running' }, build: { rung: 'features', ok: true, seconds: 3.2 },
 };
-const FAILED = { ...PREVIEWS[2], built: false, ok: false, error: 'the kernel refused step 2: no body', build: { rung: 'failed', ok: false, seconds: 1.1 } };
+const FAILED = { ...PREVIEWS[2], built: false, ok: false, status: 'build_failed', exportable: false,
+  error: 'the kernel refused step 2: no body', build: { rung: 'failed', ok: false, seconds: 1.1 } };
 
 let pass = 0; const fails = [];
 const check = async (name, fn) => { try { await fn(); pass++; console.log('  ok   ' + name); } catch (e) { fails.push([name, e]); console.log('  FAIL ' + name + '\n       ' + (e && e.message)); } };
