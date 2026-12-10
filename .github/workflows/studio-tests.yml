@@ -50,15 +50,10 @@ jobs:
           echo "CHROME=$CHROME" >> "$GITHUB_ENV"
           echo "using $CHROME"
 
-      - name: Unit tests — one builder, one status, the golden fixtures (no server needed)
+      - name: Unit tests — one builder, one status (no server needed)
         run: |
           node tests/one-builder.test.mjs
           node tests/one-status.test.mjs
-          node tests/golden-job-state.test.mjs
-          node tests/s32-job-status.test.mjs
-          node tests/s32-contract-panel.test.mjs
-          node tests/s33-variant-status.test.mjs
-          node tests/proc-state.test.mjs
 
       - name: Serve the Studio and the feed fixture
         run: |

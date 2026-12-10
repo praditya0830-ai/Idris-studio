@@ -18641,13 +18641,8 @@ function procRows() { return Array.isArray(procState.rows) ? procState.rows : []
 /* Bagian 1 (X39): one set of stage words. `failed` is its own state, and a stage that failed is never drawn as
  * done; `not_checked` has its own muted state, not the grey of a stage that did not run. */
 function procRowState(row) {
-  /* Bagian 3 of 10 Dec 2026: the work loop's own words. A round that passed (`pass`), a round in progress
-   * (`round`, `retrying`) and a round that went to the stronger model (`escalated`) were all drawn as "not run". */
-  const s = String((row && row.state) || '').toLowerCase();
+  const s = String((row && row.state) || '');
   if (s === 'fail' || s === 'failed') return 'failed';
-  if (s === 'pass' || s === 'passed' || s === 'ok') return 'done';
-  if (s === 'round' || s === 'retrying' || s === 'building') return 'running';
-  if (s === 'escalated') return 'waiting';
   return ['done', 'running', 'waiting', 'not_run', 'not_checked'].includes(s) ? s : 'not_run';
 }
 function procStateText(s) { const p = PROC_STATE_LABEL[s] || PROC_STATE_LABEL.not_run; return L(p[0], p[1]); }
