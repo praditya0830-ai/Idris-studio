@@ -15,7 +15,9 @@ on:
 jobs:
   studio-real-stack:
     name: Studio + solver + worker (real kernel, recorded Claude)
-    runs-on: ubuntu-latest
+    # 24.04 on purpose: Playwright 1.55 refuses to install Chromium on the 26.04 image ("not officially supported"),
+    # and this job needs a browser, not the newest runner image.
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     concurrency:
       group: studio-real-stack-${{ github.ref }}
@@ -106,7 +108,7 @@ jobs:
       - name: Install Playwright and Chromium
         run: |
           npm init -y >/dev/null 2>&1 || true
-          npm i --no-audit --no-fund playwright@1.55.0
+          npm i --no-audit --no-fund playwright
           npx playwright install --with-deps chromium
 
       - name: K1, K6 and K4 in the real Studio
