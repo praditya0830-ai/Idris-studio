@@ -33,6 +33,25 @@ jobs:
           repository: praditya0830-ai/Idris-ai
           path: .solver
 
+      # The two repos ship as a pair: this branch's Studio needs that branch's solver (the mesh on `/build` and
+      # `replay_briefs.py`). A branch called `studio/<name>` pairs with `solver/<name>`; when that branch does not
+      # exist (after the pair is merged, or on `main`) the solver's `main` is used.
+      - name: Use the paired solver branch when it exists
+        working-directory: .solver
+        run: |
+          br="${GITHUB_HEAD_REF:-}"
+          case "$br" in
+            */*) cand="solver/${br#*/}" ;;
+            *) cand="" ;;
+          esac
+          if [ -n "$cand" ] && git ls-remote --exit-code --heads origin "$cand" >/dev/null 2>&1; then
+            git fetch --depth=1 origin "$cand"
+            git checkout -q FETCH_HEAD
+            echo "solver: $cand ($(git log --oneline -1))"
+          else
+            echo "solver: main ($(git log --oneline -1))"
+          fi
+
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
