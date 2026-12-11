@@ -13634,12 +13634,14 @@ function stepCode(code) {
   const names = [...code.matchAll(/(?:^|[;\n])\s*(?:const|let|var)?\s*([A-Za-z_$][\w$]*)\s*=\s*(?!=)/g)].map((m) => m[1]).filter((n) => !/^(P|i|j|k|n|x|y|z|r|t|w|h|d|a|b)$/.test(n));
   return names.length ? `${code}\nreturn ${names[names.length - 1]};` : null;
 }
-async function startDesignJob(message, ctx, conceptCount) {
+async function startDesignJob(message, ctx, conceptCount, decision) {
   if (designJob && designJob.status === 'running') return say(para(L('A design job is already running. Wait for it, or stop it first.', 'Job desain sedang berjalan. Tunggu, atau hentikan dulu.'), 'm'));
-  designJob = { status: 'running', message, events: [], activity: [], nextAfter: 0, lastEventAt: Date.now(), round: 0, steps: [], stage: L('Sending to the solver', 'Mengirim ke solver'), t0: Date.now(), ghost: null, queue: [] };
+  designJob = { status: 'running', message, ctx: ctx || null, decision: decision || null, conceptCount: conceptCount || null,
+    events: [], activity: [], nextAfter: 0, lastEventAt: Date.now(), round: 0, steps: [], stage: L('Sending to the solver', 'Mengirim ke solver'), t0: Date.now(), ghost: null, queue: [] };
   const inp0 = $('#inp'); if (inp0) inp0.placeholder = L('Type a follow-up; it is queued and sent when the job finishes…', 'Tulis lanjutan; masuk antrean dan dikirim setelah job selesai…');
   renderJob();
-  let res; try { res = await apiJSON('/design/job', { message, context: ctx || undefined, reply_language: 'en', concept_count: Number(conceptCount) || Number(briefVars) || 5 }, 30000); } catch (e) { res = { status: 0, d: null, err: e.name === 'AbortError' ? 'timed out' : 'unreachable' }; }
+  let res; try { res = await apiJSON('/design/job', { message, context: ctx || undefined, reply_language: 'en', concept_count: Number(conceptCount) || Number(briefVars) || 5,
+    decision: decision || undefined }, 30000); } catch (e) { res = { status: 0, d: null, err: e.name === 'AbortError' ? 'timed out' : 'unreachable' }; }
   const d = res.d || {};
   if (!res.ok || !d.job_id) {
     designJob.status = 'failed'; designJob.error = budgetHit(res.status, d) ? String(d.error || d.answer || 'Daily AI budget reached') + L(' Try again later.', ' Coba lagi nanti.')
@@ -14545,6 +14547,34 @@ function jobRoundsRows(job) {
   }
   return out;
 }
+/* The buttons a `needs_input` job offers: one per side of the conflict the solver named. Each carries the side it
+   keeps, the item it fixes and the sentence the answer means, so the next job can be asked for the same brief. */
+function jobChoices(job) {
+  const out = [];
+  if (!job || job.status !== 'needs_input') return out;
+  for (const q of ((job && job.questions) || []).slice(0, 3)) {
+    for (const o of ((q && (q.options || q.choices)) || [])) {
+      if (!o || typeof o !== 'object') continue;
+      const side = String(o.side || o.k || '');
+      out.push(h('button', { class: 'chip job-choice', id: out.length === 0 ? 'jobChoice0' : null,
+        'data-side': side, 'data-item': o.item != null ? String(o.item) : '',
+        title: String(o.effect || ''), onclick: () => jobChoose(job, q, o) },
+      String(o.label || o.text || o.question || side)));
+    }
+  }
+  return out;
+}
+function jobChoose(job, q, o) {
+  if (!job || job.status !== 'needs_input' || !o) return;
+  const decision = { side: o.side || null, item: o.item != null ? o.item : null, k: o.k || null,
+    conflict: (q && q.k) || null, label: String(o.label || ''), effect: String(o.effect || ''),
+    by: 'pilihan engineer' };
+  if (o.value != null) decision.value = o.value;
+  /* a fixed sentence too, so a solver reading the message (not the field) has the choice in words */
+  const said = L(`Decision: ${decision.label} (${decision.by}).`, `Keputusan: ${decision.label} (${decision.by}).`);
+  say(para(said));
+  startDesignJob(job.message, job.ctx || null, job.conceptCount || briefVars, decision);
+}
 function jobRevert(job, itemId) {
   const rows = jobContractRows(job);
   const row = rows.find((x) => String(x.id) === String(itemId));
@@ -14690,6 +14720,12 @@ function estText(est) {
         : job.status === 'ai_timeout' ? L('AI timeout: ', 'Batas waktu AI: ') : L('Reason: ', 'Alasan: ')),
       String(job.error || ''),
       ...(job.questions || []).slice(0, 3).map((q) => h('div', null, '\u2022 ' + String((q && (q.question || q.k)) || '')))));
+    /* D.2 of 11 Dec 2026: each side of the conflict is a button. Picking one sends the same brief back with the
+       choice as `decision`, so the solver writes it into the contract and the brief's own number stays in the row. */
+    const choices = jobChoices(job);
+    if (choices.length) box.append(h('div', { class: 'job-choices', id: 'jobChoices' },
+      h('p', { class: 'hint' }, L('Pick one side. The other number becomes assumed and is labelled so.',
+        'Pilih satu sisi. Angka yang lain menjadi assumed dan diberi label.')), ...choices));
    }
   }
   /* rule A: the variant count can still change while the job runs, until the Variants stage starts */
