@@ -132,7 +132,11 @@ for (const name of WANT) {
       viewer: v && v.model ? v.model.size : null, parts: v && v.parts ? v.parts.length : 0 };
   });
   check(`${name}: a solid is drawn, and it is the worker's size`, () => {
-    const server = job.result && job.result.variants && job.result.variants[0] && job.result.variants[0].bbox;
+    /* S3 of 11 Dec 2026: a not_finished job may send the measured bounds on `measured` and not on the variant, so
+     * the worker's box is read from either place; the size on screen is still the worker's, not the recipe's. */
+    const v0 = ((job.result && job.result.variants) || job.variants || [])[0] || {};
+    const server = v0.bbox || (job.measured && job.measured.bounds)
+      || ((job.result && job.result.measured) || {}).bounds;
     ok(server && Array.isArray(server[0]), 'the job carries no worker bbox');
     ok(drawn.size || drawn.viewer, 'the viewer has no size');
     /* the worker's bbox is x/y/z; the viewer draws a z-up solid, so compare the three extents as a set */
