@@ -13812,6 +13812,17 @@ function jobShow(job, mesh, partial) {
   const first = !job.shown; viewer.setParts(parts); if (first) { job.shown = true; frameFit && frameFit(); }
   const ve = $('#vempty'); if (ve) ve.classList.add('hide');
 }
+/* C.3 of 11 Dec 2026: a named error where the model would be. A click that can show nothing says what is missing
+   and why, instead of leaving "Empty design" on the screen as if nothing had happened. */
+function jobViewportError(message) {
+  const ve = $('#vempty');
+  if (ve) { ve.classList.remove('hide'); ve.innerHTML = '';
+    const b = document.createElement('b'); b.textContent = L('Nothing to show', 'Tidak ada yang bisa ditampilkan');
+    const s = document.createElement('span'); s.className = 'vsub'; s.textContent = String(message || '');
+    ve.append(b, s); }
+  if (designJob) designJob.viewportError = String(message || '');
+}
+
 /* ---- A: every variant of a finished design job carries its own isometric thumbnail (same kernel, same camera as
  * the live build) in the job's design tree, group "Variants (N)". A click opens that variant in the viewport with its
  * feature list and records the choice with POST /design/job/<id>/choose (#49). A variant that failed keeps its badge
@@ -13895,6 +13906,12 @@ function jobVariantInfo(c, i) {
               ? L(`Building — round ${loopRound}`, `Sedang dibangun — putaran ${loopRound}`)
               : loopStatus === '' ? (previewRow ? '' : L('Status unknown', 'Status tidak diketahui')) : '';
   const ok = !!(c && c.ok && cad && (byCode || tree.length)) && loopStatus === 'done';
+  /* C of 11 Dec 2026: a variant the worker BUILT opens in every terminal state, not only `done`. Muse clicked
+   * variant 1 of brief 7 seven times and the viewport stayed on "Empty design", because `ok` also meant "every
+   * item passed". `openable` is the question the click asks: is there a solid and a tree to show? */
+  const TERMINAL_OPEN = ['done', 'not_finished', 'unverified', 'not_checked', 'stopped', 'ai_timeout'];
+  const openable = !!(cad && (byCode || tree.length) && (c.built || tree.length)
+    && (TERMINAL_OPEN.includes(loopStatus) || loopStatus === ''));
   const loop = loopLabel && !ok
     ? { status: loopStatus || 'unknown', round: loopRound, label: loopLabel,
         message: String((wl && wl.message) || (c && (c.status_reason || c.error)) || '') } : null;
@@ -13905,7 +13922,7 @@ function jobVariantInfo(c, i) {
    * engineer sees it, but the card labels it `preview rusak` with the reason and it is not a normal preview. */
   const broken = !!(pv && (pv.state === 'broken' || pv.broken));
   const info = { n: i + 1, name: String((c && c.name) || `Variant ${i + 1}`), idea: String((c && c.idea) || ''), ok,
-    built: !!(c && c.built), previewable: !!(c && !c.built), broken,
+    openable, built: !!(c && (c.built || tree.length || byCode)), previewable: !!(c && !c.built && !tree.length), broken,
     /* a card that was never built keeps its preview label; a failed build shows its reason beside that label, it
      * does not become the label (rule 10: a preview is a picture and an estimate, never a design) */
     label: (previewRow && !ok) ? String((c && c.label) || 'Preview — not built')
@@ -13920,7 +13937,7 @@ function jobVariantInfo(c, i) {
     rung: String((c && c.rung) || (ok ? (tree.length ? (c && c.ai_code_step ? 'hybrid' : 'features') : 'code') : 'failed')),
     reason: ok ? '' : String((c && (c.status_reason || c.error || c.answer))
       || L('no feature tree and no code were written', 'tidak ada feature tree atau kode')),
-    features: ok ? jobFeatures(cad) : [], tree, code: byCode ? cad.code : null };
+    features: openable ? jobFeatures(cad) : [], tree, code: byCode ? cad.code : null };
   return info;
 }
 /** an SVG the solver drew, made safe to show: script, foreign content, links and every on* handler are removed */
@@ -14148,12 +14165,15 @@ function jobOpenTree(cad) {
 async function jobPick(job, i) {
   const c = (job && job.result && Array.isArray(job.result.concepts)) ? job.result.concepts[i] : null;
   const info = c ? jobVariantInfo(c, i) : null;
-  if (!job || !job.id || !info || !info.ok || job.picking) return;
+  if (!job || !job.id || !info || !(info.ok || info.openable) || job.picking) return;
   job.picking = true; job.chosenErr = null; job.openVariant = i + 1;
   try {
     const tree = Array.isArray(c.cad && c.cad.feature_tree) ? c.cad.feature_tree : [];
     if (tree.length) {
       jobOpenTree(c.cad);
+      /* C of 11 Dec 2026: the banner says why a variant that is not done is open, so an editable tree is never
+         mistaken for a finished design. */
+      if (info.loopLabel && !info.ok) job.notFinished = info.loopLabel;
       /* the mass the card shows is the kernel's own: the volume it measured x the material's density */
       for (let k = 0; k < 60 && !(partInfo && partInfo.mass != null); k++) await new Promise((r) => setTimeout(r, 100));
       if (partInfo && partInfo.mass != null) { job.mass = job.mass || {}; job.mass[i] = partInfo.mass; }
@@ -14164,7 +14184,13 @@ async function jobPick(job, i) {
     }
     const res = await apiJSON(`/design/job/${encodeURIComponent(job.id)}/choose`, { variant: i + 1 }, 20000)
       .catch((err) => ({ ok: false, status: 0, d: { error: err.message } }));
-    if (res.ok) job.chosen = (res.d && res.d.chosen) || { variant: i + 1 };
+          if (res.ok) job.chosen = (res.d && res.d.chosen) || { variant: i + 1 };
+      /* C.3 of 11 Dec 2026: a click that cannot show anything says so in the viewport, with the reason. It used to
+         do nothing at all, which is what Muse saw seven times. */
+      if (!tree.length && !(c.cad && typeof c.cad.code === 'string' && c.cad.code.trim())) {
+        jobViewportError(L(`variant ${i + 1}: the server sent no mesh and no feature tree — `,
+                           `varian ${i + 1}: server tidak mengirim mesh/pohon — `) + (info.reason || 'no reason was sent'));
+      }
     else job.chosenErr = L('The choice was not recorded: ', 'Pilihan tidak tercatat: ')
       + String((res.d && (res.d.error || res.d.detail)) || `HTTP ${res.status}`).slice(0, 200);
   } catch (e) {
@@ -14190,18 +14216,20 @@ function jobVariantsBox(job) {
     if (info.ok) job.thumbEls[i] = thumb;
     const click = () => {
       if (job.building) return;
-      if (info.ok) jobPick(job, i);
+      if (info.ok || info.openable) jobPick(job, i);
       else if (info.previewable) jobBuildPreview(job, i);
+      else jobViewportError(L(`variant ${i + 1}: nothing was built to open — `,
+                              `varian ${i + 1}: tidak ada yang dibangun untuk dibuka — `) + (info.reason || 'no reason was sent'));
     };
     rows.append(h('div', { class: 'jv-row' + (chosen ? ' on' : '') + (info.ok ? '' : info.broken ? ' broken'
       : info.previewable ? ' prev' : info.loopStatus === 'not_checked' || info.loopStatus === 'not_finished' ? ' prev' : ' bad'),
-      role: info.ok || info.previewable ? 'button' : 'note', tabindex: info.ok || info.previewable ? '0' : '-1',
+      role: info.ok || info.openable || info.previewable ? 'button' : 'note', tabindex: info.ok || info.openable || info.previewable ? '0' : '-1',
       'aria-pressed': chosen ? 'true' : 'false', 'aria-label': `${info.n}. ${info.name}`,
       title: info.ok ? info.name + (info.idea ? ' — ' + info.idea : '')
         : info.previewable ? L('Preview — not built. Click to build it.', 'Pratinjau — belum dibangun. Klik untuk membangunnya.')
           : info.reason.slice(0, 300),
       onclick: click,
-      onkeydown: (e) => { if ((info.ok || info.previewable) && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); click(); } } },
+      onkeydown: (e) => { if ((info.ok || info.openable || info.previewable) && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); click(); } } },
       h('div', { class: 'jv-pic' + (pic ? '' : info.ok || info.previewable ? ' pending' : '') }, pic,
         jobVariantBadge(info)),
       h('div', { class: 'jv-txt' }, h('b', null, `${info.n}. ${info.name}`),
