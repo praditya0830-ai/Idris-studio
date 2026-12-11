@@ -8,8 +8,10 @@
  *   * types the exact K1, K6 and K4 briefs from `tests/fixtures/briefs/dec10-*.txt` into the Studio;
  *   * the solver reads and writes them from the recordings (`IDRIS_REPLAY_BRIEFS`, see Idris-ai `replay_briefs.py`);
  *   * the real CAD worker builds and measures them on the real kernel;
- *   * K1 and K6: the model is drawn in the viewport (not "Empty design"), the Contract panel has its rows, the job's
- *     one status is `done`, and the size on screen is the size the worker measured;
+ *   * K1: the model is drawn in the viewport (not "Empty design"), the Contract panel has its rows, the job's one
+ *     status is `done`, and the size on screen is the size the worker measured;
+ *   * K6: the 11 Dec 2026 live recording built the flange and still ended `not_finished` (the contract's process
+ *     item could not be copied into the recipe). The part is drawn and the panel says the job is not finished;
  *   * K4: the conflict is shown in the panel, and no model is claimed.
  *
  *   SOLVER=http://127.0.0.1:8010 BASE=http://127.0.0.1:3000/index.html \
@@ -98,16 +100,31 @@ for (const name of WANT) {
     continue;
   }
 
-  check(`${name}: the job's one status is done`, () => {
-    ok(one && one.state === 'done', `one_status: ${JSON.stringify(one && one.state)}`);
-    ok(job.status === 'done', 'status: ' + job.status);
-    ok(built >= 1, 'built: ' + built);
-  });
+  if (name === 'k1') {
+    check(`${name}: the job's one status is done`, () => {
+      ok(one && one.state === 'done', `one_status: ${JSON.stringify(one && one.state)}`);
+      ok(job.status === 'done', 'status: ' + job.status);
+      ok(built >= 1, 'built: ' + built);
+    });
+    check(`${name}: the viewport is not empty`, () => {
+      ok(!emptyShown, 'the viewport still shows "Empty design"');
+      ok(/Design job finished|Job desain selesai/i.test(panelText), 'the panel does not say the job finished');
+    });
+  } else {
+    /* S3 of 11 Dec 2026: the live K6 recording is `not_finished` with one built variant. The Studio must draw the
+     * part and say the job did not finish; a green "finished" here would be a pass the run did not earn. */
+    check(`${name}: the job ended not_finished, with the part built`, () => {
+      ok(one && one.state === 'not_finished', `one_status: ${JSON.stringify(one && one.state)}`);
+      ok(job.status === 'not_finished', 'status: ' + job.status);
+      ok(built >= 1, 'built: ' + built);
+    });
+    check(`${name}: the panel says the job is not finished`, () => {
+      ok(/not finished|belum selesai/i.test(panelText), 'the panel does not say the job is not finished:\n' + panelText.slice(0, 500));
+      ok(!/Design job finished|Job desain selesai/i.test(panelText), 'a not-finished job is drawn as finished');
+    });
+    check(`${name}: the viewport is not empty`, () => ok(!emptyShown, 'the viewport still shows "Empty design"'));
+  }
   check(`${name}: the Contract panel is filled`, () => ok(contractRows > 0, 'no contract rows'));
-  check(`${name}: the viewport is not empty`, () => {
-    ok(!emptyShown, 'the viewport still shows "Empty design"');
-    ok(/Design job finished|Job desain selesai/i.test(panelText), 'the panel does not say the job finished');
-  });
   const drawn = await page.evaluate(() => {
     const info = window.__idris.partInfo ? window.__idris.partInfo() : null;
     const v = window.__idris.viewer || null;

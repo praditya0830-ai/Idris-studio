@@ -178,7 +178,8 @@ check('trustBox shows the measured number, not the brief\'s (X47)', () => {
 
 check('a failed job lists its red items for the banner (X34)', () => {
   const rows = jobRedRows(golden('k1-not-finished').job);
-  ok(rows.length >= 1 && rows[0].id === 'd2', JSON.stringify(rows).slice(0, 200));
+  /* the height item is `d3` in the 11 Dec 2026 live read; the fixture names the item the run really failed */
+  ok(rows.length >= 1 && rows[0].id === 'd3', JSON.stringify(rows).slice(0, 200));
 });
 
 if (fails.length) { console.log(`\n${fails.length} check(s) failed, ${pass} passed`); process.exit(1); }
