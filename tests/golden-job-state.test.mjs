@@ -41,8 +41,9 @@ function decl(name) {
   return html.slice(at, end + 1);
 }
 
+/* E.3 of 11 Dec 2026: trustBox and the contract table read their Measured cell from `measuredText` */
 const SOURCES = ['jobRedRows', 'jobApplyStatus', 'jobVariantStatuses', 'jobStatusRows', 'jobVariantInfo',
-  'jobSafeSvg', 'jobFeatures', 'jobContractRows', 'jobAllPass', 'trustBox'].map(source)
+  'jobSafeSvg', 'jobFeatures', 'jobContractRows', 'jobAllPass', 'trustBox', 'measuredText'].map(source)
   .concat([decl('JOB_TERMINAL'), decl('CK_LABEL'), decl('ckLabel'), decl('ckNum'), decl('statusDot')])
   .join('\n\n')
   /* a `const` in a vm script is lexical, so it is not a property of the context: hand them out explicitly */

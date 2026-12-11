@@ -13858,6 +13858,27 @@ function jobVariantStatuses(c) {
     geometry_measured: !!pick(c && c.geometry_measured, false),
     dfm_status: dfmState, fea_status: feaState, why: (c && c.status_why) || {} };
 }
+/** E.3 of 11 Dec 2026: the measured number as the server wrote it readable (`observed_display`).
+ * Every "Measured" cell in the job panel goes through this one function, so no cell can print a bare object while
+ * another prints "60 mm · bbox z". */
+function measuredText(row) {
+  const r = (row && typeof row === 'object') ? row : {};
+  if (r.observed_display) return String(r.observed_display);
+  const v = r.observed !== undefined ? r.observed : r.value;
+  if (v == null) return '\u2014';
+  if (typeof v === 'object') {
+    return (v.value != null ? String(+Number(v.value).toFixed(3)) : JSON.stringify(v).slice(0, 60))
+      + (r.unit ? ' ' + r.unit : '');
+  }
+  return `${typeof v === 'number' ? String(+v.toFixed(3)) : v}${r.unit ? ' ' + r.unit : ''}`;
+}
+/** E.5 of 11 Dec 2026: a readout explains its number and its datum. `60 mm · bbox z` becomes a number with the
+ * datum under it, in the same words the server used, so "60 mm" alone is never left for the reader to place. */
+function measuredParts(row) {
+  const text = measuredText(row);
+  const at = text.indexOf(' \u00b7 ');
+  return at < 0 ? { number: text, datum: '' } : { number: text.slice(0, at), datum: text.slice(at + 3) };
+}
 /** The six statuses as rows the card shows: label, word, and the reason when the word is not a pass. */
 function jobStatusRows(c) {
   const s = jobVariantStatuses(c), why = s.why || {};
@@ -13875,6 +13896,19 @@ function jobStatusRows(c) {
     ['fea', L('Strength', 'Kekuatan'), word(s.fea_status), s.fea_status === 'pass', 'fea_status']];
   return rows.map(([k, label, value, good, key]) => ({ k, label, value, good,
     why: String(why[key] || ''), warn: /not checked|belum dicek|not built|belum|not measured|not compared|not ready|running|berjalan/i.test(value) }));
+}
+/** S2 of 11 Dec 2026: DFM and strength for the job line, from the job's own statuses and reasons.
+ * The old line was one fixed sentence on every job, including one whose DFM ran. The word here is the one
+ * `jobStatusRows` reads from the job's own `dfm_status` / `fea_status` and its
+ * reasons, so the line and the status chips can never disagree. */
+function jobDfmFea(job) {
+  const r = (job && job.result) || {};
+  const row = (Array.isArray(r.concepts) && r.concepts[0]) || (Array.isArray(r.variants) && r.variants[0]) || r;
+  const rows = jobStatusRows(row);
+  const pick = (k) => rows.find((x) => x.k === k)
+    || { k, label: k === 'dfm' ? 'DFM' : L('Strength', 'Kekuatan'), value: L('not checked', 'belum dicek'),
+         why: '', good: false };
+  return [pick('dfm'), pick('fea')];
 }
 /** What a variant card says when it has no picture: `not checked` is yellow, never the red of a failed build. */
 function jobVariantBadge(info) {
@@ -13927,7 +13961,17 @@ function jobVariantInfo(c, i) {
   /* Part 4 (5 Dec 2026): a preview drawn only because the sketch failed is `broken`. It keeps its outline so the
    * engineer sees it, but the card labels it `preview rusak` with the reason and it is not a normal preview. */
   const broken = !!(pv && (pv.state === 'broken' || pv.broken));
-  const info = { n: i + 1, name: String((c && c.name) || `Variant ${i + 1}`), idea: String((c && c.idea) || ''), ok,
+  /* E.2 of 11 Dec 2026: the card's title is what the kernel measured - its bounding box and its volume - when the
+   * row carries a measurement; the written idea stays as the sub-line. A row nobody measured keeps its own name. */
+  const mraw = (c && (c.measured || (c.cad && c.cad.measured))) || {};
+  const bb = (mraw && mraw.bounds) || (c && c.bbox);
+  const vol = mraw && mraw.volume != null ? mraw.volume : (c && c.volume_mm3);
+  const measuredName = Array.isArray(bb) && Array.isArray(bb[0]) && bb[0].length === 3
+    ? bb[1].map((v, k) => String(+Math.abs(+v - +bb[0][k]).toFixed(1)).replace(/\.0$/, '')).join(' \u00d7 ') + ' mm'
+      + (vol != null ? ` \u00b7 ${Math.round(+vol)} mm\u00b3` : '')
+    : null;
+  const info = { n: i + 1, name: measuredName || String((c && c.name) || `Variant ${i + 1}`),
+    idea: String((c && c.idea) || ''), ok,
     openable, built: !!(c && (c.built || tree.length || byCode)), previewable: !!(c && !c.built && !tree.length), broken,
     /* a card that was never built keeps its preview label; a failed build shows its reason beside that label, it
      * does not become the label (rule 10: a preview is a picture and an estimate, never a design) */
@@ -14630,11 +14674,10 @@ function jobContractBox(job) {
           ? ` (= ${ckNum(r.value_mm, 2)} mm)` : '')
         + (r.value_deg != null ? ` (= ${ckNum(r.value_deg, 2)}\u00b0)` : '');
     }
-    /* X50: the measured number as the server wrote it readable; a bare object is only a last resort */
-    const measured = r.observed_display ? r.observed_display
-      : r.observed == null ? '\u2014' : (typeof r.observed === 'object'
-        ? (r.observed.value != null ? ckNum(r.observed.value, 2) : JSON.stringify(r.observed)).slice(0, 60)
-        : String(r.observed));
+    /* X50: the measured number as the server wrote it readable; a bare object is only a last resort. E.3: one
+     * function for every Measured cell. E.5: the number and its datum are read out separately. */
+    const mp = measuredParts(r);
+    const measured = mp.number;
     /* X43: the label the item carries: given | assumed (with its reason) | conflict */
     const lbl = h('span', { class: 'ck-label ' + r.label, title: r.assumed_why || '' },
       r.label === 'assumed' ? L('assumed', 'diasumsikan') : r.label === 'conflict' ? L('conflict', 'konflik')
@@ -14652,7 +14695,9 @@ function jobContractBox(job) {
       'data-broke-now': brokeNow ? '1' : null },
       h('td', { style: 'text-align:left' }, `${r.id} · ${r.kind || ''}`),
       h('td', { style: 'text-align:left', title: r.quote }, r.quote.length > 90 ? r.quote.slice(0, 87) + '…' : r.quote),
-      h('td', null, val || '—'), h('td', null, lbl), status, h('td', null, measured)));
+      h('td', null, val || '—'), h('td', null, lbl), status,
+      h('td', { title: measuredText(r), 'data-datum': mp.datum || null }, measured,
+        mp.datum ? h('small', { class: 'ck-datum' }, ' · ' + mp.datum) : null)));
   }
   table.append(body); box.append(table);
   const open = rows.filter((r) => r.state !== 'pass' && r.state !== 'cited');
@@ -14700,7 +14745,8 @@ function estText(est) {
   const head = h('div', { class: 'job-h ' + (job.status === 'failed' ? 'bad' : job.status === 'needs_input' ? 'warn' : '')
       + (job.status === 'ai_timeout' ? ' bad' : '')
       + (job.status === 'not_finished' || job.status === 'not_checked' || job.status === 'unverified' ? ' warn' : '') }, h('b', null, headText),
-    h('span', null, [job.round ? L(`round ${job.round}`, `ronde ${job.round}`) : '', job.elapsed != null ? `${f(job.elapsed, 0)} s` : '', job.estimate && job.status === 'running' ? estText(job.estimate) : ''].filter(Boolean).join(' · ')),
+    /* G6 of 11 Dec 2026: the time is the server's `elapsed_s`. No page clock stands in for it. */
+    h('span', null, [job.round ? L(`round ${job.round}`, `ronde ${job.round}`) : '', job.elapsed_s != null ? `${f(job.elapsed_s, 0)} s` : '', job.estimate && job.status === 'running' ? estText(job.estimate) : ''].filter(Boolean).join(' · ')),
     stopBtn);
   box.append(head);
   /* Part 3 (5 Dec 2026): the job's six statuses, so "not checked" is readable as not checked (yellow, with its
@@ -14748,9 +14794,12 @@ function estText(est) {
   if (job.status === 'running') box.append(jobFeed(job));
   else if ((job.activity || []).length) {
     const n = job.activity.filter((e) => e.kind !== 'heartbeat').length;
-    const mins = Math.max(1, Math.round(((job.elapsed_s != null ? job.elapsed_s
-      : (job.elapsed || (Date.now() - (job.t0 || Date.now())) / 1000)) / 60)));
-    box.append(h('details', { class: 'job-reason' }, h('summary', null, L(`See reasoning (${n} steps, ${mins} min)`, `Lihat penalaran (${n} langkah, ${mins} menit)`)), jobFeed(job)));
+    /* G6: the minutes in "See reasoning" are the server's `elapsed_s` too; with no server time there is no
+     * number, instead of a page clock that kept running while the tab was open. */
+    const mins = job.elapsed_s != null ? Math.max(1, Math.round(job.elapsed_s / 60)) : null;
+    box.append(h('details', { class: 'job-reason' }, h('summary', null,
+      mins != null ? L(`See reasoning (${n} steps, ${mins} min)`, `Lihat penalaran (${n} langkah, ${mins} menit)`)
+        : L(`See reasoning (${n} steps)`, `Lihat penalaran (${n} langkah)`), jobFeed(job)));
   }
   if (job.stopping) box.append(h('p', { class: 'job-timer' }, L('Stopping at the next safe point…', 'Berhenti di titik aman berikutnya…')));
   /* one bar for the whole flow, above the chat: the job's own stages, not a second timeline here */
@@ -14768,9 +14817,11 @@ function estText(est) {
     const one = job.oneStatus;
     if (one && one.state) box.append(h('p', { class: 'job-one', id: 'jobOneStatus', 'data-state': String(one.state) },
       h('b', null, L('Server status: ', 'Status server: ')), ` ${String(one.state)}`,
-      /* E.4/G4 of 11 Dec 2026: DFM and strength, beside the pass line, because they did not run. */
-      h('small', { class: 'ck-not-checked' }, L(' · DFM: not checked · Strength: not checked',
-        ' · DFM: belum dicek · Kekuatan: belum dicek')),
+      /* E.4/G4 of 11 Dec 2026: DFM and strength, beside the pass line. S2: the word comes from the job's own
+       * status, so a DFM that ran is never printed as not checked. */
+      ...jobDfmFea(job).map((x) => h('small', { class: 'ck-not-checked', 'data-status': x.value,
+        title: x.why || '' }, ` · ${x.label}: ${x.value}`
+        + (x.why && !x.good ? ` (${String(x.why).slice(0, 120)})` : ''))),
       one.built != null ? ` \u00b7 ${one.built}/${one.variants != null ? one.variants : '?'}` : '',
       one.reason ? ` \u2014 ${String(one.reason)}` : ''));
     /* Bagian 2: the panel is drawn for a job that needs a number too, not only for a done one (X44). */
@@ -14795,13 +14846,8 @@ function trustBox(label, checks, notChecked) {
   /* X47 of 10 Dec 2026: the solver's rows carry `state`, `observed` and `reason`. The panel read `status`, `value`
    * and `message`, so every cell was empty or "undefined". The number shown is the MEASURED one, never the brief's. */
   const st = (c) => String(c.state || c.status || 'not_checked');
-  const observed = (c) => {
-    if (c.observed_display) return String(c.observed_display);
-    const v = c.observed !== undefined ? c.observed : c.value;
-    if (v == null) return '\u2014';
-    if (typeof v === 'object') return (v.value != null ? String(+v.value.toFixed(3)) : JSON.stringify(v)).slice(0, 60);
-    return `${typeof v === 'number' ? String(+v.toFixed(3)) : v}${c.unit ? ' ' + c.unit : ''}`;
-  };
+  /* E.3: the same Measured cell as the contract table */
+  const observed = (c) => measuredText(c);
   if (checks.length) box.append(h('table', { class: 'grid' }, h('thead', null, h('tr', null, ...[L('Check', 'Cek'), L('Result', 'Hasil'), L('Measured', 'Terukur'), L('Source', 'Sumber')].map((t) => h('th', null, t)))),
     h('tbody', null, checks.map((c) => h('tr', null, h('td', { style: 'text-align:left' }, String(c.check || c.id || '')), h('td', { class: statusDot(st(c)) }, ckLabel(st(c))),
       h('td', null, observed(c)), h('td', { style: 'text-align:left' }, String(c.source || c.how || c.reason || '')))))));
@@ -18701,8 +18747,12 @@ const STAGE_SHORT = { read: ['Read', 'Baca'], research: ['Research', 'Riset'], c
   simulation: ['Sim', 'Sim'], dfm: ['DFM', 'DFM'], outputs: ['Out', 'Keluar'] };
 const PROC_RULES = { part: ['one part', 'satu part'], mini_assembly: ['mini assembly', 'rakitan mini'],
   big_assembly: ['big assembly', 'rakitan besar'] };
+/* E.1 of 11 Dec 2026: ONE enum of stage states. The bar, the header and the detail read their word from this
+ * table, so a stage cannot be drawn red in the bar and named "tidak dijalankan" in its own header. */
+const STAGE_STATES = ['done', 'running', 'waiting', 'not_checked', 'failed', 'not_run'];
 const PROC_STATE_LABEL = { done: ['done', 'selesai'], running: ['running', 'berjalan'],
-  waiting: ['waiting for you', 'menunggu kamu'], not_run: ['not run', 'tidak dijalankan'] };
+  waiting: ['waiting for you', 'menunggu kamu'], not_checked: ['not checked', 'belum dicek'],
+  failed: ['failed', 'gagal'], not_run: ['not run', 'tidak dijalankan'] };
 const procState = { stage: 0, at: new Map(), rows: [], rule: null, kind: null, now: null, status: null,
   error: null, estimate: null, elapsed: null, open: null, job: null };
 function procLabel(i) { return L(PROC_STAGES[i][0], PROC_STAGES[i][1]); }
@@ -18714,7 +18764,11 @@ function procRows() { return Array.isArray(procState.rows) ? procState.rows : []
 function procRowState(row) {
   const s = String((row && row.state) || '');
   if (s === 'fail' || s === 'failed') return 'failed';
-  return ['done', 'running', 'waiting', 'not_run', 'not_checked'].includes(s) ? s : 'not_run';
+  return STAGE_STATES.includes(s) ? s : 'not_run';
+}
+/* the one class a stage state gets, so the bar and the header colour the same word the same way */
+function procStateClass(s) {
+  return s === 'done' ? 'done' : s === 'running' || s === 'waiting' ? 'now' : s === 'not_run' ? 'notrun' : 'bad';
 }
 function procStateText(s) { const p = PROC_STATE_LABEL[s] || PROC_STATE_LABEL.not_run; return L(p[0], p[1]); }
 /* the job's own stage table; an engine that sends none leaves the old bar alone */
@@ -18729,7 +18783,8 @@ function procSetJob(job, kind) {
   procState.estimate = procState.kind === 'assembly'
     ? (job.eta != null ? { eta_s: job.eta } : (job.estimate || null))
     : (job.estimate || null);
-  procState.elapsed = job.elapsed != null ? job.elapsed : (job.elapsed_s != null ? job.elapsed_s : null);
+  /* G6 of 11 Dec 2026: the time is the server's `elapsed_s`, never a clock in this page. */
+  procState.elapsed = job.elapsed_s != null ? job.elapsed_s : null;
   procState.job = job;
   procRender();
 }
@@ -18760,7 +18815,7 @@ function procRender() {
   if (el.hidden) { procEstimate(); procPaintDetail(); return; }
   if (jobBar) rows.forEach((row, i) => {
     const st = procRowState(row), name = String(row.stage || ''), open = procState.open === name;
-    const cls = st === 'done' ? 'done' : st === 'not_run' ? 'notrun' : st === 'waiting' ? 'waiting' : 'now';
+    const cls = procStateClass(st);
     bar.append(h('li', { class: cls },
       h('button', { type: 'button', 'data-stage': name, 'aria-expanded': open ? 'true' : 'false',
         title: `${i + 1}. ${procStageLabel(name)} — ${procStateText(st)}`,
@@ -18898,7 +18953,9 @@ function procPaintDetail() {
   if (!name || !row) { det.hidden = true; return; }
   det.hidden = false;
   const st = procRowState(row);
-  det.append(h('div', { class: 'proc-dh' }, h('b', null, procStageLabel(name)),
+  /* E.1: the header carries the same state word the bar shows (`procStateText`) and the same colour
+   * (`procStateClass`), so the two can never name one stage differently. */
+  det.append(h('div', { class: 'proc-dh', 'data-state': st }, h('b', null, procStageLabel(name)),
     h('span', { class: 'st-' + (st === 'done' ? 'done' : st === 'not_run' ? 'muted' : 'bad') }, ' · ' + procStateText(st))));
   if (st === 'not_run') det.append(h('p', { class: 'why' }, procWhy(name)));
   const facts = procFacts(name);
