@@ -89,6 +89,7 @@ check('one enum of stage states, and every word has a label', () => {
   ok(procRowState({ state: 'fail' }) === 'failed');
   ok(procRowState({ state: 'not_checked' }) === 'not_checked');
   ok(procStateClass('failed') === 'bad' && procStateClass('not_checked') === 'bad');
+  ok(procStateClass('waiting') === 'waiting', 'a waiting stage lost its own class');
 });
 
 check('the stage header names the stage with the same word the bar uses', () => {
