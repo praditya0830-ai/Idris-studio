@@ -13561,7 +13561,9 @@ function briefChips(j, box) {
 let designJob = null;
 /* Bagian 1 of 10 Dec 2026 (X34): the words a job can end in. One list, used by every poll, so a status the server
  * really sends can never leave the panel spinning: `not_finished` and `unverified` had no branch before this. */
-const JOB_TERMINAL = ['done', 'needs_input', 'failed', 'not_finished', 'unverified', 'stopped', 'ai_timeout'];
+/* Catatan no. 2 of 11 Dec 2026: the server's `status()` can say `not_checked` (nothing was measured), so the page
+ * stops on it too. Every word the server may end a job with belongs here, or the panel polls a job that is over. */
+const JOB_TERMINAL = ['done', 'needs_input', 'failed', 'not_finished', 'unverified', 'not_checked', 'stopped', 'ai_timeout'];
 /* the contract rows the server says are red, from the check the job carries (X42/X44). One argument: the job
  * payload (or its `result`), wherever the contract sits on it. */
 function jobRedRows(payload) {
@@ -13680,6 +13682,8 @@ function jobApplyStatus(job, b) {
       'Server tidak bisa memverifikasi semua item desain ini.')
       : st === 'not_finished' ? L('Some contract items did not pass, so this design is not finished.',
         'Sebagian item kontrak belum lolos, jadi desain ini belum selesai.')
+      : st === 'not_checked' ? L('Nothing was measured, so this design is not checked.',
+        'Tidak ada yang diukur, jadi desain ini belum dicek.')
       : st === 'ai_timeout' ? L('Claude did not answer within the 90 s limit; the job stopped at that step.',
         'Claude tidak menjawab dalam batas 90 s; job berhenti di langkah itu.')
       : L('the job did not finish', 'job tidak selesai')));

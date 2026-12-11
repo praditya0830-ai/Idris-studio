@@ -77,7 +77,9 @@ check('the golden fixtures and the UI path list are the same bytes in both repos
 
 /* ---- 2. every terminal word stops the poll */
 check('every status in JOB_TERMINAL stops the poll, and nothing else does', () => {
-  ok(JOB_TERMINAL.length === 7, `JOB_TERMINAL has ${JOB_TERMINAL.length} words`);
+  ok(JOB_TERMINAL.length === 8, `JOB_TERMINAL has ${JOB_TERMINAL.length} words`);
+  /* catatan no. 2 of 11 Dec 2026: `not_checked` is a word the server's status() can end a job with */
+  ok(JOB_TERMINAL.includes('not_checked'), 'not_checked is not a terminal word');
   for (const st of JOB_TERMINAL) {
     const job = { status: 'running', events: [], activity: [] };
     const b = st === 'done'
