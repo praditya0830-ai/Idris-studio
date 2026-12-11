@@ -81,13 +81,17 @@ await check('every built variant is a button (a red one too)', async () => {
 
 await page.click('.jv-row:nth-child(1)');
 await page.waitForFunction(() => document.querySelectorAll('#cadLeft ol.pft li').length > 0, null, { timeout: 60000 });
+/* the tree is drawn from the recipe at once; the model appears when the browser builder has run it */
+await page.waitForFunction(() => !!(window.__idris.state.part) && !document.querySelector('#vempty:not(.hide)'),
+  null, { timeout: 90000 });
 
 await check('the click opens the mesh and the server\'s feature tree', async () => {
   const dom = await page.evaluate(() => ({ tree: document.querySelectorAll('#cadLeft ol.pft li').length,
-    part: !!(window.__idris.state.part && window.__idris.state.part.fromJob),
+    part: !!window.__idris.state.part, features: (window.__idris.state.part.features || []).length,
     empty: !!document.querySelector('#vempty:not(.hide)') }));
   ok(dom.tree >= 4, 'the tree is not filled: ' + dom.tree + ' rows');
   ok(dom.part, 'no part is open in the viewport');
+  ok(dom.features >= 4, 'the part in the viewport has no features: ' + dom.features);
   ok(!dom.empty, 'the viewport still says "Empty design"');
 });
 
