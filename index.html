@@ -18768,7 +18768,8 @@ function procRowState(row) {
 }
 /* the one class a stage state gets, so the bar and the header colour the same word the same way */
 function procStateClass(s) {
-  return s === 'done' ? 'done' : s === 'running' || s === 'waiting' ? 'now' : s === 'not_run' ? 'notrun' : 'bad';
+  return s === 'done' ? 'done' : s === 'waiting' ? 'waiting'
+    : s === 'running' ? 'now' : s === 'not_run' ? 'notrun' : 'bad';
 }
 function procStateText(s) { const p = PROC_STATE_LABEL[s] || PROC_STATE_LABEL.not_run; return L(p[0], p[1]); }
 /* the job's own stage table; an engine that sends none leaves the old bar alone */
