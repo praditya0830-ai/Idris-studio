@@ -14799,7 +14799,7 @@ function estText(est) {
     const mins = job.elapsed_s != null ? Math.max(1, Math.round(job.elapsed_s / 60)) : null;
     box.append(h('details', { class: 'job-reason' }, h('summary', null,
       mins != null ? L(`See reasoning (${n} steps, ${mins} min)`, `Lihat penalaran (${n} langkah, ${mins} menit)`)
-        : L(`See reasoning (${n} steps)`, `Lihat penalaran (${n} langkah)`), jobFeed(job)));
+        : L(`See reasoning (${n} steps)`, `Lihat penalaran (${n} langkah)`)), jobFeed(job)));
   }
   if (job.stopping) box.append(h('p', { class: 'job-timer' }, L('Stopping at the next safe point…', 'Berhenti di titik aman berikutnya…')));
   /* one bar for the whole flow, above the chat: the job's own stages, not a second timeline here */
