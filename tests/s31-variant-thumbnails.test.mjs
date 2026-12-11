@@ -25,7 +25,9 @@ function helpers() {
 
 test('a built variant says what it is and which features it has', () => {
   const { jobVariantInfo } = helpers();
-  const c = { name: 'C-frame press', idea: 'two plates and a rib', ok: true, rung: 'features',
+  /* `status` is the server's own word and since X35 a row without one is `unknown`, not a pass: this fixture is a
+   * done variant, so it carries the word the server sends. */
+  const c = { name: 'C-frame press', idea: 'two plates and a rib', ok: true, rung: 'features', status: 'done',
     cad: { feature_tree: [{ id: 'base', type: 'sketch' }, { id: 'rib', type: 'push' }] } };
   const info = jobVariantInfo(c, 0);
   assert.equal(info.ok, true);
@@ -37,7 +39,8 @@ test('a built variant says what it is and which features it has', () => {
 
 test('a variant built from its feature tree counts as built even without AI code', () => {
   const { jobVariantInfo } = helpers();
-  const info = jobVariantInfo({ name: 'Plate', ok: true, cad: { feature_tree: [{ id: 'base', type: 'sketch' }] } }, 0);
+  const info = jobVariantInfo({ name: 'Plate', ok: true, status: 'done',
+    cad: { feature_tree: [{ id: 'base', type: 'sketch' }] } }, 0);
   assert.equal(info.ok, true);
   assert.equal(info.code, null);
   assert.equal(info.rung, 'features');
@@ -45,7 +48,8 @@ test('a variant built from its feature tree counts as built even without AI code
 
 test('a hybrid variant reports its rung and its one AI code step stays in the tree', () => {
   const { jobVariantInfo } = helpers();
-  const info = jobVariantInfo({ name: 'Channelled', ok: true, rung: 'hybrid', ai_code_step: { shape: 'internal teardrop channel' },
+  const info = jobVariantInfo({ name: 'Channelled', ok: true, status: 'done', rung: 'hybrid',
+    ai_code_step: { shape: 'internal teardrop channel' },
     cad: { feature_tree: [{ id: 'base', type: 'sketch' }, { id: 'cut', type: 'ai_code_step' }] } }, 1);
   assert.equal(info.ok, true);
   assert.equal(info.rung, 'hybrid');

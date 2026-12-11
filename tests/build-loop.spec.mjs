@@ -52,7 +52,7 @@ const ROUND2 = { ...PREVIEWS[0], status: 'retrying', built: true, ok: true, rung
 const DONE = { ...PREVIEWS[0], status: 'done', built: true, ok: true, rung: 'features', error: null,
   cad: { title: 'Shape 1', material: 'aluminium', code: '', fidelity: 'features', feature_tree: TREE, numbers: [] },
   features: TREE.map((f) => f.name), feature_count: 2, exportable: true,
-  work_loop: { status: 'done', round: 3, label: 'All checks pass', message: 'All 2 given number(s) held on round 3.',
+  work_loop: { status: 'done', round: 3, label: 'All contract items pass', message: 'All 2 given number(s) held on round 3.',
     checks: { all_green: true, checks: [{ name: 'throat', given: 30, observed: 30.1, state: 'pass' }] } },
   checks: { state: 'running', all_green: true } };
 const NOT_CHECKED = { ...PREVIEWS[0], status: 'not_checked', built: true, ok: true, rung: 'features', error: null,
@@ -160,10 +160,10 @@ async function startJob(page, rounds) {
     eq(has, false, 'a not-done variant was opened');
   });
 
-  await page.waitForFunction(() => /All checks pass/.test(document.querySelector('.jv-row:nth-child(1)')?.innerText || ''), null, { timeout: 90000 });
-  await check('the card ends on "All checks pass" and opens the built variant', async () => {
+  await page.waitForFunction(() => /All contract items pass/.test(document.querySelector('.jv-row:nth-child(1)')?.innerText || ''), null, { timeout: 90000 });
+  await check('the card ends on "All contract items pass" and opens the built variant', async () => {
     const t = await page.$eval('.jv-row:nth-child(1)', (n) => n.innerText.replace(/\s+/g, ' ').trim());
-    ok(/All checks pass/.test(t), t);
+    ok(/All contract items pass/.test(t), t);
     const rows = await page.$$eval('#cadLeft ol.pft > li', (n) => n.map((x) => x.innerText.replace(/\s+/g, ' ').trim()));
     eq(rows.length, 2, 'tree rows: ' + JSON.stringify(rows));
   });

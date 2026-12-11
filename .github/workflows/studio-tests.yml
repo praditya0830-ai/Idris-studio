@@ -50,10 +50,14 @@ jobs:
           echo "CHROME=$CHROME" >> "$GITHUB_ENV"
           echo "using $CHROME"
 
-      - name: Unit tests — one builder, one status (no server needed)
+      - name: Unit tests — one builder, one status, one open variant (no server needed)
         run: |
           node tests/one-builder.test.mjs
           node tests/one-status.test.mjs
+          # C of 11 Dec 2026: a built not_finished variant opens, on the golden payload the server really sent
+          node tests/s34-open-variant.test.mjs
+          # D.2 of 11 Dec 2026: the two sides of a conflict are buttons that send the choice back
+          node tests/s35-needs-input-choices.test.mjs
 
       - name: Serve the Studio and the feed fixture
         run: |
@@ -70,7 +74,7 @@ jobs:
           node tests/run-specs.mjs ai-code-step work-loop build-loop preview-build b3-feature-rung b4-grey-tools export-empty-assembly fea3d \
             s24-review-gate s26-gear-thermal s27-overlay s6-drawing t40-process-timeline \
             t41-design-flow-view t42-chat-starts-job t43-assembly-part-variants t44-no-client-veto s44-ai-today-from-api \
-            t45-recheck-after-edit
+            t45-recheck-after-edit c4-open-not-finished
 
       - name: Every other spec (report only)
         if: always()

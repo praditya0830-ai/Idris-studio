@@ -13634,12 +13634,14 @@ function stepCode(code) {
   const names = [...code.matchAll(/(?:^|[;\n])\s*(?:const|let|var)?\s*([A-Za-z_$][\w$]*)\s*=\s*(?!=)/g)].map((m) => m[1]).filter((n) => !/^(P|i|j|k|n|x|y|z|r|t|w|h|d|a|b)$/.test(n));
   return names.length ? `${code}\nreturn ${names[names.length - 1]};` : null;
 }
-async function startDesignJob(message, ctx, conceptCount) {
+async function startDesignJob(message, ctx, conceptCount, decision) {
   if (designJob && designJob.status === 'running') return say(para(L('A design job is already running. Wait for it, or stop it first.', 'Job desain sedang berjalan. Tunggu, atau hentikan dulu.'), 'm'));
-  designJob = { status: 'running', message, events: [], activity: [], nextAfter: 0, lastEventAt: Date.now(), round: 0, steps: [], stage: L('Sending to the solver', 'Mengirim ke solver'), t0: Date.now(), ghost: null, queue: [] };
+  designJob = { status: 'running', message, ctx: ctx || null, decision: decision || null, conceptCount: conceptCount || null,
+    events: [], activity: [], nextAfter: 0, lastEventAt: Date.now(), round: 0, steps: [], stage: L('Sending to the solver', 'Mengirim ke solver'), t0: Date.now(), ghost: null, queue: [] };
   const inp0 = $('#inp'); if (inp0) inp0.placeholder = L('Type a follow-up; it is queued and sent when the job finishes…', 'Tulis lanjutan; masuk antrean dan dikirim setelah job selesai…');
   renderJob();
-  let res; try { res = await apiJSON('/design/job', { message, context: ctx || undefined, reply_language: 'en', concept_count: Number(conceptCount) || Number(briefVars) || 5 }, 30000); } catch (e) { res = { status: 0, d: null, err: e.name === 'AbortError' ? 'timed out' : 'unreachable' }; }
+  let res; try { res = await apiJSON('/design/job', { message, context: ctx || undefined, reply_language: 'en', concept_count: Number(conceptCount) || Number(briefVars) || 5,
+    decision: decision || undefined }, 30000); } catch (e) { res = { status: 0, d: null, err: e.name === 'AbortError' ? 'timed out' : 'unreachable' }; }
   const d = res.d || {};
   if (!res.ok || !d.job_id) {
     designJob.status = 'failed'; designJob.error = budgetHit(res.status, d) ? String(d.error || d.answer || 'Daily AI budget reached') + L(' Try again later.', ' Coba lagi nanti.')
@@ -13811,7 +13813,22 @@ function jobShow(job, mesh, partial) {
   if (job.ghost && !partial) parts.push({ buf: meshToSTL(zUp({ vertices: job.ghost.v, triangles: job.ghost.t })), kind: 'sketch', name: L('Previous round', 'Ronde sebelumnya') });
   const first = !job.shown; viewer.setParts(parts); if (first) { job.shown = true; frameFit && frameFit(); }
   const ve = $('#vempty'); if (ve) ve.classList.add('hide');
+  /* G5 of 11 Dec 2026: Right and Front are disabled in the HTML and only `setToolbar(true)` enables them, which the
+     job path never called. Manus pressed Right then Front on brief 6 and the camera did not move because the buttons
+     were dead, not because the camera was. */
+  try { setToolbar(true); } catch (e) { /* the toolbar is a UI detail */ }
 }
+/* C.3 of 11 Dec 2026: a named error where the model would be. A click that can show nothing says what is missing
+   and why, instead of leaving "Empty design" on the screen as if nothing had happened. */
+function jobViewportError(message) {
+  const ve = $('#vempty');
+  if (ve) { ve.classList.remove('hide'); ve.innerHTML = '';
+    const b = document.createElement('b'); b.textContent = L('Nothing to show', 'Tidak ada yang bisa ditampilkan');
+    const s = document.createElement('span'); s.className = 'vsub'; s.textContent = String(message || '');
+    ve.append(b, s); }
+  if (designJob) designJob.viewportError = String(message || '');
+}
+
 /* ---- A: every variant of a finished design job carries its own isometric thumbnail (same kernel, same camera as
  * the live build) in the job's design tree, group "Variants (N)". A click opens that variant in the viewport with its
  * feature list and records the choice with POST /design/job/<id>/choose (#49). A variant that failed keeps its badge
@@ -13886,7 +13903,7 @@ function jobVariantInfo(c, i) {
   const loopRound = (wl && wl.round) || (c && c.round) || 0;
   /* A row that was never built is a preview, not an unknown status: its own label says so (rule 10). */
   const previewRow = !!(c && !c.built);
-  const loopLabel = loopStatus === 'done' ? L('All checks pass', 'Semua cek lulus')
+  const loopLabel = loopStatus === 'done' ? L('All contract items pass', 'Semua item kontrak lolos')
     : loopStatus === 'not_finished' ? L(`Not finished — round ${loopRound}`, `Belum selesai — putaran ${loopRound}`)
       : loopStatus === 'not_checked' ? L('Not checked — server kernel unavailable', 'Belum dicek — kernel server tidak tersedia')
         : loopStatus === 'unverified' ? L('Not verified', 'Tidak terverifikasi')
@@ -13895,6 +13912,12 @@ function jobVariantInfo(c, i) {
               ? L(`Building — round ${loopRound}`, `Sedang dibangun — putaran ${loopRound}`)
               : loopStatus === '' ? (previewRow ? '' : L('Status unknown', 'Status tidak diketahui')) : '';
   const ok = !!(c && c.ok && cad && (byCode || tree.length)) && loopStatus === 'done';
+  /* C of 11 Dec 2026: a variant the worker BUILT opens in every terminal state, not only `done`. Muse clicked
+   * variant 1 of brief 7 seven times and the viewport stayed on "Empty design", because `ok` also meant "every
+   * item passed". `openable` is the question the click asks: is there a solid and a tree to show? */
+  const TERMINAL_OPEN = ['done', 'not_finished', 'unverified', 'not_checked', 'stopped', 'ai_timeout'];
+  const openable = !!(cad && (byCode || tree.length) && (c.built || tree.length)
+    && (TERMINAL_OPEN.includes(loopStatus) || loopStatus === ''));
   const loop = loopLabel && !ok
     ? { status: loopStatus || 'unknown', round: loopRound, label: loopLabel,
         message: String((wl && wl.message) || (c && (c.status_reason || c.error)) || '') } : null;
@@ -13905,7 +13928,7 @@ function jobVariantInfo(c, i) {
    * engineer sees it, but the card labels it `preview rusak` with the reason and it is not a normal preview. */
   const broken = !!(pv && (pv.state === 'broken' || pv.broken));
   const info = { n: i + 1, name: String((c && c.name) || `Variant ${i + 1}`), idea: String((c && c.idea) || ''), ok,
-    built: !!(c && c.built), previewable: !!(c && !c.built), broken,
+    openable, built: !!(c && (c.built || tree.length || byCode)), previewable: !!(c && !c.built && !tree.length), broken,
     /* a card that was never built keeps its preview label; a failed build shows its reason beside that label, it
      * does not become the label (rule 10: a preview is a picture and an estimate, never a design) */
     label: (previewRow && !ok) ? String((c && c.label) || 'Preview — not built')
@@ -13920,7 +13943,7 @@ function jobVariantInfo(c, i) {
     rung: String((c && c.rung) || (ok ? (tree.length ? (c && c.ai_code_step ? 'hybrid' : 'features') : 'code') : 'failed')),
     reason: ok ? '' : String((c && (c.status_reason || c.error || c.answer))
       || L('no feature tree and no code were written', 'tidak ada feature tree atau kode')),
-    features: ok ? jobFeatures(cad) : [], tree, code: byCode ? cad.code : null };
+    features: openable ? jobFeatures(cad) : [], tree, code: byCode ? cad.code : null };
   return info;
 }
 /** an SVG the solver drew, made safe to show: script, foreign content, links and every on* handler are removed */
@@ -14148,12 +14171,15 @@ function jobOpenTree(cad) {
 async function jobPick(job, i) {
   const c = (job && job.result && Array.isArray(job.result.concepts)) ? job.result.concepts[i] : null;
   const info = c ? jobVariantInfo(c, i) : null;
-  if (!job || !job.id || !info || !info.ok || job.picking) return;
+  if (!job || !job.id || !info || !(info.ok || info.openable) || job.picking) return;
   job.picking = true; job.chosenErr = null; job.openVariant = i + 1;
   try {
     const tree = Array.isArray(c.cad && c.cad.feature_tree) ? c.cad.feature_tree : [];
     if (tree.length) {
       jobOpenTree(c.cad);
+      /* C of 11 Dec 2026: the banner says why a variant that is not done is open, so an editable tree is never
+         mistaken for a finished design. */
+      if (info.loopLabel && !info.ok) job.notFinished = info.loopLabel;
       /* the mass the card shows is the kernel's own: the volume it measured x the material's density */
       for (let k = 0; k < 60 && !(partInfo && partInfo.mass != null); k++) await new Promise((r) => setTimeout(r, 100));
       if (partInfo && partInfo.mass != null) { job.mass = job.mass || {}; job.mass[i] = partInfo.mass; }
@@ -14164,7 +14190,13 @@ async function jobPick(job, i) {
     }
     const res = await apiJSON(`/design/job/${encodeURIComponent(job.id)}/choose`, { variant: i + 1 }, 20000)
       .catch((err) => ({ ok: false, status: 0, d: { error: err.message } }));
-    if (res.ok) job.chosen = (res.d && res.d.chosen) || { variant: i + 1 };
+          if (res.ok) job.chosen = (res.d && res.d.chosen) || { variant: i + 1 };
+      /* C.3 of 11 Dec 2026: a click that cannot show anything says so in the viewport, with the reason. It used to
+         do nothing at all, which is what Muse saw seven times. */
+      if (!tree.length && !(c.cad && typeof c.cad.code === 'string' && c.cad.code.trim())) {
+        jobViewportError(L(`variant ${i + 1}: the server sent no mesh and no feature tree — `,
+                           `varian ${i + 1}: server tidak mengirim mesh/pohon — `) + (info.reason || 'no reason was sent'));
+      }
     else job.chosenErr = L('The choice was not recorded: ', 'Pilihan tidak tercatat: ')
       + String((res.d && (res.d.error || res.d.detail)) || `HTTP ${res.status}`).slice(0, 200);
   } catch (e) {
@@ -14190,18 +14222,20 @@ function jobVariantsBox(job) {
     if (info.ok) job.thumbEls[i] = thumb;
     const click = () => {
       if (job.building) return;
-      if (info.ok) jobPick(job, i);
+      if (info.ok || info.openable) jobPick(job, i);
       else if (info.previewable) jobBuildPreview(job, i);
+      else jobViewportError(L(`variant ${i + 1}: nothing was built to open — `,
+                              `varian ${i + 1}: tidak ada yang dibangun untuk dibuka — `) + (info.reason || 'no reason was sent'));
     };
     rows.append(h('div', { class: 'jv-row' + (chosen ? ' on' : '') + (info.ok ? '' : info.broken ? ' broken'
       : info.previewable ? ' prev' : info.loopStatus === 'not_checked' || info.loopStatus === 'not_finished' ? ' prev' : ' bad'),
-      role: info.ok || info.previewable ? 'button' : 'note', tabindex: info.ok || info.previewable ? '0' : '-1',
+      role: info.ok || info.openable || info.previewable ? 'button' : 'note', tabindex: info.ok || info.openable || info.previewable ? '0' : '-1',
       'aria-pressed': chosen ? 'true' : 'false', 'aria-label': `${info.n}. ${info.name}`,
       title: info.ok ? info.name + (info.idea ? ' — ' + info.idea : '')
         : info.previewable ? L('Preview — not built. Click to build it.', 'Pratinjau — belum dibangun. Klik untuk membangunnya.')
           : info.reason.slice(0, 300),
       onclick: click,
-      onkeydown: (e) => { if ((info.ok || info.previewable) && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); click(); } } },
+      onkeydown: (e) => { if ((info.ok || info.openable || info.previewable) && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); click(); } } },
       h('div', { class: 'jv-pic' + (pic ? '' : info.ok || info.previewable ? ' pending' : '') }, pic,
         jobVariantBadge(info)),
       h('div', { class: 'jv-txt' }, h('b', null, `${info.n}. ${info.name}`),
@@ -14513,6 +14547,34 @@ function jobRoundsRows(job) {
   }
   return out;
 }
+/* The buttons a `needs_input` job offers: one per side of the conflict the solver named. Each carries the side it
+   keeps, the item it fixes and the sentence the answer means, so the next job can be asked for the same brief. */
+function jobChoices(job) {
+  const out = [];
+  if (!job || job.status !== 'needs_input') return out;
+  for (const q of ((job && job.questions) || []).slice(0, 3)) {
+    for (const o of ((q && (q.options || q.choices)) || [])) {
+      if (!o || typeof o !== 'object') continue;
+      const side = String(o.side || o.k || '');
+      out.push(h('button', { class: 'chip job-choice', id: out.length === 0 ? 'jobChoice0' : null,
+        'data-side': side, 'data-item': o.item != null ? String(o.item) : '',
+        title: String(o.effect || ''), onclick: () => jobChoose(job, q, o) },
+      String(o.label || o.text || o.question || side)));
+    }
+  }
+  return out;
+}
+function jobChoose(job, q, o) {
+  if (!job || job.status !== 'needs_input' || !o) return;
+  const decision = { side: o.side || null, item: o.item != null ? o.item : null, k: o.k || null,
+    conflict: (q && q.k) || null, label: String(o.label || ''), effect: String(o.effect || ''),
+    by: 'pilihan engineer' };
+  if (o.value != null) decision.value = o.value;
+  /* a fixed sentence too, so a solver reading the message (not the field) has the choice in words */
+  const said = L(`Decision: ${decision.label} (${decision.by}).`, `Keputusan: ${decision.label} (${decision.by}).`);
+  say(para(said));
+  startDesignJob(job.message, job.ctx || null, job.conceptCount || briefVars, decision);
+}
 function jobRevert(job, itemId) {
   const rows = jobContractRows(job);
   const row = rows.find((x) => String(x.id) === String(itemId));
@@ -14548,7 +14610,7 @@ function jobContractBox(job) {
   if (!rows.length) return null;
   const box = h('div', { class: 'job-contract', id: 'jobContract' },
     h('div', { class: 'job-contract-h' }, h('b', null, L('Contract (locked from the brief)', 'Kontrak (dikunci dari brief)')),
-      jobAllPass(rows) ? h('span', { class: 'ck-pass-all' }, L('All checks pass', 'Semua cek lolos'))
+      jobAllPass(rows) ? h('span', { class: 'ck-pass-all' }, L('All contract items pass', 'Semua item kontrak lolos'))
         : h('span', { class: 'ck-not-all' }, L('Not all checks pass', 'Belum semua cek lolos'))));
   const rn = jobRecheckNote(job); if (rn) box.append(rn);
   const table = h('table', { class: 'grid ck-table' },
@@ -14658,6 +14720,12 @@ function estText(est) {
         : job.status === 'ai_timeout' ? L('AI timeout: ', 'Batas waktu AI: ') : L('Reason: ', 'Alasan: ')),
       String(job.error || ''),
       ...(job.questions || []).slice(0, 3).map((q) => h('div', null, '\u2022 ' + String((q && (q.question || q.k)) || '')))));
+    /* D.2 of 11 Dec 2026: each side of the conflict is a button. Picking one sends the same brief back with the
+       choice as `decision`, so the solver writes it into the contract and the brief's own number stays in the row. */
+    const choices = jobChoices(job);
+    if (choices.length) box.append(h('div', { class: 'job-choices', id: 'jobChoices' },
+      h('p', { class: 'hint' }, L('Pick one side. The other number becomes assumed and is labelled so.',
+        'Pilih satu sisi. Angka yang lain menjadi assumed dan diberi label.')), ...choices));
    }
   }
   /* rule A: the variant count can still change while the job runs, until the Variants stage starts */
@@ -14699,7 +14767,10 @@ function estText(est) {
     /* X38: the server's one status is the summary, with its own reason. The Studio no longer derives one. */
     const one = job.oneStatus;
     if (one && one.state) box.append(h('p', { class: 'job-one', id: 'jobOneStatus', 'data-state': String(one.state) },
-      h('b', null, L('Server status: ', 'Status server: ')), `${String(one.state)}`,
+      h('b', null, L('Server status: ', 'Status server: ')), ` ${String(one.state)}`,
+      /* E.4/G4 of 11 Dec 2026: DFM and strength, beside the pass line, because they did not run. */
+      h('small', { class: 'ck-not-checked' }, L(' · DFM: not checked · Strength: not checked',
+        ' · DFM: belum dicek · Kekuatan: belum dicek')),
       one.built != null ? ` \u00b7 ${one.built}/${one.variants != null ? one.variants : '?'}` : '',
       one.reason ? ` \u2014 ${String(one.reason)}` : ''));
     /* Bagian 2: the panel is drawn for a job that needs a number too, not only for a done one (X44). */
