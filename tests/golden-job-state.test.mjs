@@ -131,7 +131,9 @@ check('the done variant of the real K1 job opens and can be exported', () => {
   ok(v.status === 'done' && v.exportable === true, JSON.stringify({ status: v.status, e: v.exportable }));
   const info = jobVariantInfo(v, 0);
   ok(info.ok === true && info.exportable === true, info.label);
-  ok(/All checks pass/.test(info.label), info.label);
+  /* G4 of 11 Dec 2026: the line says what passed (the contract items), not "all checks", because DFM and strength
+   * did not run. */
+  ok(/All contract items pass|Semua item kontrak lolos/.test(info.label), info.label);
 });
 
 /* ---- 5. the contract panel reads what the server sent */

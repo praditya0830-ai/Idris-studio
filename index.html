@@ -13811,6 +13811,10 @@ function jobShow(job, mesh, partial) {
   if (job.ghost && !partial) parts.push({ buf: meshToSTL(zUp({ vertices: job.ghost.v, triangles: job.ghost.t })), kind: 'sketch', name: L('Previous round', 'Ronde sebelumnya') });
   const first = !job.shown; viewer.setParts(parts); if (first) { job.shown = true; frameFit && frameFit(); }
   const ve = $('#vempty'); if (ve) ve.classList.add('hide');
+  /* G5 of 11 Dec 2026: Right and Front are disabled in the HTML and only `setToolbar(true)` enables them, which the
+     job path never called. Manus pressed Right then Front on brief 6 and the camera did not move because the buttons
+     were dead, not because the camera was. */
+  try { setToolbar(true); } catch (e) { /* the toolbar is a UI detail */ }
 }
 /* C.3 of 11 Dec 2026: a named error where the model would be. A click that can show nothing says what is missing
    and why, instead of leaving "Empty design" on the screen as if nothing had happened. */
@@ -13897,7 +13901,7 @@ function jobVariantInfo(c, i) {
   const loopRound = (wl && wl.round) || (c && c.round) || 0;
   /* A row that was never built is a preview, not an unknown status: its own label says so (rule 10). */
   const previewRow = !!(c && !c.built);
-  const loopLabel = loopStatus === 'done' ? L('All checks pass', 'Semua cek lulus')
+  const loopLabel = loopStatus === 'done' ? L('All contract items pass', 'Semua item kontrak lolos')
     : loopStatus === 'not_finished' ? L(`Not finished — round ${loopRound}`, `Belum selesai — putaran ${loopRound}`)
       : loopStatus === 'not_checked' ? L('Not checked — server kernel unavailable', 'Belum dicek — kernel server tidak tersedia')
         : loopStatus === 'unverified' ? L('Not verified', 'Tidak terverifikasi')
@@ -14576,7 +14580,7 @@ function jobContractBox(job) {
   if (!rows.length) return null;
   const box = h('div', { class: 'job-contract', id: 'jobContract' },
     h('div', { class: 'job-contract-h' }, h('b', null, L('Contract (locked from the brief)', 'Kontrak (dikunci dari brief)')),
-      jobAllPass(rows) ? h('span', { class: 'ck-pass-all' }, L('All checks pass', 'Semua cek lolos'))
+      jobAllPass(rows) ? h('span', { class: 'ck-pass-all' }, L('All contract items pass', 'Semua item kontrak lolos'))
         : h('span', { class: 'ck-not-all' }, L('Not all checks pass', 'Belum semua cek lolos'))));
   const rn = jobRecheckNote(job); if (rn) box.append(rn);
   const table = h('table', { class: 'grid ck-table' },
@@ -14727,7 +14731,10 @@ function estText(est) {
     /* X38: the server's one status is the summary, with its own reason. The Studio no longer derives one. */
     const one = job.oneStatus;
     if (one && one.state) box.append(h('p', { class: 'job-one', id: 'jobOneStatus', 'data-state': String(one.state) },
-      h('b', null, L('Server status: ', 'Status server: ')), `${String(one.state)}`,
+      h('b', null, L('Server status: ', 'Status server: ')), ` ${String(one.state)}`,
+      /* E.4/G4 of 11 Dec 2026: DFM and strength, beside the pass line, because they did not run. */
+      h('small', { class: 'ck-not-checked' }, L(' · DFM: not checked · Strength: not checked',
+        ' · DFM: belum dicek · Kekuatan: belum dicek')),
       one.built != null ? ` \u00b7 ${one.built}/${one.variants != null ? one.variants : '?'}` : '',
       one.reason ? ` \u2014 ${String(one.reason)}` : ''));
     /* Bagian 2: the panel is drawn for a job that needs a number too, not only for a done one (X44). */

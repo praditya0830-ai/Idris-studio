@@ -50,10 +50,12 @@ jobs:
           echo "CHROME=$CHROME" >> "$GITHUB_ENV"
           echo "using $CHROME"
 
-      - name: Unit tests — one builder, one status (no server needed)
+      - name: Unit tests — one builder, one status, one open variant (no server needed)
         run: |
           node tests/one-builder.test.mjs
           node tests/one-status.test.mjs
+          # C of 11 Dec 2026: a built not_finished variant opens, on the golden payload the server really sent
+          node tests/s34-open-variant.test.mjs
 
       - name: Serve the Studio and the feed fixture
         run: |
