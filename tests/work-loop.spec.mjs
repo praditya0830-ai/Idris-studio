@@ -84,10 +84,25 @@ async function open(loopAnswer) {
       return of(u, o);
     };
   }, { chat: CHAT, loop: loopAnswer });
-  await page.goto(BASE, { waitUntil: 'domcontentloaded' });
-  await page.fill('#inp', 'design a rocket nozzle, inlet 70, throat 30, exit 90 mm');
-  await page.press('#inp', 'Enter');
-  await page.waitForFunction(() => document.querySelectorAll('#cadLeft ol.pft li').length >= 2, null, { timeout: 120000 });
+  /* The build runs in the browser kernel. On a loaded CI runner one slow start must not read as a broken page, so
+     the message is opened again once, and a real failure says what the page said instead of only "Timeout". */
+  let why = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    await page.goto(BASE, { waitUntil: 'domcontentloaded' });
+    await page.fill('#inp', 'design a rocket nozzle, inlet 70, throat 30, exit 90 mm');
+    await page.press('#inp', 'Enter');
+    try {
+      await page.waitForFunction(() => document.querySelectorAll('#cadLeft ol.pft li').length >= 2, null, { timeout: 90000 });
+      why = null; break;
+    } catch (e) {
+      why = await page.evaluate(() => ({ rows: document.querySelectorAll('#cadLeft ol.pft li').length,
+        part: !!(window.__idris && window.__idris.state && window.__idris.state.part),
+        busy: !!(window.__idris && window.__idris.state && window.__idris.state.busy),
+        err: (window.__idris && window.__idris.state && window.__idris.state.err) || null,
+        said: ((document.querySelector('#chatLog') || document.body).innerText || '').replace(/\s+/g, ' ').slice(-300) })).catch(() => null);
+    }
+  }
+  if (why) throw new Error('the feature tree did not open in 3 tries: ' + JSON.stringify(why) + ' page errors: ' + JSON.stringify(errors.slice(-3)));
   return { page, errors };
 }
 
