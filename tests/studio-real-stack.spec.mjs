@@ -60,6 +60,13 @@ const closeJob = async () => {
 for (const name of WANT) {
   const brief = readFileSync(new URL(`./fixtures/briefs/dec10-${name}.txt`, import.meta.url), 'utf8').trim();
   console.log(`\n=== ${name}: ${brief.slice(0, 90)}`);
+  if (name !== 'k1') {
+    /* A fresh page per not-done brief: otherwise the previous part is still in the viewport, and a job that drew
+     * nothing would be checked against the old model. */
+    await page.goto(BASE + '?api=' + encodeURIComponent(SOLVER), { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => !!window.__idris, null, { timeout: 60000 });
+    await page.evaluate(() => { const h = document.querySelector('#home'); if (h) { h.hidden = true; } document.body.classList.remove('at-home'); });
+  }
   await page.evaluate(() => { const c = document.querySelector('#chat'); if (c) c.innerHTML = ''; });
   responses.length = 0;
   await page.evaluate((t) => window.__idris.chat(t), brief);
@@ -122,7 +129,10 @@ for (const name of WANT) {
       ok(/not finished|belum selesai/i.test(panelText), 'the panel does not say the job is not finished:\n' + panelText.slice(0, 500));
       ok(!/Design job finished|Job desain selesai/i.test(panelText), 'a not-finished job is drawn as finished');
     });
-    check(`${name}: the viewport is not empty`, () => ok(!emptyShown, 'the viewport still shows "Empty design"'));
+    /* The built variant is offered, not drawn: the job did not pass, so the page may not put a model on screen by
+     * itself and look finished. This is checked on a fresh page, so the K1 part cannot stand in for it. */
+    check(`${name}: nothing is drawn until the built variant is opened`, () =>
+      ok(emptyShown, 'a not-finished job put a model in the viewport by itself'));
   }
   check(`${name}: the Contract panel is filled`, () => ok(contractRows > 0, 'no contract rows'));
   const drawn = await page.evaluate(() => {
@@ -131,7 +141,7 @@ for (const name of WANT) {
     return { size: info && info.size ? info.size : null, vol: info ? info.vol : null,
       viewer: v && v.model ? v.model.size : null, parts: v && v.parts ? v.parts.length : 0 };
   });
-  check(`${name}: a solid is drawn, and it is the worker's size`, () => {
+  if (name === 'k1') check(`${name}: a solid is drawn, and it is the worker's size`, () => {
     /* S3 of 11 Dec 2026: a not_finished job may send the measured bounds on `measured` and not on the variant, so
      * the worker's box is read from either place; the size on screen is still the worker's, not the recipe's. */
     const v0 = ((job.result && job.result.variants) || job.variants || [])[0] || {};
