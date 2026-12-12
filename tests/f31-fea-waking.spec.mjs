@@ -63,13 +63,17 @@ const open = async () => {
     f.forEach((t, i) => { const o = 84 + i * 50; t.forEach((idx, k) => { dv.setFloat32(o + 12 + k * 12, v[idx][0], true); dv.setFloat32(o + 16 + k * 12, v[idx][1], true); dv.setFloat32(o + 20 + k * 12, v[idx][2], true); }); });
     I.state.sel = 0;
     I.state.stl[I.state.runId + ':0'] = { mode: 'assembly', parts: [{ name: 'Box 60×40×20', buf: b }] };
-    const c = document.querySelector('#center');
-    const on = () => { if (c) c.classList.remove('dock-hidden', 'dock-closed'); };
-    on(); new MutationObserver(on).observe(c, { attributes: true, attributeFilter: ['class'] });
     document.body.classList.add('hide-tree', 'hide-chat');
     document.querySelector('[data-dtab="fea3d"]').click();
   });
 };
+/* The app hides the results dock while no design run is open. Text is read with textContent, so the checks below
+ * do not need the dock; only the shots do, and openDock() runs once before each of them. A MutationObserver that
+ * kept re-opening it here turned into a mutation loop that wedged the page's main thread on CI. */
+const openDock = () => page.evaluate(() => {
+  const c = document.querySelector('#center');
+  if (c) c.classList.remove('dock-hidden', 'dock-closed');
+});
 const solveEnabled = () => page.evaluate(() => {
   const b = document.querySelector('#f3goStat');
   return !!(b && !b.disabled);
@@ -105,6 +109,8 @@ await check('the panel asks again by itself and enables Solve when the worker an
 });
 
 await check('the screenshot shows the deployed panel after waking', async () => {
+  await openDock();
+  await page.waitForTimeout(400);
   await page.screenshot({ path: OUT + '/f31-fea-waking-1366.png' });
 });
 
@@ -118,6 +124,8 @@ await check('not configured is the only state that says "not deployed"', async (
   ok(/not deployed/i.test(txt), txt.slice(0, 300));
   ok(!/is starting/i.test(txt), 'a worker with no configuration is not starting: ' + txt.slice(0, 300));
   ok(!(await solveEnabled()), 'Solve is enabled with no worker configured');
+  await openDock();
+  await page.waitForTimeout(400);
   await page.screenshot({ path: OUT + '/f31-fea-not-configured-1366.png' });
 });
 
