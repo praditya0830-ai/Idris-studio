@@ -14017,7 +14017,7 @@ function jobDfmBadge(c) {
   // Name the rule(s) actually checked, from the DFM rows themselves
   // (d.numbers); the map only labels a rule id already in those rows.
   const dfmLabels = { cavity: ['enclosed cavity', 'rongga tertutup'] };
-  const dfmNames = (idx) => [...new Set(d.numbers.map((r) => {
+  const dfmNames = (idx) => [...new Set(d.numbers.filter((r) => r && (!r.state || r.state === 'pass' || r.state === 'fail')).map((r) => {
     const rule = String((r && r.id) || '').split(':').pop();
     const label = dfmLabels[rule];
     return label ? label[idx] : String((r && r.name) || rule || '');
