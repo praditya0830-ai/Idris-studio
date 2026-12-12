@@ -49,9 +49,9 @@ await page.waitForFunction(() => { const I = window.__idris.partInfo(); return I
 /* open Part Stress (FEA) from whichever ribbon tab holds it */
 const opened = await page.evaluate(async () => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  for (const t of [...document.querySelectorAll('#xrib .xr-tabs button')]) {
+  for (let i = 0; ; i++) { const tabs = [...document.querySelectorAll('#xrib .xr-tabs button')]; if (i >= tabs.length) break; const t = tabs[i];
     t.click(); await sleep(250);
-    const b = [...document.querySelectorAll('#xrib .xr-t')].find((x) => x.textContent.trim() === 'Part Stress (FEA)');
+    const b = [...document.querySelectorAll('#xrib .xr-t')].find((x) => x.textContent.includes('Part Stress (FEA)'));
     if (b) { b.click(); return true; }
   }
   return false;
