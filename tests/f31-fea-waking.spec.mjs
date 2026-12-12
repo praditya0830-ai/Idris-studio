@@ -83,9 +83,9 @@ await check('the tab wakes the worker before it asks for capabilities', async ()
 });
 
 await check('a waking worker says it is starting, about 15 seconds', async () => {
-  await page.waitForFunction(() => /FEA worker is starting/.test(document.querySelector('#fea3dBody').innerText),
+  await page.waitForFunction(() => /FEA worker is starting/.test(document.querySelector('#fea3dBody').textContent),
     null, { timeout: 20000 });
-  const txt = await page.evaluate(() => document.querySelector('#fea3dBody').innerText);
+  const txt = await page.evaluate(() => document.querySelector('#fea3dBody').textContent);
   ok(/FEA worker is starting, about 15 seconds/.test(txt), txt.slice(0, 300));
   ok(!/not deployed/i.test(txt), 'a waking worker must never read "not deployed": ' + txt.slice(0, 300));
 });
@@ -113,8 +113,8 @@ mode = 'configured away'; capsCalls = 0; wakeCalls = 0;
 await open();
 
 await check('not configured is the only state that says "not deployed"', async () => {
-  await page.waitForSelector('#f3notdeployed', { timeout: 20000 });
-  const txt = await page.evaluate(() => document.querySelector('#fea3dBody').innerText);
+  await page.waitForSelector('#f3notdeployed', { state: 'attached', timeout: 20000 });
+  const txt = await page.evaluate(() => document.querySelector('#fea3dBody').textContent);
   ok(/not deployed/i.test(txt), txt.slice(0, 300));
   ok(!/is starting/i.test(txt), 'a worker with no configuration is not starting: ' + txt.slice(0, 300));
   ok(!(await solveEnabled()), 'Solve is enabled with no worker configured');
@@ -134,8 +134,8 @@ await page.route('**/fea3d/**', (route) => {
 await open();
 
 await check('a rejected token says the worker rejected the server token', async () => {
-  await page.waitForSelector('#f3rejected', { timeout: 20000 });
-  const txt = await page.evaluate(() => document.querySelector('#fea3dBody').innerText);
+  await page.waitForSelector('#f3rejected', { state: 'attached', timeout: 20000 });
+  const txt = await page.evaluate(() => document.querySelector('#fea3dBody').textContent);
   ok(/rejected the server's token/i.test(txt), txt.slice(0, 300));
   ok(!/not deployed/i.test(txt), txt.slice(0, 300));
 });
