@@ -46,17 +46,16 @@ await page.evaluate(() => {
 });
 await page.waitForFunction(() => { const I = window.__idris.partInfo(); return I && I.vol > 40000; }, null, { timeout: 120000 });
 
-/* open Part Stress (FEA) from whichever ribbon tab holds it */
-const opened = await page.evaluate(async () => {
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  for (let i = 0; ; i++) { const tabs = [...document.querySelectorAll('#xrib .xr-tabs button')]; if (i >= tabs.length) break; const t = tabs[i];
-    t.click(); await sleep(250);
-    const b = [...document.querySelectorAll('#xrib .xr-t')].find((x) => x.textContent.includes('Part Stress (FEA)'));
-    if (b) { b.click(); return true; }
-  }
-  return false;
-});
-check('the Part Stress (FEA) panel opens from the ribbon', () => ok(opened, 'no Part Stress (FEA) ribbon tool found'));
+/* open Part Stress (FEA) from whichever ribbon tab holds it, with real clicks */
+let opened = false;
+const tabCount = await page.locator('#xrib .xr-tabs button').count();
+for (let i = 0; i < tabCount && !opened; i++) {
+  await page.locator('#xrib .xr-tabs button').nth(i).click();
+  await page.waitForTimeout(300);
+  const tool = page.locator('#xrib .xr-t', { hasText: 'Part Stress (FEA)' });
+  if (await tool.count()) { await tool.first().click(); opened = true; }
+}
+check('the Part Stress (FEA) panel opens from the ribbon', () => ok(opened, 'no Part Stress (FEA) ribbon tool found in ' + tabCount + ' ribbon tabs'));
 await page.waitForFunction(() => ((document.querySelector('#cadProps') || {}).textContent || '').includes('Static stress (FEA)'), null, { timeout: 30000 });
 const panelText = () => page.evaluate(() => (document.querySelector('#cadProps') || {}).textContent || '');
 const pickCounts = () => page.evaluate(() => { const s = window.__idris.state.part.fea || { supports: [], loads: [] }; return { supports: s.supports.length, loads: s.loads.length }; });
