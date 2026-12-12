@@ -8,8 +8,10 @@
  *   * types the exact K1, K6 and K4 briefs from `tests/fixtures/briefs/dec10-*.txt` into the Studio;
  *   * the solver reads and writes them from the recordings (`IDRIS_REPLAY_BRIEFS`, see Idris-ai `replay_briefs.py`);
  *   * the real CAD worker builds and measures them on the real kernel;
- *   * K1 and K6: the model is drawn in the viewport (not "Empty design"), the Contract panel has its rows, the job's
- *     one status is `done`, and the size on screen is the size the worker measured;
+ *   * K1: the model is drawn in the viewport (not "Empty design"), the Contract panel has its rows, the job's one
+ *     status is `done`, and the size on screen is the size the worker measured;
+ *   * K6: the 11 Dec 2026 live recording built the flange and still ended `not_finished` (the contract's process
+ *     item could not be copied into the recipe). The part is drawn and the panel says the job is not finished;
  *   * K4: the conflict is shown in the panel, and no model is claimed.
  *
  *   SOLVER=http://127.0.0.1:8010 BASE=http://127.0.0.1:3000/index.html \
@@ -58,6 +60,13 @@ const closeJob = async () => {
 for (const name of WANT) {
   const brief = readFileSync(new URL(`./fixtures/briefs/dec10-${name}.txt`, import.meta.url), 'utf8').trim();
   console.log(`\n=== ${name}: ${brief.slice(0, 90)}`);
+  if (name !== 'k1') {
+    /* A fresh page per not-done brief: otherwise the previous part is still in the viewport, and a job that drew
+     * nothing would be checked against the old model. */
+    await page.goto(BASE + '?api=' + encodeURIComponent(SOLVER), { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => !!window.__idris, null, { timeout: 60000 });
+    await page.evaluate(() => { const h = document.querySelector('#home'); if (h) { h.hidden = true; } document.body.classList.remove('at-home'); });
+  }
   await page.evaluate(() => { const c = document.querySelector('#chat'); if (c) c.innerHTML = ''; });
   responses.length = 0;
   await page.evaluate((t) => window.__idris.chat(t), brief);
@@ -98,24 +107,46 @@ for (const name of WANT) {
     continue;
   }
 
-  check(`${name}: the job's one status is done`, () => {
-    ok(one && one.state === 'done', `one_status: ${JSON.stringify(one && one.state)}`);
-    ok(job.status === 'done', 'status: ' + job.status);
-    ok(built >= 1, 'built: ' + built);
-  });
+  if (name === 'k1') {
+    check(`${name}: the job's one status is done`, () => {
+      ok(one && one.state === 'done', `one_status: ${JSON.stringify(one && one.state)}`);
+      ok(job.status === 'done', 'status: ' + job.status);
+      ok(built >= 1, 'built: ' + built);
+    });
+    check(`${name}: the viewport is not empty`, () => {
+      ok(!emptyShown, 'the viewport still shows "Empty design"');
+      ok(/Design job finished|Job desain selesai/i.test(panelText), 'the panel does not say the job finished');
+    });
+  } else {
+    /* S3 of 11 Dec 2026: the live K6 recording is `not_finished` with one built variant. The Studio must draw the
+     * part and say the job did not finish; a green "finished" here would be a pass the run did not earn. */
+    check(`${name}: the job ended not_finished, with the part built`, () => {
+      ok(one && one.state === 'not_finished', `one_status: ${JSON.stringify(one && one.state)}`);
+      ok(job.status === 'not_finished', 'status: ' + job.status);
+      ok(built >= 1, 'built: ' + built);
+    });
+    check(`${name}: the panel says the job is not finished`, () => {
+      ok(/not finished|belum selesai/i.test(panelText), 'the panel does not say the job is not finished:\n' + panelText.slice(0, 500));
+      ok(!/Design job finished|Job desain selesai/i.test(panelText), 'a not-finished job is drawn as finished');
+    });
+    /* The built variant is offered, not drawn: the job did not pass, so the page may not put a model on screen by
+     * itself and look finished. This is checked on a fresh page, so the K1 part cannot stand in for it. */
+    check(`${name}: nothing is drawn until the built variant is opened`, () =>
+      ok(emptyShown, 'a not-finished job put a model in the viewport by itself'));
+  }
   check(`${name}: the Contract panel is filled`, () => ok(contractRows > 0, 'no contract rows'));
-  check(`${name}: the viewport is not empty`, () => {
-    ok(!emptyShown, 'the viewport still shows "Empty design"');
-    ok(/Design job finished|Job desain selesai/i.test(panelText), 'the panel does not say the job finished');
-  });
   const drawn = await page.evaluate(() => {
     const info = window.__idris.partInfo ? window.__idris.partInfo() : null;
     const v = window.__idris.viewer || null;
     return { size: info && info.size ? info.size : null, vol: info ? info.vol : null,
       viewer: v && v.model ? v.model.size : null, parts: v && v.parts ? v.parts.length : 0 };
   });
-  check(`${name}: a solid is drawn, and it is the worker's size`, () => {
-    const server = job.result && job.result.variants && job.result.variants[0] && job.result.variants[0].bbox;
+  if (name === 'k1') check(`${name}: a solid is drawn, and it is the worker's size`, () => {
+    /* S3 of 11 Dec 2026: a not_finished job may send the measured bounds on `measured` and not on the variant, so
+     * the worker's box is read from either place; the size on screen is still the worker's, not the recipe's. */
+    const v0 = ((job.result && job.result.variants) || job.variants || [])[0] || {};
+    const server = v0.bbox || (job.measured && job.measured.bounds)
+      || ((job.result && job.result.measured) || {}).bounds;
     ok(server && Array.isArray(server[0]), 'the job carries no worker bbox');
     ok(drawn.size || drawn.viewer, 'the viewer has no size');
     /* the worker's bbox is x/y/z; the viewer draws a z-up solid, so compare the three extents as a set */
