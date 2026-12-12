@@ -104,7 +104,11 @@ await check('the panel asks again by itself and enables Solve when the worker an
     return !!(b && !b.disabled);
   }, null, { timeout: 40000 });
   const caps = await page.evaluate(() => window.__fea3d.caps);
-  ok(caps && caps.state === 'ok' && caps.deployed === true, JSON.stringify(caps));
+  /* the fixture is the worker's own answer, which carries no `state`: the engine adds that, and a deployed payload
+   * without one is `ok`. What matters here is that the panel left `waking` and reads the worker as up. */
+  ok(caps && caps.deployed === true, 'the panel is not on the deployed payload: ' + JSON.stringify(caps).slice(0, 200));
+  ok(caps.state === undefined || caps.state === 'ok', 'still ' + caps.state);
+  ok(/worker online/.test(await page.evaluate(() => document.querySelector('#fea3dBody').textContent)), 'no worker line');
   ok(capsCalls >= 3, 'the panel did not retry (capabilities calls: ' + capsCalls + ')');
 });
 
