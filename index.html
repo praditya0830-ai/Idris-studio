@@ -14014,8 +14014,18 @@ function jobDfmBadge(c) {
   if (!d || d.state !== 'running') return null;
   const n = Array.isArray(d.numbers) ? d.numbers.length : 0;
   if (!n) return null;
+  // Name the rule(s) actually checked, from the DFM rows themselves
+  // (d.numbers); the map only labels a rule id already in those rows.
+  const dfmLabels = { cavity: ['enclosed cavity', 'rongga tertutup'] };
+  const dfmNames = (idx) => [...new Set(d.numbers.filter((r) => r && (!r.state || r.state === 'pass' || r.state === 'fail')).map((r) => {
+    const rule = String((r && r.id) || '').split(':').pop();
+    const label = dfmLabels[rule];
+    return label ? label[idx] : String((r && r.name) || rule || '');
+  }).filter(Boolean))].join(', ');
+  const dfmEn = dfmNames(0);
+  const dfmId = dfmNames(1);
   return h('span', { class: 'jv-badge' + (d.failed ? ' bad' : '') },
-    d.failed ? L(`DFM: ${d.failed} fail`, `DFM: ${d.failed} gagal`) : L(`DFM: ${n} checks`, `DFM: ${n} cek`));
+    d.failed ? L(`DFM: ${d.failed} fail${dfmEn ? ` (${dfmEn})` : ''}`, `DFM: ${d.failed} gagal${dfmId ? ` (${dfmId})` : ''}`) : L(`DFM: ${n} checks${dfmEn ? ` (${dfmEn})` : ''}`, `DFM: ${n} cek${dfmId ? ` (${dfmId})` : ''}`));
 }
 /** the design basis of stages 1-4: the labelled numbers, the references and the process limits every variant was
  * written from. Read from the job result, never recomputed here. */
