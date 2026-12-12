@@ -12460,7 +12460,7 @@ function feaFaceDesc(m, map, id) {
 }
 const feaFaceName = (d) => { const ax = ['X', 'Y', 'Z'], i = [0, 1, 2].reduce((b, k) => Math.abs(d.n[k]) > Math.abs(d.n[b]) ? k : b, 0);
   return d.planar ? L(`flat face ${d.n[i] > 0 ? '+' : '−'}${ax[i]} · ${f(d.area / 100, 1)} cm²`, `muka datar ${d.n[i] > 0 ? '+' : '−'}${ax[i]} · ${f(d.area / 100, 1)} cm²`) : L(`curved face · ${f(d.area / 100, 1)} cm²`, `muka lengkung · ${f(d.area / 100, 1)} cm²`); };
-function feaSetup(p) { if (!p.fea) p.fea = { supports: [], loads: [], mesh: 'coarse', sf: 2, key: feaKey(p) }; return p.fea; }
+function feaSetup(p) { if (!p.fea) p.fea = { supports: [], loads: [], mesh: 'coarse', sf: 2, key: feaKey(p) }; return p.fea; } let feaLost = null; /* {supports,loads} face picks cleared after the part changed, until the user picks again or resets */ function feaLostText() { if (!feaLost || (!feaLost.supports && !feaLost.loads)) return null; const s = feaLost.supports, l = feaLost.loads; return L(`The part changed: ${s} support${s === 1 ? '' : 's'} and ${l} load${l === 1 ? '' : 's'} were lost — pick again.`, `Part berubah: ${s} tumpuan dan ${l} beban hilang — pilih lagi.`); } function feaMatLine(p) { const e = MAT_E[p.material], na = L('not available', 'tidak tersedia'); return L(`Material E = ${e ? e[0].toLocaleString('en-US') + ' MPa' : na} · ν = ${na} · yield = ${na}${e ? ' · source: ' + e[1] : ''}`, `Material E = ${e ? e[0].toLocaleString('en-US') + ' MPa' : na} · ν = ${na} · luluh = ${na}${e ? ' · sumber: ' + e[1] : ''}`); } function feaLostGuard() { feaShowSetup(); const lost = feaLostText(); if (lost) return lost; /* keep feaLost so the panel warnbox shows it until the user picks again or resets */ const p = state.part, s = feaSetup(p); if (s.key !== feaKey(p) && (s.supports.length || s.loads.length)) return L('A picked face is not connected to the current part — pick again before running.', 'Muka pilihan tidak terhubung ke part saat ini — pilih lagi sebelum menjalankan.'); return null; }
 function feaShowSetup() {
   const p = state.part; if (!p) return; feaMesh = feaMeshNow(); if (!feaMesh) return;
   const s = feaSetup(p), map = feaTriFace(feaMesh), tri = (ids) => { const out = []; for (let i = 0; i < map.length; i++) if (ids.includes(map[i])) out.push(i); return out; };
@@ -12471,14 +12471,14 @@ function feaShowSetup() {
   if (lT.length) parts.push({ buf: meshToSTL(zUp(sub(lT))), kind: 'seal', name: L('Loads', 'Beban') });
   const cam = [viewer.yaw, viewer.pitch, viewer.dist, viewer.target]; viewer.setParts(parts); [viewer.yaw, viewer.pitch, viewer.dist, viewer.target] = cam; viewer.dirty = true;
   feaMesh.map = map;
-  /* after a change, find each picked face again by its normal and centre; only if all are found is the setup kept */
+  /* after a change, find each picked face again by its normal and centre; picks that are not found are cleared and counted in feaLost */
   if (s.key !== feaKey(p) && (s.supports.length || s.loads.length)) {
     const ids = [...new Set(Array.from(map))].filter((x) => x >= 0), descs = ids.map((id) => ({ id, d: feaFaceDesc(feaMesh, map, id) }));
     let bb = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]]; for (let i = 0; i < feaMesh.v.length; i += 3) for (let k = 0; k < 3; k++) { bb[0][k] = Math.min(bb[0][k], feaMesh.v[i + k]); bb[1][k] = Math.max(bb[1][k], feaMesh.v[i + k]); }
     const diag = Math.hypot(...[0, 1, 2].map((k) => bb[1][k] - bb[0][k]));
     const match = (d0) => { let best = null, bd = Infinity; for (const c of descs) { if (c.d.n[0] * d0.n[0] + c.d.n[1] * d0.n[1] + c.d.n[2] * d0.n[2] < 0.95) continue; const dist = Math.hypot(...[0, 1, 2].map((k) => c.d.c[k] - d0.c[k])); if (dist < bd) { bd = dist; best = c; } } return best && bd < 0.25 * diag ? best : null; };
     const all = [...s.supports, ...s.loads], found = all.map((x) => match(x.desc));
-    if (found.every(Boolean)) { all.forEach((x, i) => { x.face = found[i].id; x.desc = found[i].d; }); s.key = feaKey(p); savePart(); return feaShowSetup(); }
+    const ns = s.supports.length, lostS = s.supports.filter((x, i) => !found[i]).length, lostL = s.loads.filter((x, i) => !found[ns + i]).length; all.forEach((x, i) => { if (found[i]) { x.face = found[i].id; x.desc = found[i].d; } }); s.supports = s.supports.filter((x, i) => found[i]); s.loads = s.loads.filter((x, i) => found[ns + i]); if (lostS || lostL) feaLost = { supports: lostS, loads: lostL }; s.key = feaKey(p); savePart(); return feaShowSetup();
   }
 }
 /* clicking the model while a pick mode is on adds/removes that face */
@@ -12487,7 +12487,7 @@ $('#viewport').addEventListener('click', (e) => {
   const r = viewer.host.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top, ti = viewer.pickTri(0, px, py); if (ti < 0) return;
   const id = feaMesh.map[ti]; if (id < 0) return; const s = feaSetup(state.part), list = feaPick === 'support' ? s.supports : s.loads, at = list.findIndex((x) => x.face === id);
   if (at >= 0) list.splice(at, 1); else { const d = feaFaceDesc(feaMesh, feaMesh.map, id); list.push(feaPick === 'support' ? { face: id, desc: d } : { face: id, desc: d, fx: '', fy: '', fz: '' }); }
-  s.key = feaKey(state.part); feaRun = null; savePart(); feaShowSetup(); renderCad(); });
+  s.key = feaKey(state.part); feaRun = null; feaLost = null; savePart(); feaShowSetup(); renderCad(); });
 Viewer.prototype.pickTri = function (pi, px, py) {
   const p = this.parts && this.parts[pi]; if (!this._mvp || !p || !p.tris) return -1;
   const W = this.host.clientWidth, H = this.host.clientHeight, m = this._mvp, t = p.tris; let best = -1, bd = Infinity;
@@ -12573,7 +12573,7 @@ function feaContour(out) {
 }
 function feaHideContour() { viewer.showField(false); const lg = $('#legend'); if (lg) lg.hidden = true; }
 async function feaGo() {
-  const p = state.part, s = feaSetup(p); if (!feaMesh) feaShowSetup();
+  const lostMsg = feaLostGuard(); if (lostMsg) { renderCad(); return say(para(lostMsg, 'm')); } const p = state.part, s = feaSetup(p); if (!feaMesh) feaShowSetup();
   const rqG = typeof feaReq === 'function' ? feaReq(p) : { supports: [], loads: [] };
   if ((!s.supports.length && !rqG.supports.length) || (!s.loads.length && !rqG.loads.length)) return say(para(L('Pick at least one support face and one load face first.', 'Pilih minimal satu muka tumpuan dan satu muka beban dulu.'), 'm'));
   const noF = s.loads.find((x) => !(+x.fx || +x.fy || +x.fz)); if (noF) return say(para(L('Every load face needs a force (N). IDRIS does not guess loads.', 'Setiap muka beban butuh gaya (N). IDRIS tidak menebak beban.'), 'm'));
@@ -12592,7 +12592,7 @@ function feaPanel() {
   const pickBtn = (k, lab) => h('button', { class: 'chip' + (feaPick === k ? ' primary' : ''), onclick: () => { feaPick = feaPick === k ? null : k; feaHideContour(); feaShow = false; if (!feaMesh) feaShowSetup(); renderCad(); } }, lab);
   pr.append(h('h2', null, h('span', null, L('Static stress (FEA)', 'Tegangan statik (FEA)')), h('span', { class: 'phd' }, h('small', null, L('solver', 'solver')))),
     h('p', { class: 'hint' }, L('Click faces on the model. Blue = fixed support, orange = load. Every load needs a force you type; nothing is assumed.', 'Klik muka di model. Biru = tumpuan tetap, oranye = beban. Setiap beban butuh gaya yang kamu ketik; tidak ada yang diasumsikan.')),
-    ...(stale ? [h('div', { class: 'warnbox' }, L('The part changed and some picked faces could not be found again. Check them.', 'Part berubah dan sebagian muka yang dipilih tidak ditemukan lagi. Cek ulang.'))] : []),
+    ...(feaLostText() ? [h('div', { class: 'warnbox' }, feaLostText())] : stale ? [h('div', { class: 'warnbox' }, L('The part changed and some picked faces could not be found again. Check them.', 'Part berubah dan sebagian muka yang dipilih tidak ditemukan lagi. Cek ulang.'))] : []), h('p', { class: 'hint' }, feaMatLine(p)), h('div', { class: 'gen-var' }, h('button', { class: 'chip', onclick: () => { s.supports = []; s.loads = []; s.key = feaKey(p); feaLost = null; feaPick = null; feaRun = null; savePart(); feaShowSetup(); renderCad(); } }, L('Reset FEA setup', 'Reset setup FEA'))),
     h('h3', { class: 'gen-h' }, L('Supports', 'Tumpuan')), h('div', { class: 'gen-var' }, pickBtn('support', feaPick === 'support' ? L('Picking supports — click faces', 'Memilih tumpuan — klik muka') : L('Pick support faces', 'Pilih muka tumpuan'))),
     h('ul', { class: 'gen-checks' }, s.supports.map((x, i) => h('li', null, h('span', { class: 'cdot', style: 'background:#3f80f2', 'aria-hidden': 'true' }), h('div', null, h('b', null, `S${i + 1} · ${L('fixed', 'tetap')}`), h('span', null, feaFaceName(x.desc)))))),
     h('h3', { class: 'gen-h' }, L('Loads', 'Beban')), h('div', { class: 'gen-var' }, pickBtn('load', feaPick === 'load' ? L('Picking loads — click faces', 'Memilih beban — klik muka') : L('Pick load faces', 'Pilih muka beban'))),
@@ -19467,7 +19467,7 @@ window.__idris = { state, parseText, viewer, frameFit, chat: (t) => chatAI(t), p
     start: () => assyStart(), insert: (p) => assyInsertPart(p), rebuild: (f2) => assyRebuild(f2), tryInfo: () => state.assy2 && state.assy2.info,
     review: { rung: (pt) => reviewRung(pt), numbers: (pt) => reviewNumbers(pt), assumptions: (pt) => reviewAssumptions(pt), failure: (pt) => reviewFailure(pt), unresolved: (parts) => reviewUnresolved(parts), locked: (parts) => reviewApproveLocked(parts), reason: (parts) => reviewApproveReason(parts), post: (a2, b) => asmReviewPost(a2, b), restart: () => asmRestart(), editSizes: (a2, pt) => asmEditSizes(a2, pt), redesign: (a2, pt) => asmRedesign(a2, pt), dims: (pt) => asmRedesignDims(pt), syncSkipped: (a2, d) => asmSyncSkipped(a2, d), startDesign: () => assemblyStart(), poll: (a2) => asmPoll(a2) },
     state: () => state.assy2, select: (cid) => { assySel = cid; renderCad(); }, tool: (k) => { asmTool = k; renderCad(); },
-    run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { dfmPart, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
+    run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), dfmPart, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
 
 /* ---- Bagian 3, PR 5: the work loop panel (inside the app's own scope) ---- */
