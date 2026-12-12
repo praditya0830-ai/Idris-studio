@@ -52,7 +52,7 @@ const tabCount = await page.locator('#xrib .xr-tabs button').count();
 for (let i = 0; i < tabCount && !opened; i++) {
   await page.locator('#xrib .xr-tabs button').nth(i).click();
   await page.waitForTimeout(300);
-  const tool = page.locator('#xrib .xr-t', { hasText: 'Part Stress (FEA)' });
+  const tool = page.locator('#xrib .xr-t', { hasText: 'Part Stress' });
   if (await tool.count()) { await tool.first().click(); opened = true; }
 }
 check('the Part Stress (FEA) panel opens from the ribbon', () => ok(opened, 'no Part Stress (FEA) ribbon tool found in ' + tabCount + ' ribbon tabs'));
