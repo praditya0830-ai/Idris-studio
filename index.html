@@ -2330,7 +2330,7 @@ function setDtab(t) {
   document.querySelectorAll('.dtabs [data-dtab]').forEach((b) => b.classList.toggle('on', b.dataset.dtab === t));
   $('#simBody').hidden = t !== 'sim'; $('#studyBody').hidden = t !== 'study'; $('#feaBody').hidden = t !== 'fea';
   const f3 = $('#fea3dBody'); if (f3) f3.hidden = t !== 'fea3d';
-  if (t === 'fea3d' && typeof renderFea3d === 'function') renderFea3d();
+  if (t === 'fea3d') { if (typeof f3open === 'function') f3open(); else if (typeof renderFea3d === 'function') renderFea3d(); }
   setDock(true);
   if (typeof applyField === 'function' && state.an) { renderAnalysis(); applyField(); }
 }
@@ -19160,8 +19160,17 @@ async function manufacturingPanel() {
  * this page. When the worker is not deployed the buttons stay grey and the reason is shown, which is what
  * /capabilities is for. Geometry is the STL of the variant on screen, so the solve is on the part the engineer is
  * looking at rather than on a box that only resembles it. */
-const F3 = { caps: null, capsErr: null, busy: false, res: null, kind: 'static', err: null, elapsed: 0 };
+const F3 = { caps: null, capsErr: null, busy: false, res: null, kind: 'static', err: null, elapsed: 0,
+             tries: 0, timer: null };
 window.__fea3d = F3;
+/* F2 of 12 Dec 2026: a worker that scales to zero takes ~12.6 s to answer while it boots, and the panel used to
+ * read that as "not deployed" and grey the Solve button for good. The tab now wakes the worker first, asks for the
+ * capabilities, and while the answer is "waking" it says so and asks again every 5 s (6 tries), with a Retry
+ * button. "Not deployed" is shown only when the engine has no worker configured at all. */
+const F3_POLL_MS = 5000, F3_MAX_TRIES = 6;
+const F3_WAKING = 'FEA worker is starting, about 15 seconds…';
+const F3_NOT_CONFIGURED = 'The FEA worker is not deployed';
+const F3_REJECTED = 'FEA worker rejected the server\'s token';
 
 function f3b64(buf) {
   const bytes = new Uint8Array(buf); let s = ''; const CH = 0x8000;
@@ -19196,10 +19205,40 @@ async function f3caps(force) {
   try {
     const r = await fetch(API + '/fea3d/capabilities');
     const out = await r.json();
-    F3.caps = out && typeof out === 'object' ? out : { deployed: false, reason: 'the engine sent no capabilities' };
-  } catch (e) { F3.capsErr = e.message; F3.caps = { deployed: false, reason: 'could not reach the engine: ' + e.message }; }
+    F3.caps = out && typeof out === 'object' ? out : { deployed: false, state: 'rejected', reason: 'the engine sent no capabilities' };
+  } catch (e) { F3.capsErr = e.message; F3.caps = { deployed: false, state: 'rejected', reason: 'could not reach the engine: ' + e.message }; }
   return F3.caps;
 }
+/** Ask the engine to wake the worker. The engine calls the worker's public /health and answers at once. */
+async function f3wake() {
+  try { await fetch(API + '/fea3d/wake'); } catch (e) { /* the capabilities answer names the reason */ }
+}
+function f3waking() { return !!(F3.caps && F3.caps.state === 'waking'); }
+/** While the worker is booting, ask again every 5 s, at most six times. The Retry button does the same at once. */
+function f3poll(n) {
+  clearTimeout(F3.timer);
+  if (!f3waking() || n > F3_MAX_TRIES) return;
+  F3.timer = setTimeout(async () => {
+    await f3caps(true);
+    F3.tries = n;
+    if (f3waking()) { renderFea3d(); f3poll(n + 1); } else { F3.tries = 0; renderFea3d(); }
+  }, F3_POLL_MS);
+}
+function f3retryNow() {
+  clearTimeout(F3.timer); F3.tries = 1;
+  f3caps(true).then(() => { if (f3waking()) { renderFea3d(); f3poll(2); } else { F3.tries = 0; renderFea3d(); } });
+}
+/** The tab's entry point: wake first, then ask what the worker can run. */
+async function f3open() {
+  clearTimeout(F3.timer); F3.caps = null; F3.capsErr = null; F3.tries = 1;
+  const body = $('#fea3dBody');
+  if (body) { body.innerHTML = ''; body.append(h('div', { class: 'f3' },
+    h('div', { class: 'f3st', id: 'f3waking' }, h('span', { class: 'spin' }), h('span', null, 'Waking the FEA worker…')))); }
+  await f3wake();
+  await f3caps(true);
+  if (f3waking()) { renderFea3d(); f3poll(2); } else renderFea3d();
+}
+window.__fea3dOpen = f3open;
 function f3badge(an) {
   if (!an) return h('span', { class: 'f3badge' }, 'unknown');
   if (!an.available) return h('span', { class: 'f3badge no', title: an.reason || '' }, 'not available');
@@ -19330,7 +19369,38 @@ function renderFea3d() {
     f3caps().then(renderFea3d);
     return;
   }
-  const caps = F3.caps, dep = caps.deployed !== false;
+  const caps = F3.caps;
+  const state = caps.state || (caps.deployed === false ? 'not_configured' : 'ok');
+  if (state === 'waking') {
+    /* The worker is deployed and booting: say that, keep the buttons grey, and ask again by itself. */
+    body.innerHTML = '';
+    body.append(h('div', { class: 'f3' },
+      h('div', { class: 'f3h' }, h('b', null, '3D FEA — CalculiX + gmsh'), h('span', null, 'waking the worker')),
+      h('div', { class: 'f3st', id: 'f3waking' }, h('span', { class: 'spin' }), h('span', null, L(F3_WAKING, 'FEA worker sedang menyala, sekitar 15 detik…'))),
+      h('div', { class: 'f3note', id: 'f3tries' }, `${L('Attempt', 'Percobaan')} ${Math.min(F3.tries || 1, F3_MAX_TRIES)} / ${F3_MAX_TRIES} · ${caps.reason || ''}`),
+      h('div', { class: 'f3row' },
+        h('button', { class: 'f3btn alt', id: 'f3retry', onclick: () => f3retryNow() }, L('Retry', 'Coba lagi')),
+        h('button', { class: 'f3btn', id: 'f3goStat', disabled: 'disabled', title: L(F3_WAKING, 'FEA worker sedang menyala') }, 'Solve static')),
+      h('div', { class: 'f3note' }, L('The worker sleeps when idle, so the first request after a quiet period starts it. Nothing is saved until it answers.',
+        'Worker tidur saat menganggur, jadi permintaan pertama setelah lama diam menyalakannya. Tidak ada yang disimpan sampai ia menjawab.'))));
+    return;
+  }
+  if (state !== 'ok') {
+    /* Only two states are a hard stop: no worker configured, or the token was refused. Neither is a retry. */
+    const rejected = state === 'rejected';
+    body.innerHTML = '';
+    body.append(h('div', { class: 'f3' },
+      h('div', { class: 'f3h' }, h('b', null, '3D FEA — CalculiX + gmsh'), h('span', null, L('worker unavailable', 'worker tidak tersedia'))),
+      h('div', { class: 'f3err', id: rejected ? 'f3rejected' : 'f3notdeployed' },
+        rejected ? L(F3_REJECTED + ': ' + (caps.reason || ''), 'FEA worker menolak token server: ' + (caps.reason || ''))
+                 : L(F3_NOT_CONFIGURED + ': ' + (caps.reason || ''), 'FEA worker belum terpasang: ' + (caps.reason || ''))),
+      h('div', { class: 'f3row' },
+        h('button', { class: 'f3btn', id: 'f3goStat', disabled: 'disabled' }, 'Solve static'),
+        h('button', { class: 'f3btn', id: 'f3goTherm', disabled: 'disabled' }, 'Solve thermal'),
+        h('button', { class: 'f3btn alt', onclick: () => f3open() }, L('Retry', 'Coba lagi')))));
+    return;
+  }
+  const dep = caps.deployed !== false;
   const anStat = (caps.analyses || {}).static_linear, anTherm = (caps.analyses || {}).thermal_steady;
   const g = f3geo();
   const size = g ? (Math.hypot(g.b.mx[0] - g.b.mn[0], g.b.mx[1] - g.b.mn[1], g.b.mx[2] - g.b.mn[2]) / 40) : 0;
@@ -19342,7 +19412,7 @@ function renderFea3d() {
     h('div', { class: 'f3h' }, h('b', null, '3D FEA — CalculiX + gmsh'), h('span', null, 'real solve on the deployed worker')),
     h('div', { class: 'f3st' }, h('span', { class: 'f3dot ' + (dep ? 'ok' : 'no') }),
       h('span', null, dep ? `worker online${caps.version ? ' · v' + caps.version : ''}${caps.ccx_version ? ' · ' + String(caps.ccx_version).replace(/^This is Version /, 'ccx ') : ''}${caps.gmsh_version ? ' · gmsh ' + caps.gmsh_version : ''}` : `worker not deployed: ${caps.reason || 'no reason given'}`),
-      h('button', { class: 'f3btn alt', onclick: () => { F3.caps = null; renderFea3d(); } }, 'Refresh')),
+      h('button', { class: 'f3btn alt', onclick: () => f3open() }, 'Refresh')),
     h('div', { class: 'f3row' }, h('span', { class: 'f3note' }, 'Static:'),
       f3badge(anStat || (dep ? null : { available: false, reason: caps.reason })),
       h('span', { class: 'f3note' }, 'Thermal:'),
