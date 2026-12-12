@@ -19233,7 +19233,7 @@ async function f3open() {
   clearTimeout(F3.timer); F3.caps = null; F3.capsErr = null; F3.tries = 1;
   const body = $('#fea3dBody');
   if (body) { body.innerHTML = ''; body.append(h('div', { class: 'f3' },
-    h('div', { class: 'f3st', id: 'f3waking' }, h('span', { class: 'spin' }), h('span', null, 'Waking the FEA worker…')))); }
+    h('div', { class: 'f3st' }, h('span', { class: 'spin' }), h('span', null, 'Waking the FEA worker…')))); }
   await f3wake();
   await f3caps(true);
   if (f3waking()) { renderFea3d(); f3poll(2); } else renderFea3d();

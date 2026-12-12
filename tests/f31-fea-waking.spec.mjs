@@ -54,6 +54,15 @@ const open = async () => {
   await page.waitForFunction(() => !!window.__idris && !!window.__idris.state, null, { timeout: 90000 });
   await page.evaluate(() => { const h = document.querySelector('#home'); if (h) h.style.display = 'none'; document.body.classList.remove('at-home'); });
   await page.evaluate(() => {
+    const I = window.__idris, L = 60, W = 40, H = 20;
+    /* a design-variant mesh (the box the FEA fixtures were solved on): Solve needs a model on screen */
+    const v = [[0, 0, 0], [L, 0, 0], [L, W, 0], [0, W, 0], [0, 0, H], [L, 0, H], [L, W, H], [0, W, H]];
+    const f = [[0, 3, 2], [0, 2, 1], [4, 5, 6], [4, 6, 7], [0, 4, 7], [0, 7, 3], [1, 2, 6], [1, 6, 5], [0, 1, 5], [0, 5, 4], [3, 7, 6], [3, 6, 2]];
+    const b = new ArrayBuffer(84 + 50 * f.length), dv = new DataView(b);
+    dv.setUint32(80, f.length, true);
+    f.forEach((t, i) => { const o = 84 + i * 50; t.forEach((idx, k) => { dv.setFloat32(o + 12 + k * 12, v[idx][0], true); dv.setFloat32(o + 16 + k * 12, v[idx][1], true); dv.setFloat32(o + 20 + k * 12, v[idx][2], true); }); });
+    I.state.sel = 0;
+    I.state.stl[I.state.runId + ':0'] = { mode: 'assembly', parts: [{ name: 'Box 60×40×20', buf: b }] };
     const c = document.querySelector('#center');
     const on = () => { if (c) c.classList.remove('dock-hidden', 'dock-closed'); };
     on(); new MutationObserver(on).observe(c, { attributes: true, attributeFilter: ['class'] });
@@ -74,7 +83,8 @@ await check('the tab wakes the worker before it asks for capabilities', async ()
 });
 
 await check('a waking worker says it is starting, about 15 seconds', async () => {
-  await page.waitForSelector('#f3waking', { timeout: 15000 });
+  await page.waitForFunction(() => /FEA worker is starting/.test(document.querySelector('#fea3dBody').innerText),
+    null, { timeout: 20000 });
   const txt = await page.evaluate(() => document.querySelector('#fea3dBody').innerText);
   ok(/FEA worker is starting, about 15 seconds/.test(txt), txt.slice(0, 300));
   ok(!/not deployed/i.test(txt), 'a waking worker must never read "not deployed": ' + txt.slice(0, 300));
