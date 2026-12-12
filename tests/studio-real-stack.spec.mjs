@@ -10,8 +10,9 @@
  *   * the real CAD worker builds and measures them on the real kernel;
  *   * K1: the model is drawn in the viewport (not "Empty design"), the Contract panel has its rows, the job's one
  *     status is `done`, and the size on screen is the size the worker measured;
- *   * K6: the 11 Dec 2026 live recording built the flange and still ended `not_finished` (the contract's process
- *     item could not be copied into the recipe). The part is drawn and the panel says the job is not finished;
+ *   * K6: the 11 Dec 2026 live recording is `done` since the solver's P1 fix of 12 Dec 2026 (the contract's process
+ *     word "CNC" now reaches the recipe). The part is drawn and the size on screen is the worker's;
+ *     (a job that is not finished is still checked, against the golden payload, in `c4-open-not-finished.spec.mjs`)
  *   * K4: the conflict is shown in the panel, and no model is claimed.
  *
  *   SOLVER=http://127.0.0.1:8010 BASE=http://127.0.0.1:3000/index.html \
@@ -107,7 +108,9 @@ for (const name of WANT) {
     continue;
   }
 
-  if (name === 'k1') {
+  if (name === 'k1' || name === 'k6') {
+    // S3 of 12 Dec 2026: the flange recording is `done` now. Its build was always right; only the solver's process
+    // row was wrong, so a Studio that drew it as not finished would be holding the old bug.
     check(`${name}: the job's one status is done`, () => {
       ok(one && one.state === 'done', `one_status: ${JSON.stringify(one && one.state)}`);
       ok(job.status === 'done', 'status: ' + job.status);
@@ -118,8 +121,9 @@ for (const name of WANT) {
       ok(/Design job finished|Job desain selesai/i.test(panelText), 'the panel does not say the job finished');
     });
   } else {
-    /* S3 of 11 Dec 2026: the live K6 recording is `not_finished` with one built variant. The Studio must draw the
-     * part and say the job did not finish; a green "finished" here would be a pass the run did not earn. */
+    /* A brief this spec still expects to stay open. All three recorded briefs here are done or a conflict since
+     * 12 Dec 2026, so this branch is kept for a `WANT` that says otherwise; the not-finished drawing itself is
+     * checked in `c4-open-not-finished.spec.mjs`, on the golden payload. */
     check(`${name}: the job ended not_finished, with the part built`, () => {
       ok(one && one.state === 'not_finished', `one_status: ${JSON.stringify(one && one.state)}`);
       ok(job.status === 'not_finished', 'status: ' + job.status);
@@ -141,7 +145,7 @@ for (const name of WANT) {
     return { size: info && info.size ? info.size : null, vol: info ? info.vol : null,
       viewer: v && v.model ? v.model.size : null, parts: v && v.parts ? v.parts.length : 0 };
   });
-  if (name === 'k1') check(`${name}: a solid is drawn, and it is the worker's size`, () => {
+  if (name === 'k1' || name === 'k6') check(`${name}: a solid is drawn, and it is the worker's size`, () => {
     /* S3 of 11 Dec 2026: a not_finished job may send the measured bounds on `measured` and not on the variant, so
      * the worker's box is read from either place; the size on screen is still the worker's, not the recipe's. */
     const v0 = ((job.result && job.result.variants) || job.variants || [])[0] || {};
