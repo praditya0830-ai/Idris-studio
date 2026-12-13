@@ -18413,7 +18413,7 @@ async function asmExplode() {
 { const ra = ribAct; ribAct = function (a, name) {
     if (a === 'sketchExit') return exitSketch();
     if (a === 'measureAny') { if (!state.part) { if (state.variants.length || (typeof genRes !== 'undefined' && genRes)) { cadTab = 'check'; return renderCad(); } return say(para(L('Build or open a part first.', 'Bangun atau buka part dulu.'), 'm')); } return partTool('measure'); }
-    if (a === 'mass') { if (!state.part || !partInfo) return say(para(L('Build or open a part first.', 'Bangun atau buka part dulu.'), 'm')); partArm = null; partSel = 'mass'; cadTab = 'design'; return renderCad(); }
+    if (a === 'mass') { if (!state.part || !partInfo) return say(para(L('Build or open a part first.', 'Bangun atau buka part dulu.'), 'm')); partArm = null; partSel = 'mass'; cadTab = 'design'; try { logAction('mass', 'ok', (state.part && state.part.name) || 'part'); } catch (e) {} return renderCad(); }
     if (a === 'sectionAny') { if (state.part) return partSection(); const g = gbRunner('gbSection'); return g ? g() : say(para(L('Build a part first, then cut a section through it.', 'Bangun part dulu, lalu potong section melaluinya.'), 'm')); }
     if (a === 'stressAny') { if (state.part) return ribAct('partFea'); const g = gbRunner('gbCheck'); return g ? g() : say(para(L('Open a part or a gearbox design first.', 'Buka part atau desain gearbox dulu.'), 'm')); }
     if (a === 'modalAny') { if (state.part) return modalPart(); const g = gbRunner('gbCheck'); return g ? g() : say(para(L('Open a part or a gearbox design first.', 'Buka part atau desain gearbox dulu.'), 'm')); }
