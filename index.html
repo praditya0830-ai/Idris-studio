@@ -2299,7 +2299,7 @@ const panelPrefs = (() => { try { return JSON.parse(localStorage.getItem(PANELS_
 const savePanels = () => { try { localStorage.setItem(PANELS_KEY, JSON.stringify(panelPrefs)); } catch (e) { /* in-memory only */ } };
 const wideTree = () => !matchMedia('(max-width:700px)').matches;
 const resizeSoon = () => setTimeout(() => { if (typeof viewer !== 'undefined') viewer.resize(); }, 220);
-function setChat(on) {
+/* G3 executor mode (display only): ?mode=executor keeps the AI panel and Work loop popup from opening themselves. */ const EXECUTOR_MODE = qs.get('mode') === 'executor'; if (EXECUTOR_MODE) document.body.classList.add('executor'); function setChat(on) {
   if (!narrow()) { document.body.classList.toggle('hide-chat', !on); panelPrefs.chat = !!on; savePanels(); $('#cAi').classList.toggle('on', on); if (on) $('#edgeChat').classList.remove('unread'); resizeSoon(); return; }
   document.body.classList.toggle('chat-open', on); $('#cAi').classList.toggle('on', on); if (on && !wideTree()) setTree(false);   // only the phone tree is a flyout
 }
@@ -2309,7 +2309,7 @@ function setTree(on) {
 }
 const chatShown = () => (narrow() ? document.body.classList.contains('chat-open') : !document.body.classList.contains('hide-chat'));
 const treeShown = () => (wideTree() ? !document.body.classList.contains('hide-tree') : document.body.classList.contains('tree-open'));
-const openChatIfNarrow = () => { if (narrow()) setChat(true); };
+const openChatIfNarrow = () => { if (!EXECUTOR_MODE && narrow()) setChat(true); };
 $('#cAi').onclick = () => setChat(!chatShown());
 $('#fab').onclick = () => setChat(true);
 $('#chatClose').onclick = () => setChat(false);
@@ -2318,7 +2318,7 @@ $('#edgeTree').onclick = () => setTree(true);
 $('#edgeChat').onclick = () => setChat(true);
 $('#treeClose').onclick = () => setTree(false);
 $('#scrim').onclick = () => setTree(false);
-if (narrow()) setChat(true); else setChat(panelPrefs.chat !== false);
+if (!EXECUTOR_MODE && narrow()) setChat(true); else setChat(!EXECUTOR_MODE && panelPrefs.chat !== false);
 if (wideTree()) setTree(panelPrefs.tree !== false);
 /* a new message while the chat is hidden puts a dot on its edge tab */
 new MutationObserver(() => { if (!narrow() && document.body.classList.contains('hide-chat')) $('#edgeChat').classList.add('unread'); }).observe($('#chat'), { childList: true });
@@ -11736,7 +11736,7 @@ function assyBuildCaption(i, n, c, done) {
 async function assyRebuild(fit) {
   const a = state.assy2; if (!a) return; assyBusy = true; renderCad();
   const parts = [], info = [];
-  assyLiveSkip = liveReduced();
+  assyLiveSkip = liveReduced() || document.body.classList.contains('executor');
   try { const R = await kernel();
     for (const [i, c] of a.comps.entries()) {
       if (!assyLiveSkip) { assyBuildCaption(i + 1, a.comps.length, c, false); await liveSleep(350); }
@@ -19806,7 +19806,7 @@ tr.ck-broken td{background:rgba(255,90,90,.12)}
 
   // the chip appears for a part built by hand; a variant a job built was already checked by its own build
   const ready = () => {
-    const manual = !!(state.part && stepsOf().length && !state.part.fromJob);
+    const manual = !document.body.classList.contains('executor') && !!(state.part && stepsOf().length && !state.part.fromJob);
     const chip = document.getElementById('wlChip'), el = document.getElementById('wlPanel');
     if (chip) chip.style.display = manual ? '' : 'none';
     if (!manual && el) el.classList.add('hide');
