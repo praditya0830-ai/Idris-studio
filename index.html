@@ -10478,9 +10478,15 @@ function renderPartCad() {
       /* a strength result keeps its provenance (when, where, which loads) and is never shown as a pass once the
          part or the load case has changed under it */
       const st2 = feaResultState(p), l = p.fea && p.fea.last;
-      if (st2.state === 'fresh' && l) return h('li', { title: L(`${l.src || 'POST /part-check'}${l.secs != null ? ` · solved in ${f(l.secs, 1)} s` : ''}${l.at ? ` · ${feaAgeText(l.at)} ago` : ''}`, `${l.src || 'POST /part-check'}${l.secs != null ? ` · dihitung ${f(l.secs, 1)} s` : ''}${l.at ? ` · ${feaAgeText(l.at)} lalu` : ''}`) },
-        h('span', { class: 'cdot ' + (l.sf != null && l.sf >= l.df ? 'ok' : 'bad'), 'aria-hidden': 'true' }), h('b', null, L('Strength', 'Kekuatan')),
-        h('span', null, L(`SF ${f(l.sf, 2)} vs ${l.df}${l.at ? ` · ${feaAgeText(l.at)} ago` : ''}`, `SF ${f(l.sf, 2)} vs ${l.df}${l.at ? ` · ${feaAgeText(l.at)} lalu` : ''}`)));
+      if (st2.state === 'fresh' && l) {
+        /* a screening number is never green here (P0-A): the bar says so in words, and the reason is in the title */
+        const ss = feaScreenState(l), age = l.at ? feaAgeText(l.at) : null;
+        const txt = ss.screening ? `SF ${f(l.sf, 2)} vs ${l.df} · ${L('screening (not converged)', 'screening (belum konvergen)')}`
+          : `SF ${f(l.sf, 2)} vs ${l.df}${age ? L(` · ${age} ago`, ` · ${age} lalu`) : ''}`;
+        return h('li', { title: L(`${l.src || 'POST /part-check'}${l.secs != null ? ` · solved in ${f(l.secs, 1)} s` : ''}${age ? ` · ${age} ago` : ''}${ss.screening && l.screeningReason ? ` · ${l.screeningReason}` : ''}`,
+          `${l.src || 'POST /part-check'}${l.secs != null ? ` · dihitung ${f(l.secs, 1)} s` : ''}${age ? ` · ${age} lalu` : ''}${ss.screening && l.screeningReason ? ` · ${l.screeningReason}` : ''}`) },
+          h('span', { class: 'cdot ' + ss.dot, 'aria-hidden': 'true' }), h('b', null, L('Strength', 'Kekuatan')), h('span', null, txt));
+      }
       if (st2.state === 'stale') return h('li', { title: L(`The part or its loads changed after the last solve${l && l.at ? ` (${feaAgeText(l.at)} ago)` : ''}; the old numbers are not used as a pass.`, `Part atau bebannya berubah setelah hitungan terakhir${l && l.at ? ` (${feaAgeText(l.at)} lalu)` : ''}; angka lama tidak dipakai sebagai lolos.`) },
         h('span', { class: 'cdot warn', 'aria-hidden': 'true' }), h('b', null, L('Strength — out of date', 'Kekuatan — basi')),
         h('span', null, L('run Part Stress again', 'jalankan Part Stress lagi')));
@@ -12438,6 +12444,36 @@ function feaResultState(p) {
   return { state: 'fresh', reason: null, at, secs };
 }
 const feaAgeText = (t, now) => { if (!t) return null; const s2 = Math.max(0, Math.round((((now == null ? Date.now() : now)) - t) / 1000)); return s2 < 90 ? `${s2} s` : s2 < 5400 ? `${Math.round(s2 / 60)} min` : `${(s2 / 3600).toFixed(1)} h`; };
+/* ---- screening, legend top and provenance: the three rules the bottom bar, the Part Stress panel and the contour
+ * share. Pure functions, so tests/s37 judges the same code the browser runs.
+ * A result without a `screening` flag is an old result: nothing checked it against a second mesh, so it is screening.
+ * A screening number is never green, whatever its safety factor says. ---- */
+function feaScreenState(l) {
+  const has = !!l && l.sf != null, screening = !l || l.screening !== false;
+  const key = !has ? 'none' : screening ? 'screening' : (l.sf >= l.df ? 'pass' : 'fail');
+  return { screening, key, dot: key === 'pass' ? 'ok' : key === 'fail' ? 'bad' : 'warn' };
+}
+/* The top of the contour scale is the 99.5th percentile only when one was computed; without it the top is the max,
+ * and no tick may say "≥" and no note may name a percentile. */
+function feaLegendModel(out) {
+  const percentile = !!(out && out.p995 != null && out.p995 > 0);
+  return { top: (out && (out.p995 || out.vmax)) || 1, percentile, prefix: percentile ? '≥ ' : '' };
+}
+/* What the answer says it was solved with: the solver, the element type and count, and the material with its source.
+ * Read from the answer, never filled in here. */
+function feaProvenance(R, mat) {
+  const m = mat || {}, mesh = (R && R.mesh) || {}, sol = (R && R.solver) || {}, fmt = (x) => (isFinite(x) ? (+x).toLocaleString('en-US') : x);
+  const parts = [];
+  if (R && R.solver_name) parts.push(String(R.solver_name));
+  else if (typeof (R && R.solver) === 'string') parts.push(R.solver);
+  else if (sol.ccx || sol.gmsh) parts.push(`CalculiX ${sol.ccx || '?'} · gmsh ${sol.gmsh || '?'}`);
+  if (mesh.element_type) parts.push(mesh.element_type);
+  if (mesh.elements != null) parts.push(`${fmt(mesh.elements)} ${L('elements', 'elemen')}`);
+  if (mesh.nodes != null) parts.push(`${fmt(mesh.nodes)} ${L('nodes', 'node')}`);
+  const eff = [m.E_mpa != null ? `E ${fmt(m.E_mpa)} MPa` : null, m.nu != null ? `ν ${m.nu}` : null,
+    m.yield_mpa != null ? `yield ${fmt(m.yield_mpa)} MPa` : null].filter(Boolean);
+  return { solver: parts.join(' · '), material: eff.join(' · '), name: m.name || null, source: m.source || null };
+}
 function feaMeshNow() {
   const p = state.part; if (!p) return null;
   if (p.gen) { const m = genRes && genRes.mesh; if (!m) return null; return { v: m.v, t: m.t, fg: m.fg || [] }; }
@@ -12460,7 +12496,11 @@ function feaFaceDesc(m, map, id) {
 }
 const feaFaceName = (d) => { const ax = ['X', 'Y', 'Z'], i = [0, 1, 2].reduce((b, k) => Math.abs(d.n[k]) > Math.abs(d.n[b]) ? k : b, 0);
   return d.planar ? L(`flat face ${d.n[i] > 0 ? '+' : '−'}${ax[i]} · ${f(d.area / 100, 1)} cm²`, `muka datar ${d.n[i] > 0 ? '+' : '−'}${ax[i]} · ${f(d.area / 100, 1)} cm²`) : L(`curved face · ${f(d.area / 100, 1)} cm²`, `muka lengkung · ${f(d.area / 100, 1)} cm²`); };
-function feaSetup(p) { if (!p.fea) p.fea = { supports: [], loads: [], mesh: 'coarse', sf: 2, key: feaKey(p) }; return p.fea; } let feaLost = null; /* {supports,loads} face picks cleared after the part changed, until the user picks again or resets */ function feaLostText() { if (!feaLost || (!feaLost.supports && !feaLost.loads)) return null; const s = feaLost.supports, l = feaLost.loads; return L(`The part changed: ${s} support${s === 1 ? '' : 's'} and ${l} load${l === 1 ? '' : 's'} were lost — pick again.`, `Part berubah: ${s} tumpuan dan ${l} beban hilang — pilih lagi.`); } function feaMatLine(p) { const e = MAT_E[p.material], na = L('not available', 'tidak tersedia'); return L(`Material E = ${e ? e[0].toLocaleString('en-US') + ' MPa' : na} · ν = ${na} · yield = ${na}${e ? ' · source: ' + e[1] : ''}`, `Material E = ${e ? e[0].toLocaleString('en-US') + ' MPa' : na} · ν = ${na} · luluh = ${na}${e ? ' · sumber: ' + e[1] : ''}`); } function feaLostGuard() { feaShowSetup(); const lost = feaLostText(); if (lost) return lost; /* keep feaLost so the panel warnbox shows it until the user picks again or resets */ const p = state.part, s = feaSetup(p); if (s.key !== feaKey(p) && (s.supports.length || s.loads.length)) return L('A picked face is not connected to the current part — pick again before running.', 'Muka pilihan tidak terhubung ke part saat ini — pilih lagi sebelum menjalankan.'); return null; }
+function feaSetup(p) { if (!p.fea) p.fea = { supports: [], loads: [], mesh: 'coarse', sf: 2, key: feaKey(p) }; return p.fea; } /* face picks cleared after the part changed live with the part (p.fea.lost), so a notice from one part never shows on another */ function feaLostText(p) { const x = p && p.fea && p.fea.lost; if (!x || (!x.supports && !x.loads)) return null; const s = x.supports, l = x.loads; return L(`The part changed: ${s} support${s === 1 ? '' : 's'} and ${l} load${l === 1 ? '' : 's'} were lost — pick again.`, `Part berubah: ${s} tumpuan dan ${l} beban hilang — pilih lagi.`); } function feaMatLine(p) { const e = MAT_E[p.material], na = L('not available', 'tidak tersedia'); return L(`Material E = ${e ? e[0].toLocaleString('en-US') + ' MPa' : na} · ν = ${na} · yield = ${na}${e ? ' · source: ' + e[1] : ''}`, `Material E = ${e ? e[0].toLocaleString('en-US') + ' MPa' : na} · ν = ${na} · luluh = ${na}${e ? ' · sumber: ' + e[1] : ''}`); } function feaLostGuard() { feaShowSetup(); const p = state.part, s = feaSetup(p); const lost = feaLostText(p); if (lost) return lost; /* keep p.fea.lost so the panel warnbox shows it until the user picks again or resets */ if (s.key !== feaKey(p) && (s.supports.length || s.loads.length)) return L('A picked face is not connected to the current part — pick again before running.', 'Muka pilihan tidak terhubung ke part saat ini — pilih lagi sebelum menjalankan.');
+  /* a pick whose face gives nothing back (an empty point list, hence a box of Infinity that JSON turns into null) is lost too: it is named and cleared here instead of being sent to the server as null */
+  const map = (feaMesh && feaMesh.map) || feaTriFace(feaMesh), deadS = s.supports.filter((x) => !feaWhere(feaMesh, map, x.face)).length, deadL = s.loads.filter((x) => !feaWhere(feaMesh, map, x.face)).length;
+  if (deadS || deadL) { s.supports = s.supports.filter((x) => feaWhere(feaMesh, map, x.face)); s.loads = s.loads.filter((x) => feaWhere(feaMesh, map, x.face)); s.lost = { supports: deadS, loads: deadL }; savePart(); feaShowSetup(); return feaLostText(p); }
+  return null; }
 function feaShowSetup() {
   const p = state.part; if (!p) return; feaMesh = feaMeshNow(); if (!feaMesh) return;
   const s = feaSetup(p), map = feaTriFace(feaMesh), tri = (ids) => { const out = []; for (let i = 0; i < map.length; i++) if (ids.includes(map[i])) out.push(i); return out; };
@@ -12471,14 +12511,14 @@ function feaShowSetup() {
   if (lT.length) parts.push({ buf: meshToSTL(zUp(sub(lT))), kind: 'seal', name: L('Loads', 'Beban') });
   const cam = [viewer.yaw, viewer.pitch, viewer.dist, viewer.target]; viewer.setParts(parts); [viewer.yaw, viewer.pitch, viewer.dist, viewer.target] = cam; viewer.dirty = true;
   feaMesh.map = map;
-  /* after a change, find each picked face again by its normal and centre; picks that are not found are cleared and counted in feaLost */
+  /* after a change, find each picked face again by its normal and centre; picks that are not found are cleared and counted in p.fea.lost */
   if (s.key !== feaKey(p) && (s.supports.length || s.loads.length)) {
     const ids = [...new Set(Array.from(map))].filter((x) => x >= 0), descs = ids.map((id) => ({ id, d: feaFaceDesc(feaMesh, map, id) }));
     let bb = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]]; for (let i = 0; i < feaMesh.v.length; i += 3) for (let k = 0; k < 3; k++) { bb[0][k] = Math.min(bb[0][k], feaMesh.v[i + k]); bb[1][k] = Math.max(bb[1][k], feaMesh.v[i + k]); }
     const diag = Math.hypot(...[0, 1, 2].map((k) => bb[1][k] - bb[0][k]));
     const match = (d0) => { let best = null, bd = Infinity; for (const c of descs) { if (c.d.n[0] * d0.n[0] + c.d.n[1] * d0.n[1] + c.d.n[2] * d0.n[2] < 0.95) continue; const dist = Math.hypot(...[0, 1, 2].map((k) => c.d.c[k] - d0.c[k])); if (dist < bd) { bd = dist; best = c; } } return best && bd < 0.25 * diag ? best : null; };
     const all = [...s.supports, ...s.loads], found = all.map((x) => match(x.desc));
-    const ns = s.supports.length, lostS = s.supports.filter((x, i) => !found[i]).length, lostL = s.loads.filter((x, i) => !found[ns + i]).length; all.forEach((x, i) => { if (found[i]) { x.face = found[i].id; x.desc = found[i].d; } }); s.supports = s.supports.filter((x, i) => found[i]); s.loads = s.loads.filter((x, i) => found[ns + i]); if (lostS || lostL) feaLost = { supports: lostS, loads: lostL }; s.key = feaKey(p); savePart(); return feaShowSetup();
+    const ns = s.supports.length, lostS = s.supports.filter((x, i) => !found[i]).length, lostL = s.loads.filter((x, i) => !found[ns + i]).length; all.forEach((x, i) => { if (found[i]) { x.face = found[i].id; x.desc = found[i].d; } }); s.supports = s.supports.filter((x, i) => found[i]); s.loads = s.loads.filter((x, i) => found[ns + i]); if (lostS || lostL) s.lost = { supports: lostS, loads: lostL }; s.key = feaKey(p); savePart(); return feaShowSetup();
   }
 }
 /* clicking the model while a pick mode is on adds/removes that face */
@@ -12487,7 +12527,7 @@ $('#viewport').addEventListener('click', (e) => {
   const r = viewer.host.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top, ti = viewer.pickTri(0, px, py); if (ti < 0) return;
   const id = feaMesh.map[ti]; if (id < 0) return; const s = feaSetup(state.part), list = feaPick === 'support' ? s.supports : s.loads, at = list.findIndex((x) => x.face === id);
   if (at >= 0) list.splice(at, 1); else { const d = feaFaceDesc(feaMesh, feaMesh.map, id); list.push(feaPick === 'support' ? { face: id, desc: d } : { face: id, desc: d, fx: '', fy: '', fz: '' }); }
-  s.key = feaKey(state.part); feaRun = null; feaLost = null; savePart(); feaShowSetup(); renderCad(); });
+  s.key = feaKey(state.part); feaRun = null; s.lost = null; savePart(); feaShowSetup(); renderCad(); });
 Viewer.prototype.pickTri = function (pi, px, py) {
   const p = this.parts && this.parts[pi]; if (!this._mvp || !p || !p.tris) return -1;
   const W = this.host.clientWidth, H = this.host.clientHeight, m = this._mvp, t = p.tris; let best = -1, bd = Infinity;
@@ -12510,6 +12550,7 @@ function feaWhere(mesh, map, id) {
   const desc = feaFaceDesc(mesh, map, id);
   if (!desc.planar && vert && pts.length) { const cx = (mn[0] + mx[0]) / 2, cy = (mn[1] + mx[1]) / 2, rs = pts.map((q) => Math.hypot(q[0] - cx, q[1] - cy)), r = rs.reduce((x, y) => x + y, 0) / rs.length;
     if (rs.every((x) => Math.abs(x - r) < Math.max(0.05 * r, 0.05))) return { cylinder: { center: [+cx.toFixed(4), +cy.toFixed(4), +mn[2].toFixed(4)], axis: 'z', radius: +r.toFixed(4), length: +(mx[2] - mn[2]).toFixed(4) } }; }
+  if (!pts.length) return null; /* no triangles on this face: nothing to send, and a box of Infinity is null in JSON */
   const e = 0.02; return { box: [mn.map((x) => +(x - e).toFixed(4)), mx.map((x) => +(x + e).toFixed(4))] };
 }
 /* request in the solver's v0.30 contract: kernel triangles + selectors; the face picked is sent as its box or cylinder */
@@ -12558,18 +12599,24 @@ async function feaSolve(p, mesh, s, onStage) {
   const sf = num(sm, ['min_safety_factor', 'min_sf']) ?? (ys ? ys / Math.max(p995 || vmax, 1e-9) : null);
   /* S8: principal stresses decide whether the part is in compression, and the extent along the load axis gives the
    * member length to offer the buckling check. Both come from the solver/mesh; nothing is guessed. */
-  return { res, surf, vm, dm, vmax, p995, dmax, sf, yield: ys, mass: num(sm, ['mass_kg']), mos: num(sm, ['margin_of_safety']), ...feaCompression(sm, s.loads, mesh.bounds) };
+  /* P0-A/P0-C of 12 Dec 2026, read here on 13 Dec: a result without the flag is an old result, and an old result was
+   * never checked against a second mesh, so it is screening. The reason travels with it for the panel. */
+  const screening = sm.screening != null ? !!sm.screening : (res.screening != null ? !!res.screening : true);
+  const screeningReason = sm.screening_reason || res.screening_reason || ((res.convergence || {}).reason) || null;
+  return { res, surf, vm, dm, vmax, p995, dmax, sf, yield: ys, mass: num(sm, ['mass_kg']), mos: num(sm, ['margin_of_safety']),
+    screening, screeningReason, engine: res.engine || null, ...feaCompression(sm, s.loads, mesh.bounds) };
 }
 function feaContour(out) {
   /* solver frame = part frame (Z up); the viewer is Y up */
   const P = Float32Array.from(out.surf.positions), D = out.surf.displacement ? Float32Array.from(out.surf.displacement) : null;
   const sw = (A) => { if (!A) return; for (let i = 0; i < A.length; i += 3) { const y = A[i + 1]; A[i + 1] = A[i + 2]; A[i + 2] = -y; } }; sw(P); sw(D);
-  viewer.setField({ positions: P, indices: Uint32Array.from(out.surf.indices), displacement: D }); const hi = out.p995 || out.vmax || 1; viewer.setFieldScalar(out.vm, 0, hi, false); viewer.showField(true);
+  const lm = feaLegendModel(out);
+  viewer.setField({ positions: P, indices: Uint32Array.from(out.surf.indices), displacement: D }); viewer.setFieldScalar(out.vm, 0, lm.top, false); viewer.showField(true);
   const lg = $('#legend'); lg.hidden = false; lg.innerHTML = '';
-  const stops = Array.from({ length: 11 }, (_, i) => turboJS(i / 10)).reverse(), ticks = Array.from({ length: 6 }, (_, i) => hi - hi * i / 5);
-  lg.append(h('div', { class: 'lg-t' }, 'von Mises (MPa)'), h('div', { class: 'lg-b' }, h('div', { class: 'lg-bar', style: `background:linear-gradient(${stops.join(',')})` }), h('div', { class: 'lg-ticks' }, ticks.map((t, i) => h('span', null, (i === 0 && out.p995 ? '≥ ' : '') + f(t, 1))))));
+  const stops = Array.from({ length: 11 }, (_, i) => turboJS(i / 10)).reverse(), ticks = Array.from({ length: 6 }, (_, i) => lm.top - lm.top * i / 5);
+  lg.append(h('div', { class: 'lg-t' }, 'von Mises (MPa)'), h('div', { class: 'lg-b' }, h('div', { class: 'lg-bar', style: `background:linear-gradient(${stops.join(',')})` }), h('div', { class: 'lg-ticks' }, ticks.map((t, i) => h('span', null, (i === 0 && lm.percentile ? lm.prefix : '') + f(t, 1))))));
   /* append(null) would print the word "null" under the bar, so the optional note is appended only when it exists */
-  if (out.p995) lg.append(h('div', { class: 'lg-s' }, L('Scale top = 99.5th percentile', 'Puncak skala = persentil 99,5')));
+  if (lm.percentile) lg.append(h('div', { class: 'lg-s' }, L('Scale top = 99.5th percentile', 'Puncak skala = persentil 99,5')));
 }
 function feaHideContour() { viewer.showField(false); const lg = $('#legend'); if (lg) lg.hidden = true; }
 async function feaGo() {
@@ -12582,6 +12629,7 @@ async function feaGo() {
     const secs = (performance.now() - feaRun.t0) / 1000;
     feaRun = { status: 'done', out, secs }; feaShow = true; feaContour(out);
     s.last = { sf: out.sf, p995: out.p995, vmax: out.vmax, dmax: out.dmax, df: +s.sf || 2, key: feaKey(p), label: out.res.label || 'screening',
+      screening: out.screening, screeningReason: out.screeningReason, engine: out.engine,
       at: Date.now(), secs, src: 'POST /part-check', loads: feaLoadKey(s) }; savePart(); }
   catch (e) { feaRun = { status: e.notReady ? 'notready' : 'error', err: e.message }; }
   renderCad();
@@ -12592,7 +12640,7 @@ function feaPanel() {
   const pickBtn = (k, lab) => h('button', { class: 'chip' + (feaPick === k ? ' primary' : ''), onclick: () => { feaPick = feaPick === k ? null : k; feaHideContour(); feaShow = false; if (!feaMesh) feaShowSetup(); renderCad(); } }, lab);
   pr.append(h('h2', null, h('span', null, L('Static stress (FEA)', 'Tegangan statik (FEA)')), h('span', { class: 'phd' }, h('small', null, L('solver', 'solver')))),
     h('p', { class: 'hint' }, L('Click faces on the model. Blue = fixed support, orange = load. Every load needs a force you type; nothing is assumed.', 'Klik muka di model. Biru = tumpuan tetap, oranye = beban. Setiap beban butuh gaya yang kamu ketik; tidak ada yang diasumsikan.')),
-    ...(feaLostText() ? [h('div', { class: 'warnbox' }, feaLostText())] : stale ? [h('div', { class: 'warnbox' }, L('The part changed and some picked faces could not be found again. Check them.', 'Part berubah dan sebagian muka yang dipilih tidak ditemukan lagi. Cek ulang.'))] : []), h('p', { class: 'hint' }, feaMatLine(p)), h('div', { class: 'gen-var' }, h('button', { class: 'chip', onclick: () => { s.supports = []; s.loads = []; s.key = feaKey(p); feaLost = null; feaPick = null; feaRun = null; savePart(); feaShowSetup(); renderCad(); } }, L('Reset FEA setup', 'Reset setup FEA'))),
+    ...(feaLostText(p) ? [h('div', { class: 'warnbox' }, feaLostText(p))] : stale ? [h('div', { class: 'warnbox' }, L('The part changed and some picked faces could not be found again. Check them.', 'Part berubah dan sebagian muka yang dipilih tidak ditemukan lagi. Cek ulang.'))] : []), h('p', { class: 'hint' }, feaMatLine(p)), h('div', { class: 'gen-var' }, h('button', { class: 'chip', onclick: () => { s.supports = []; s.loads = []; s.key = feaKey(p); s.lost = null; feaPick = null; feaRun = null; savePart(); feaShowSetup(); renderCad(); } }, L('Reset FEA setup', 'Reset setup FEA'))),
     h('h3', { class: 'gen-h' }, L('Supports', 'Tumpuan')), h('div', { class: 'gen-var' }, pickBtn('support', feaPick === 'support' ? L('Picking supports — click faces', 'Memilih tumpuan — klik muka') : L('Pick support faces', 'Pilih muka tumpuan'))),
     h('ul', { class: 'gen-checks' }, s.supports.map((x, i) => h('li', null, h('span', { class: 'cdot', style: 'background:#3f80f2', 'aria-hidden': 'true' }), h('div', null, h('b', null, `S${i + 1} · ${L('fixed', 'tetap')}`), h('span', null, feaFaceName(x.desc)))))),
     h('h3', { class: 'gen-h' }, L('Loads', 'Beban')), h('div', { class: 'gen-var' }, pickBtn('load', feaPick === 'load' ? L('Picking loads — click faces', 'Memilih beban — klik muka') : L('Pick load faces', 'Pilih muka beban'))),
@@ -12610,11 +12658,15 @@ function feaPanel() {
     if (r.status === 'running') pr.append(para(L('Solving: ', 'Menghitung: ') + (r.stage || ''), 'm'));
     else if (r.status === 'notready') pr.append(h('div', { class: 'warnbox' }, L('The solver does not have part FEA yet (POST /part-check). The setup is saved with the part and will run as soon as the solver ships it.', 'Solver belum punya FEA part (POST /part-check). Setup tersimpan bersama part dan akan jalan begitu solver merilisnya.')));
     else if (r.status === 'error') pr.append(h('div', { class: 'warnbox bad' }, L('FEA failed: ', 'FEA gagal: ') + r.err));
-    else { const o = r.out, R = o.res, ok = o.sf != null && o.sf >= (+s.sf || 2), cv = R.mesh_convergence || R.convergence, vol = R.volume || {}, mat = R.material || {};
+    else { const o = r.out, R = o.res, ss = feaScreenState({ sf: o.sf, df: +s.sf || 2, screening: o.screening }), ok = ss.key === 'pass', cv = R.mesh_convergence || R.convergence, vol = R.volume || {}, mat = R.material || {}, prov = feaProvenance(R, mat);
       const chk = Array.isArray(R.checks) ? R.checks : R.checks && typeof R.checks === 'object' ? Object.entries(R.checks).map(([k, v]) => (typeof v === 'object' ? { name: k, ...v } : { name: k, ok: !!v })) : [];
       const li = (st, b, sub) => h('li', null, h('span', { class: 'cdot ' + st, 'aria-hidden': 'true' }), h('div', null, h('b', null, b), sub ? h('span', null, sub) : null));
       pr.append(h('ul', { class: 'gen-checks' },
-        li(o.sf == null ? 'warn' : ok ? 'ok' : 'bad', L('Safety factor', 'Safety factor') + ` ${o.sf != null ? f(o.sf, 2) : '—'}`, R.criterion && R.criterion.label ? `${R.criterion.label} · ${R.criterion.strength_symbol || ''} ${f(R.strength_MPa ?? o.yield, 0)} MPa${mat.name ? ` · ${mat.name}` : ''} · design factor ${s.sf}` : L(`design factor ${s.sf}${o.yield ? ` · yield ${f(o.yield, 0)} MPa` : ''}${mat.name ? ` · ${mat.name}` : ''}`, `design factor ${s.sf}${o.yield ? ` · luluh ${f(o.yield, 0)} MPa` : ''}${mat.name ? ` · ${mat.name}` : ''}`)),
+        li(o.sf == null ? 'warn' : ss.dot, L('Safety factor', 'Safety factor') + ` ${o.sf != null ? f(o.sf, 2) : '—'}`
+          + (ss.screening ? L(' · SCREENING — not converged, not a decision number', ' · SCREENING — belum konvergen, bukan angka keputusan') : ''),
+          [R.criterion && R.criterion.label ? `${R.criterion.label} · ${R.criterion.strength_symbol || ''} ${f(R.strength_MPa ?? o.yield, 0)} MPa${mat.name ? ` · ${mat.name}` : ''}` : L(`design factor ${s.sf}${o.yield ? ` · yield ${f(o.yield, 0)} MPa` : ''}${mat.name ? ` · ${mat.name}` : ''}`, `design factor ${s.sf}${o.yield ? ` · luluh ${f(o.yield, 0)} MPa` : ''}${mat.name ? ` · ${mat.name}` : ''}`),
+            L(`design factor ${s.sf}`, `design factor ${s.sf}`), ss.screening && o.screeningReason ? L(`reason: ${o.screeningReason}`, `alasan: ${o.screeningReason}`) : null].filter(Boolean).join(' · ')),
+        prov.solver || prov.material ? li('ok', L('Solved with', 'Dihitung dengan'), [prov.solver, prov.material, prov.name ? L(`material ${prov.name}`, `material ${prov.name}`) : null, prov.source ? L(`source: ${prov.source}`, `sumber: ${prov.source}`) : null].filter(Boolean).join(' · ')) : null,
         li('ok', `von Mises ${o.p995 != null ? `p99.5 ${f(o.p995, 1)} · ` : ''}max ${f(o.vmax, 1)} MPa`, o.p995 != null && o.vmax > 1.3 * o.p995 ? L('The max is a local peak (sharp corner or support) and depends on the mesh; p99.5 is the steadier value.', 'Nilai maks adalah puncak lokal (sudut tajam atau tumpuan) dan bergantung mesh; p99,5 lebih stabil.') : null),
         li(+s.defl > 0 && o.dmax > +s.defl ? 'bad' : 'ok', L(`Displacement max ${f(o.dmax, 3)} mm`, `Defleksi maks ${f(o.dmax, 3)} mm`), +s.defl > 0 ? L(`limit ${s.defl} mm`, `batas ${s.defl} mm`) : null),
         o.mass != null ? li('ok', L(`Mass ${f(o.mass * 1000, 1)} g`, `Massa ${f(o.mass * 1000, 1)} g`), null) : null,
@@ -14025,7 +14077,7 @@ function jobDfmBadge(c) {
   const dfmEn = dfmNames(0);
   const dfmId = dfmNames(1);
   return h('span', { class: 'jv-badge' + (d.failed ? ' bad' : '') },
-    d.failed ? L(`DFM: ${d.failed} fail${dfmEn ? ` (${dfmEn})` : ''}`, `DFM: ${d.failed} gagal${dfmId ? ` (${dfmId})` : ''}`) : L(`DFM: ${n} checks${dfmEn ? ` (${dfmEn})` : ''}`, `DFM: ${n} cek${dfmId ? ` (${dfmId})` : ''}`));
+    d.failed ? L(`DFM: ${d.failed} ${d.failed === 1 ? 'fail' : 'fails'}${dfmEn ? ` (${dfmEn})` : ''}`, `DFM: ${d.failed} gagal${dfmId ? ` (${dfmId})` : ''}`) : L(`DFM: ${n} ${n === 1 ? 'check' : 'checks'}${dfmEn ? ` (${dfmEn})` : ''}`, `DFM: ${n} cek${dfmId ? ` (${dfmId})` : ''}`));
 }
 /** the design basis of stages 1-4: the labelled numbers, the references and the process limits every variant was
  * written from. Read from the job result, never recomputed here. */

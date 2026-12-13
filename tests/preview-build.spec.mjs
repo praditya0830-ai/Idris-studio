@@ -197,7 +197,7 @@ async function openStudio(page) {
     const t = await page.$eval('.jv-row:nth-child(2)', (n) => n.innerText.replace(/\s+/g, ' ').trim());
     ok(/built: features/.test(t), t);
     ok(/\d+(\.\d+)? g · kernel/.test(t), 'no kernel mass: ' + t);
-    ok(/DFM: 1 checks/.test(t), 'no DFM badge: ' + t);
+    ok(/DFM: 1 check(?!s)/.test(t), 'no DFM badge: ' + t);
     ok(!/Preview — not built/.test(t), 'a built variant must not still say Preview: ' + t);
   });
   await check('the choice was recorded', () => eq((state.chooses[0] || {}).variant, 2, 'choose body'));
