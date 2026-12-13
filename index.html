@@ -7725,7 +7725,31 @@ async function buildPart(pArg) {
         const dist = +q.dist; if (!dist) throw new Error(L('Distance cannot be 0.', 'Jarak tidak boleh 0.'));
         let t = profile(sketch.s).sketchOnPlane(...plArg(sketch.s.plane, sketch.at)).extrude(q.both === 'both' ? Math.abs(dist) : dist);
         if (q.both === 'both') t = t.translate(sketch.s.plane === 'XY' ? [0, 0, -Math.abs(dist) / 2] : sketch.s.plane === 'XZ' ? [0, Math.abs(dist) / 2, 0] : [-Math.abs(dist) / 2, 0, 0]);
-        apply(t, q.op); sketch.used = true; sketch = null;
+        if ((q.op || 'add') === 'cut' && body) {
+          /* F2 of 13 Dec 2026: a cut drawn on a plane at an angle can run away from the body. The Muse test cut a
+             Ø100 circle on a 45° plane 700 mm into a plate, the mass did not move and nothing was said. The kernel is
+             now asked both ways: the other direction is tried, and if neither removes material the step fails and says
+             why, so a cut that does nothing can never look like a cut that worked. */
+          const was = R.measureVolume(body), keep = body.clone();
+          apply(t, 'cut');
+          if (Math.abs(R.measureVolume(body) - was) < 1e-6) {
+            let back = null, t2 = null;
+            try {
+              t2 = profile(sketch.s).sketchOnPlane(...plArg(sketch.s.plane, sketch.at)).extrude(-Math.abs(dist));
+              back = keep.clone().cut(t2.clone());
+            } catch (e) { back = null; }
+            if (back && Math.abs(R.measureVolume(back) - was) > 1e-6) {
+              body = back; lastTool = t2; lastOp = 'cut';
+              ft.note = L(`The cut ran the other way: on this angled plane the sketch's own normal points away from the body, so the ${f(Math.abs(dist), 1)} mm cut was taken from the other side and removed ${f(was - R.measureVolume(body), 1)} mm³.`,
+                `Potongan berjalan ke arah sebaliknya: di bidang miring ini normal sketch menghadap menjauh dari body, jadi potongan ${f(Math.abs(dist), 1)} mm diambil dari sisi lain dan membuang ${f(was - R.measureVolume(body), 1)} mm³.`);
+            } else {
+              body = keep; lastTool = t; lastOp = 'cut';
+              throw new Error(L(`The cut removed nothing: the sketch on ${sketch.s.plane} does not reach the body. Move the sketch onto the part, or give the distance the other sign.`,
+                `Potongan tidak membuang apa pun: sketch di ${sketch.s.plane} tidak mengenai body. Pindahkan sketch ke atas part, atau beri jarak dengan tanda sebaliknya.`));
+            }
+          }
+        } else { apply(t, q.op); }
+        sketch.used = true; sketch = null;
       } else if (ft.type === 'hole') {
         if (!body) throw new Error(L('A hole needs a body: start with Shape.', 'Lubang butuh body: mulai dengan Shape.'));
         let dcl = null; if (q.type === 'clear') { dcl = await catClearance(q.M, q.series || 'medium').catch(() => null); if (dcl == null && +q.Dcat > 0 && q.DcatKey === `${q.M}/${q.series || 'medium'}`) dcl = +q.Dcat;
