@@ -8653,10 +8653,10 @@ function pform(type, p, onOk, okLabel, onCancel) {
   const draw = () => { box.innerHTML = '';
     FEAT[type].fields.forEach((x) => { if (x.show && !x.show(p)) return; if (x.first === false && !state.part.features.some((f) => f.type === 'shape' || f.type === 'push') && !partSel) return;
       const lab = h('label', null, h('span', null, L(x.en, x.id)));
-      if (x.t === 'num') lab.append(h('span', { class: 'pnum' }, h('input', { type: 'text', inputmode: 'decimal', value: p[x.k], step: x.step || 'any', 'data-k': x.k,
+      if (x.t === 'num') lab.append(h('span', { class: 'pnum' }, h('input', { type: 'text', inputmode: 'decimal', value: p[x.k], step: x.step || 'any', 'data-k': x.k, 'data-idris-field': x.k,
         title: L('A number, or a parameter name / expression (t, t*2, L-10)', 'Angka, atau nama parameter / ekspresi (t, t*2, L-10)'),
         oninput: (e) => { const v = e.target.value; p[x.k] = v === '' ? '' : (isFinite(+v) || !/[A-Za-z_]/.test(v) ? Number(v) : v); ghost(); } }), x.unit ? h('em', null, x.unit) : null));
-      else lab.append(h('select', { 'data-k': x.k, onchange: (e) => { p[x.k] = e.target.value; draw(); ghost(); } }, x.opts.map(([v, t]) => h('option', { value: v, selected: v === p[x.k] }, L(...t)))));
+      else lab.append(h('select', { 'data-k': x.k, 'data-idris-field': x.k, onchange: (e) => { p[x.k] = e.target.value; draw(); ghost(); } }, x.opts.map(([v, t]) => h('option', { value: v, selected: v === p[x.k] }, L(...t)))));
       box.append(lab); });
     box.append(h('div', { class: 'pact' }, h('span', { class: 'skp', id: 'skPrev', hidden: true }),
       h('button', { class: 'chip primary', disabled: partBusy, onclick: onOk }, okLabel), onCancel ? h('button', { class: 'chip', onclick: onCancel }, L('Cancel', 'Batal')) : null)); };
@@ -11019,7 +11019,7 @@ function showRibPop(t, btn) {
 }
 document.addEventListener('pointerdown', (e) => { const p = $('#ribpop'); if (p && !p.contains(e.target) && !e.target.closest('#xrib')) closeRibPop(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeRibPop(); closeLibrary(); } });
-function renderRibbon() {
+function ribActId(t) { const a = t && t.act; if (typeof a === 'string') return a; if (a && typeof a === 'object') { const q = a.p && (a.p.prof || a.p.kind || a.p.op); return (a.part || a.sk || 'tool') + (q ? ':' + q : ''); } return String((t && t.n) || 'tool').toLowerCase().replace(/[^a-z0-9]+/g, '-'); } function renderRibbon() {
   let rb = $('#xrib'); if (!rb) { rb = h('div', { class: 'xrib', id: 'xrib', role: 'toolbar', 'aria-label': L('CAD tools', 'Alat CAD') }); $('#cadbar').after(rb); }
   const sc = rb.querySelector('.xr-tools'), keep = sc ? sc.scrollLeft : 0; rb.innerHTML = '';
   const tabs = h('div', { class: 'xr-tabs', role: 'tablist' }, RIBBON.map(([k, en, id]) => h('button', { role: 'tab', class: k === ribTab ? 'on' : '', 'aria-selected': k === ribTab ? 'true' : 'false',
@@ -11027,7 +11027,7 @@ function renderRibbon() {
   const cur = RIBBON.find((r) => r[0] === ribTab), busy = typeof partBusy !== 'undefined' && partBusy;
   const tools = h('div', { class: 'xr-tools' }, cur[3].map(([g, list]) => h('div', { class: 'xr-g' + (g === 'IDRIS' ? ' idris' : '') },
     h('div', { class: 'xr-row' }, list.map((t) => { const run = ribRunnable(t), grey = ribGrey(t), why = grey ? ribWhy(t) : '', armed = typeof partArm !== 'undefined' && partArm && t.act && t.act.part === partArm.type && Object.entries(t.act.p || {}).every(([k, v]) => partArm.p[k] === v);
-      return h('button', { class: 'xr-t s-' + t.st + (run ? ' run' : '') + (grey ? ' na' : '') + (armed ? ' on' : '') + (t.ai ? ' ai' : ''), disabled: busy && t.st === 'on' && !!(t.act && t.act.part),
+      return h('button', { 'data-idris-action': ribActId(t), class: 'xr-t s-' + t.st + (run ? ' run' : '') + (grey ? ' na' : '') + (armed ? ' on' : '') + (t.ai ? ' ai' : ''), disabled: busy && t.st === 'on' && !!(t.act && t.act.part),
         'aria-disabled': grey ? 'true' : undefined,
         title: `${t.n}${why ? ' — ' + why : ''}${plannedToolTip(t.st, cur[0]) ? '\n' + plannedToolTip(t.st, cur[0]) : ''}\n${L(t.en, t.id)}`,
         'aria-label': `${t.n}, ${L(RIB_ST[t.st][0], RIB_ST[t.st][1])}${why ? ', ' + why : ''}`, onclick: (e) => ribClick(t, e.currentTarget) },
