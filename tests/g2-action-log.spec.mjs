@@ -27,9 +27,9 @@ await page.waitForTimeout(300);
 const newPart = page.locator('#tree').getByRole('button', { name: 'New part' }).first();
 if (!(await newPart.isVisible().catch(() => false))) { await page.locator('#cTree').click().catch(() => {}); await page.waitForTimeout(500); }
 await newPart.click({ timeout: 20000 });
-await page.waitForSelector('#cadProps.pform', { timeout: 20000 });
+await page.waitForSelector('#cadProps .pform', { timeout: 20000 });
 await page.getByRole('button', { name: /Add|Build/ }).first().click({ timeout: 20000 });
-await page.waitForSelector('#cadLeft.pfn', { timeout: 120000 });
+await page.waitForSelector('#cadLeft .pfn', { timeout: 120000 });
 await page.waitForTimeout(800);
 
 await tab('Manage');
