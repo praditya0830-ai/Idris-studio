@@ -11019,7 +11019,7 @@ function showRibPop(t, btn) {
 }
 document.addEventListener('pointerdown', (e) => { const p = $('#ribpop'); if (p && !p.contains(e.target) && !e.target.closest('#xrib')) closeRibPop(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeRibPop(); closeLibrary(); } });
-function ribActId(t) { const a = t && t.act; if (typeof a === 'string') return a; if (a && typeof a === 'object') { const q = a.p && (a.p.prof || a.p.kind || a.p.op); return (a.part || a.sk || 'tool') + (q ? ':' + q : ''); } return String((t && t.n) || 'tool').toLowerCase().replace(/[^a-z0-9]+/g, '-'); } function renderRibbon() {
+function ribActId(t) { const a = t && t.act; if (typeof a === 'string') return a; if (a && typeof a === 'object') { const q = a.p && (a.p.prof || a.p.kind || a.p.op || a.p.mode); return (a.part || a.sk || 'tool') + (q ? ':' + q : ''); } return String((t && t.n) || 'tool').toLowerCase().replace(/[^a-z0-9]+/g, '-'); } function renderRibbon() {
   let rb = $('#xrib'); if (!rb) { rb = h('div', { class: 'xrib', id: 'xrib', role: 'toolbar', 'aria-label': L('CAD tools', 'Alat CAD') }); $('#cadbar').after(rb); }
   const sc = rb.querySelector('.xr-tools'), keep = sc ? sc.scrollLeft : 0; rb.innerHTML = '';
   const tabs = h('div', { class: 'xr-tabs', role: 'tablist' }, RIBBON.map(([k, en, id]) => h('button', { role: 'tab', class: k === ribTab ? 'on' : '', 'aria-selected': k === ribTab ? 'true' : 'false',
