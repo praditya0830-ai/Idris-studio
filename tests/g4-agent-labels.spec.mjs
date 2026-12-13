@@ -25,8 +25,8 @@ await page.evaluate(() => localStorage.clear());
 await page.reload({ waitUntil: 'domcontentloaded' });
 await page.waitForFunction(() => window.__idris && window.__idris.actionLog, null, { timeout: 60000 });
 await page.waitForTimeout(1500);
-const ws = page.locator('#openWs');
-if (await ws.count()) { await ws.first().click(); await page.waitForTimeout(1500); }
+const homeGo = page.locator('#homeGo');
+if (await homeGo.count()) { await homeGo.first().click(); await page.waitForTimeout(1500); }
 
 const lib = page.locator('#lpTabLib'); if (await lib.count()) { await lib.first().click(); await page.waitForTimeout(1000); } await tab('Features');
 console.log('  actions:', await page.evaluate(() => [...document.querySelectorAll('[data-idris-action]')].map((e) => e.getAttribute('data-idris-action')).join(',')));
