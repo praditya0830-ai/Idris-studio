@@ -11,8 +11,8 @@ const errors = []; page.on('pageerror', (e) => errors.push('pageerror: ' + e.mes
 const results = [];
 const check = (name, fn) => { try { fn(); results.push([true, name]); console.log('  ok ' + name); } catch (e) { results.push([false, name, e]); console.log('  FAIL ' + name + '\n       ' + (e && e.message)); } };
 const ok = (cond, what) => { if (!cond) throw new Error(what); };
-const tab = async (name) => { await page.evaluate((n) => { const b = [...document.querySelectorAll('.rtab')].find((x) => x.textContent.trim() === n); if (b) b.click(); }, name); await page.waitForTimeout(400); };
-const tool = async (name) => { await page.evaluate((n) => { const b = [...document.querySelectorAll('.rtool')].find((x) => x.textContent.replace(/\s+/g, ' ').trim() === n); if (b) b.click(); }, name); await page.waitForTimeout(400); };
+const tab = async (name) => { await page.evaluate((n) => { const b = [...document.querySelectorAll('#xrib .xr-tabs button')].find((x) => x.textContent.trim() === n); if (b) b.click(); }, name); await page.waitForTimeout(400); };
+const tool = async (name) => { await page.evaluate((n) => { const b = [...document.querySelectorAll('#xrib .xr-t')].find((x) => x.textContent.replace(/\s+/g, ' ').trim() === n); if (b) b.click(); }, name); await page.waitForTimeout(400); };
 
 await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
 await page.waitForFunction(() => !!window.__idris, null, { timeout: 60000 });
