@@ -2299,7 +2299,8 @@ const panelPrefs = (() => { try { return JSON.parse(localStorage.getItem(PANELS_
 const savePanels = () => { try { localStorage.setItem(PANELS_KEY, JSON.stringify(panelPrefs)); } catch (e) { /* in-memory only */ } };
 const wideTree = () => !matchMedia('(max-width:700px)').matches;
 const resizeSoon = () => setTimeout(() => { if (typeof viewer !== 'undefined') viewer.resize(); }, 220);
-/* G3 executor mode (display only): ?mode=executor keeps the AI panel and Work loop popup from opening themselves. */ const EXECUTOR_MODE = qs.get('mode') === 'executor'; if (EXECUTOR_MODE) document.body.classList.add('executor'); function setChat(on) {
+/* G3 executor mode (display only): ?mode=executor keeps the AI panel and Work loop popup from opening themselves. */ const EXECUTOR_MODE = qs.get('mode') === 'executor'; if (EXECUTOR_MODE) document.body.classList.add('executor'); function setChat(on, user) {
+  if (EXECUTOR_MODE && on && !user) return;   /* G3: in executor mode only a click that asks for the chat opens it */
   if (!narrow()) { document.body.classList.toggle('hide-chat', !on); panelPrefs.chat = !!on; savePanels(); $('#cAi').classList.toggle('on', on); if (on) $('#edgeChat').classList.remove('unread'); resizeSoon(); return; }
   document.body.classList.toggle('chat-open', on); $('#cAi').classList.toggle('on', on); if (on && !wideTree()) setTree(false);   // only the phone tree is a flyout
 }
@@ -2310,12 +2311,12 @@ function setTree(on) {
 const chatShown = () => (narrow() ? document.body.classList.contains('chat-open') : !document.body.classList.contains('hide-chat'));
 const treeShown = () => (wideTree() ? !document.body.classList.contains('hide-tree') : document.body.classList.contains('tree-open'));
 const openChatIfNarrow = () => { if (!EXECUTOR_MODE && narrow()) setChat(true); };
-$('#cAi').onclick = () => setChat(!chatShown());
-$('#fab').onclick = () => setChat(true);
+$('#cAi').onclick = () => setChat(!chatShown(), true);
+$('#fab').onclick = () => setChat(true, true);
 $('#chatClose').onclick = () => setChat(false);
 $('#cTree').onclick = () => setTree(!treeShown());
 $('#edgeTree').onclick = () => setTree(true);
-$('#edgeChat').onclick = () => setChat(true);
+$('#edgeChat').onclick = () => setChat(true, true);
 $('#treeClose').onclick = () => setTree(false);
 $('#scrim').onclick = () => setTree(false);
 if (!EXECUTOR_MODE && narrow()) setChat(true); else setChat(!EXECUTOR_MODE && panelPrefs.chat !== false);
@@ -5849,7 +5850,7 @@ function renderSelBar() {
     act(L('Isolate', 'Isolasi'), () => viewer.parts.forEach((q, k) => viewer.setVisible(k, k === i)), L('Show only this part', 'Tampilkan part ini saja')),
     act(L('Hide', 'Sembunyikan'), () => { viewer.setVisible(i, false); state.hiPart = -1; viewer.setHighlight(-1); }),
     anyHidden ? act(L('Show all', 'Tampilkan semua'), () => viewer.parts.forEach((q, k) => viewer.setVisible(k, true))) : null,
-    h('button', { class: 'ai', onclick: () => { if (document.body.classList.contains('hide-chat') || narrow()) setChat(true); const inp = $('#inp'); inp.value = L(`About the ${p.name}: `, `Tentang ${p.name}: `); inp.focus(); } }, L('Ask IDRIS', 'Tanya IDRIS')),
+    h('button', { class: 'ai', onclick: () => { if (document.body.classList.contains('hide-chat') || narrow()) setChat(true, true); const inp = $('#inp'); inp.value = L(`About the ${p.name}: `, `Tentang ${p.name}: `); inp.focus(); } }, L('Ask IDRIS', 'Tanya IDRIS')),
     h('button', { class: 'x', 'aria-label': L('Clear selection', 'Batalkan pilihan'), onclick: () => { state.hiPart = -1; viewer.setHighlight(-1); renderTree(); } }, '✕'));
   $('#viewport').append(bar);
 }
@@ -5861,7 +5862,7 @@ function paletteItems() {
   if (pk) { const i = state.hiPart, kw = 'selected part ' + pk.name + ' ' + pk.kind;
     out.push(it(L(`Isolate ${pk.name}`, `Isolasi ${pk.name}`), L('show only the selected part', 'tampilkan part terpilih saja'), () => { viewer.parts.forEach((q, k) => viewer.setVisible(k, k === i)); renderCad(); }, true, kw + ' isolate isolasi'));
     out.push(it(L(`Hide ${pk.name}`, `Sembunyikan ${pk.name}`), '', () => { viewer.setVisible(i, false); state.hiPart = -1; viewer.setHighlight(-1); renderTree(); }, true, kw + ' hide sembunyikan'));
-    out.push(it(L(`Ask IDRIS about ${pk.name}`, `Tanya IDRIS tentang ${pk.name}`), L('opens the chat with the part named', 'membuka chat dengan nama part terisi'), () => { if (document.body.classList.contains('hide-chat') || narrow()) setChat(true); const inp = $('#inp'); inp.value = L(`About the ${pk.name}: `, `Tentang ${pk.name}: `); inp.focus(); }, true, kw + ' ask tanya'));
+    out.push(it(L(`Ask IDRIS about ${pk.name}`, `Tanya IDRIS tentang ${pk.name}`), L('opens the chat with the part named', 'membuka chat dengan nama part terisi'), () => { if (document.body.classList.contains('hide-chat') || narrow()) setChat(true, true); const inp = $('#inp'); inp.value = L(`About the ${pk.name}: `, `Tentang ${pk.name}: `); inp.focus(); }, true, kw + ' ask tanya'));
     out.forEach((x) => { x.sel = true; }); }
   state.variants.forEach((x, i) => out.push(it(L(`Open ${x.name}`, `Buka ${x.name}`), (x.tag || '') + (x.mass_kg && isFinite(x.mass_kg.total) ? ` · ${f(x.mass_kg.total, 2)} kg` : ''), () => selectVariant(i), true, 'variant varian open buka ' + vLetter(x))));
   const le = lastEdit();
@@ -5913,7 +5914,7 @@ function renderPalette() {
   if (q && !grp) { const gs = goalOf(q); gs.forEach(([g, t]) => { const acts = goalActions(g); if (!acts.length) return;
       box.append(h('div', { class: 'cp-h' }, L(`For your goal · ${t[0]}`, `Untuk tujuanmu · ${t[1]}`))); acts.forEach((a) => box.append(row('', a.t, a.sub, a.run, a.ok))); }); }
   const askText = cmd.value.trim();
-  if (q) box.append(row('ask', L(`Ask IDRIS: “${askText}”`, `Tanya IDRIS: “${askText}”`), L('IDRIS answers in the chat, with solver numbers', 'IDRIS menjawab di chat, dengan angka dari solver'), () => { if (document.body.classList.contains('hide-chat') || narrow()) setChat(true); handleText(askText); }, true));
+  if (q) box.append(row('ask', L(`Ask IDRIS: “${askText}”`, `Tanya IDRIS: “${askText}”`), L('IDRIS answers in the chat, with solver numbers', 'IDRIS menjawab di chat, dengan angka dari solver'), () => { if (document.body.classList.contains('hide-chat') || narrow()) setChat(true, true); handleText(askText); }, true));
   if (plan.length) { box.append(h('div', { class: 'cp-h' }, L('Part tools · OpenCascade in this browser', 'Alat part · OpenCascade di browser ini')));
     plan.forEach(([k, t, sub]) => box.append(row('', t, sub, () => partTool(k), !partBusy, { kw: 'tool ' + k, t }))); }
   if (q && !grp) { const cat = RIB_ALL.filter((t) => hit(t.n + ' ' + t.aka + ' ' + t.tabEn + ' ' + L(t.en, t.id))).slice(0, 10);
@@ -5959,7 +5960,7 @@ $('#cadCmd').addEventListener('keydown', (e) => {
   if (e.key !== 'Enter') return; e.preventDefault(); const t = e.target.value.trim();
   if ($('#cpal') && palRun()) { e.target.value = ''; return; }
   if (!t) return; e.target.value = ''; closePalette();
-  if (document.body.classList.contains('hide-chat') || narrow()) setChat(true); handleText(t); });
+  if (document.body.classList.contains('hide-chat') || narrow()) setChat(true, true); handleText(t); });
 document.addEventListener('pointerdown', (e) => { const b = $('#cpal'); if (b && !b.contains(e.target) && e.target !== $('#cadCmd') && !e.target.closest('#crail')) closePalette(); });
 /* select first: click a part in the CAD layout to pick it (click again or on empty space to clear) */
 $('#cv').addEventListener('pointerup', (e) => {
@@ -11008,7 +11009,7 @@ function showRibPop(t, btn) {
     t.why ? h('p', { class: 'rp-why', id: 'ribWhy' }, t.why) : null,
     h('div', { class: 'rp-act' },
       t.alt ? h('button', { class: 'chip primary', onclick: () => { closeRibPop(); if (t.alt[2]) ribAct(t.alt[2]); else { const i = document.querySelector('#cadProps input'); if (i) i.focus(); } } }, L(t.alt[0], t.alt[1])) : null,
-      h('button', { class: 'chip', onclick: () => { closeRibPop(); if (document.body.classList.contains('hide-chat') || narrow()) setChat(true); const inp = $('#inp'); inp.value = L(`I need ${t.n}: `, `Aku butuh ${t.n}: `); inp.focus(); } }, L('Ask IDRIS', 'Tanya IDRIS'))));
+      h('button', { class: 'chip', onclick: () => { closeRibPop(); if (document.body.classList.contains('hide-chat') || narrow()) setChat(true, true); const inp = $('#inp'); inp.value = L(`I need ${t.n}: `, `Aku butuh ${t.n}: `); inp.focus(); } }, L('Ask IDRIS', 'Tanya IDRIS'))));
   app.append(pop);
   /* S5: the solver's own words for why this tool is not built yet */
   if (SOLVER_PLANNED[t.ic]) pop.insertBefore(plannedReasonBox(SOLVER_PLANNED[t.ic]), pop.querySelector('.rp-act'));
@@ -11069,9 +11070,9 @@ function openLibrary() {
       h('h3', null, L('Parts · editable feature tree', 'Part · pohon fitur bisa diubah')),
       h('div', { class: 'lib-g' }, LIB_PARTS.map(([en, id, sub], i) => card(L(en, id), sub, 'OpenCascade', () => openLibraryPart(i)))),
       h('h3', null, L('Generated from parameters · ask for your sizes', 'Generate dari parameter · menanyakan ukuranmu')),
-      h('div', { class: 'lib-g' }, Object.entries(GEN_RECIPES).map(([k, r]) => card(L(r.en, r.id), L(GEN_KIND[r.kind][2], GEN_KIND[r.kind][3]).split('.')[0], L(GEN_KIND[r.kind][0], GEN_KIND[r.kind][1]), () => { closeLibrary(); goWorkspace(() => { if (narrow()) setChat(true); addUser(L(r.en, r.id)); genAsk(k, {}); }); }))),
+      h('div', { class: 'lib-g' }, Object.entries(GEN_RECIPES).map(([k, r]) => card(L(r.en, r.id), L(GEN_KIND[r.kind][2], GEN_KIND[r.kind][3]).split('.')[0], L(GEN_KIND[r.kind][0], GEN_KIND[r.kind][1]), () => { closeLibrary(); goWorkspace(() => { if (narrow()) setChat(true, true); addUser(L(r.en, r.id)); genAsk(k, {}); }); }))),
       h('h3', null, L('Gearbox demos · solver', 'Demo gearbox · solver')),
-      h('div', { class: 'lib-g' }, STARTERS.map(([t, sub, txt]) => card(t, sub, L('solver · variants and checks', 'solver · varian dan cek'), () => { closeLibrary(); goWorkspace(() => { if (narrow()) setChat(true); handleText(txt); }); })))));
+      h('div', { class: 'lib-g' }, STARTERS.map(([t, sub, txt]) => card(t, sub, L('solver · variants and checks', 'solver · varian dan cek'), () => { closeLibrary(); goWorkspace(() => { if (narrow()) setChat(true, true); handleText(txt); }); })))));
   document.body.append(d); const b = d.querySelector('.lib-c'); if (b) b.focus();
 }
 /* Library in the design tree (empty design) */
@@ -19513,7 +19514,7 @@ function sayToast(text, bad) {
   const vp = $('#viewport') || document.body; let t = $('#sayToast');
   if (!t) { t = h('div', { id: 'sayToast', role: 'status', 'aria-live': 'polite' }); vp.append(t); }
   t.className = bad ? 'bad' : ''; t.innerHTML = '';
-  t.append(h('span', null, text), h('button', { class: 'linkbtn', onclick: () => { t.remove(); setChat(true); } }, L('Details', 'Detail')),
+  t.append(h('span', null, text), h('button', { class: 'linkbtn', onclick: () => { t.remove(); setChat(true, true); } }, L('Details', 'Detail')),
     h('button', { class: 'x', 'aria-label': L('Close', 'Tutup'), onclick: () => t.remove() }, '✕'));
   clearTimeout(sayToastT); sayToastT = setTimeout(() => { const x = $('#sayToast'); if (x) x.remove(); }, 9000);
 }

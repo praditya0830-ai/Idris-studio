@@ -29,9 +29,9 @@ await page.waitForTimeout(300);
 const newPart = page.locator('#tree').getByRole('button', { name: 'New part' }).first();
 if (!(await newPart.isVisible().catch(() => false))) { await page.locator('#cTree').click().catch(() => {}); await page.waitForTimeout(500); }
 await newPart.click({ timeout: 20000 });
-await page.waitForSelector('#cadProps.pform', { timeout: 5000 }).catch(async () => { await page.evaluate(() => { const b = [...document.querySelectorAll('#tree button')].find((x) => x.textContent.trim() === 'New part'); if (b) b.click(); }); await page.waitForSelector('#cadProps.pform', { timeout: 20000 }); });
+await page.waitForSelector('#cadProps .pform', { timeout: 5000 }).catch(async () => { await page.evaluate(() => { const b = [...document.querySelectorAll('#tree button')].find((x) => x.textContent.trim() === 'New part'); if (b) b.click(); }); await page.waitForSelector('#cadProps .pform', { timeout: 20000 }); });
 await page.getByRole('button', { name: /Add|Build/ }).first().click({ timeout: 5000 }).catch(async () => { await page.evaluate(() => { const b = [...document.querySelectorAll('#cadProps button')].find((x) => /Add|Build/.test(x.textContent)); if (b) b.click(); }); });
-await page.waitForSelector('#cadLeft.pfn', { timeout: 120000 });
+await page.waitForSelector('#cadLeft .pfn', { timeout: 120000 });
 await page.waitForTimeout(800);
 
 const afterBuild = await page.evaluate(() => ({
@@ -40,6 +40,11 @@ const afterBuild = await page.evaluate(() => ({
 }));
 check('body still has executor class after build', () => ok(afterBuild.executor === true, 'executor class missing after build'));
 check('AI panel did not open itself during build (hide-chat still true)', () => ok(afterBuild.hideChat === true, 'hide-chat is ' + afterBuild.hideChat + ' after build'));
+/* a click that asks for the chat still opens it: executor mode only stops the panel opening by itself */
+await page.evaluate(() => document.querySelector('#cAi').click());
+await page.waitForTimeout(400);
+const afterClick = await page.evaluate(() => document.body.classList.contains('hide-chat'));
+check('a click on the AI button still opens the chat', () => ok(afterClick === false, 'hide-chat still true after the click'));
 check('no page error', () => ok(!errors.length, errors.join(' | ')));
 
 await browser.close();
