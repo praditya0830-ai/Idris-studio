@@ -7413,7 +7413,7 @@ function recipeForm(type, p, onOk, okLabel, onCancel) {
     }
     box.append(h('p', { class: 'hint' }, L('A server builder step: these are the fields its own schema takes. A field it does not take is an error, not a silent drop.',
       'Langkah builder server: ini kolom yang dibaca skemanya sendiri. Kolom yang tidak dikenal menjadi error, bukan dibuang diam-diam.')));
-    box.append(h('div', { class: 'pact' }, h('button', { class: 'chip primary', disabled: partBusy, onclick: onOk }, okLabel),
+    box.append(h('div', { class: 'pact' }, h('button', { class: 'chip primary', 'data-idris-action': 'form-ok', disabled: partBusy, onclick: onOk }, okLabel),
       onCancel ? h('button', { class: 'chip', onclick: onCancel }, L('Cancel', 'Batal')) : null));
   };
   draw(null);
@@ -8659,7 +8659,7 @@ function pform(type, p, onOk, okLabel, onCancel) {
       else lab.append(h('select', { 'data-k': x.k, 'data-idris-field': x.k, onchange: (e) => { p[x.k] = e.target.value; draw(); ghost(); } }, x.opts.map(([v, t]) => h('option', { value: v, selected: v === p[x.k] }, L(...t)))));
       box.append(lab); });
     box.append(h('div', { class: 'pact' }, h('span', { class: 'skp', id: 'skPrev', hidden: true }),
-      h('button', { class: 'chip primary', disabled: partBusy, onclick: onOk }, okLabel), onCancel ? h('button', { class: 'chip', onclick: onCancel }, L('Cancel', 'Batal')) : null)); };
+      h('button', { class: 'chip primary', 'data-idris-action': 'form-ok', disabled: partBusy, onclick: onOk }, okLabel), onCancel ? h('button', { class: 'chip', onclick: onCancel }, L('Cancel', 'Batal')) : null)); };
   draw(); box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); onOk(); } else if (e.key === 'Escape') { e.preventDefault(); if (onCancel) onCancel(); } }); return box;
 }
 
