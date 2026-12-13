@@ -28,7 +28,7 @@ await page.waitForTimeout(1500);
 const ws = page.locator('#openWs');
 if (await ws.count()) { await ws.first().click(); await page.waitForTimeout(1500); }
 
-await tab('Features');
+const lib = page.locator('#lpTabLib'); if (await lib.count()) { await lib.first().click(); await page.waitForTimeout(1000); } await tab('Features');
 console.log('  actions:', await page.evaluate(() => [...document.querySelectorAll('[data-idris-action]')].map((e) => e.getAttribute('data-idris-action')).join(',')));
 await page.click('[data-idris-action="shape:box"]');
 await page.waitForSelector('[data-idris-field="L"]', { timeout: 30000 });
