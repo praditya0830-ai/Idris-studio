@@ -3194,7 +3194,7 @@ function clearViewport() {
   $('#vempty').classList.remove('hide'); setToolbar(false); $('#vlabel').textContent = '';
   ['#bWire', '#bSection'].forEach((s) => $(s).classList.remove('on')); $('#bSolid').classList.add('on');
 }
-function setToolbar(on) { document.querySelectorAll('.hud button').forEach((b) => { b.disabled = !on; }); }
+function setToolbar(on) { document.querySelectorAll('.hud button').forEach((b) => { if (b.id !== 'bLog') b.disabled = !on; }); }
 function setBusy(b) {
   sendBtn.disabled = b;
   const has = !!state.variants.length;
