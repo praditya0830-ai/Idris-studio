@@ -19503,6 +19503,85 @@ function renderFea3d() {
     h('div', { class: 'f3note' }, 'Everything above is what the worker measured: equilibrium or energy balance, convergence at two element sizes, and the list of physics it does not model. A greyed button means the worker cannot do it yet, and the tooltip says why.')));
 }
 
+/* ---- F1 (13 Dec 2026): no silent failures. Muse's V8 test: with an assembly open, Export STEP / STL / AP242, Mass
+   Properties, Section View and the drawing exports "did nothing". Each answered "build a part first" into the chat,
+   which is closed in the manual CAD layout. Two fixes: an assembly is now exported and weighed as an assembly, and
+   any answer that lands in a hidden chat is also shown on the viewport. ------------------------------------------- */
+/* chatShown() (top of the script) reads the layout's own open/closed class */
+let sayToastT = null;
+function sayToast(text, bad) {
+  const vp = $('#viewport') || document.body; let t = $('#sayToast');
+  if (!t) { t = h('div', { id: 'sayToast', role: 'status', 'aria-live': 'polite' }); vp.append(t); }
+  t.className = bad ? 'bad' : ''; t.innerHTML = '';
+  t.append(h('span', null, text), h('button', { class: 'linkbtn', onclick: () => { t.remove(); setChat(true); } }, L('Details', 'Detail')),
+    h('button', { class: 'x', 'aria-label': L('Close', 'Tutup'), onclick: () => t.remove() }, '✕'));
+  clearTimeout(sayToastT); sayToastT = setTimeout(() => { const x = $('#sayToast'); if (x) x.remove(); }, 9000);
+}
+{ const s0 = say; say = function (...blocks) { const b = s0.apply(this, blocks);
+    if (!chatShown()) { const txt = (b && b.innerText || '').replace(/\s+/g, ' ').trim(); if (txt) sayToast(txt.length > 220 ? txt.slice(0, 217) + '…' : txt, !!(b && b.querySelector('.warnbox.bad'))); }
+    return b; }; }
+document.head.append(h('style', null, '#sayToast{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);z-index:60;max-width:min(560px,92%);display:flex;gap:10px;align-items:center;padding:9px 12px;border-radius:10px;background:var(--panel,#fff);color:var(--ink,#111);border:1px solid var(--line,#ccc);box-shadow:0 6px 24px rgba(0,0,0,.18);font-size:13px}#sayToast.bad{border-color:#d33}#sayToast .x{border:0;background:none;cursor:pointer;font-size:14px}'));
+
+/* the components of the open assembly that the kernel built, already placed (rotation, translation, mirror) */
+function assyBuilt() { const a = state.assy2; if (!a || !a.info) return { a, ok: [], bad: [] };
+  const ok = [], bad = [];
+  for (const x of a.info) { const c = a.comps.find((q) => q.cid === x.cid) || {}; (x.ok && x.shape ? ok : bad).push({ ...x, comp: c, name: c.name || x.cid }); }
+  return { a, ok, bad }; }
+const assyFile = (a) => String((a && a.name) || 'assembly').replace(/[^\w.-]+/g, '_');
+const assyRho = (c) => (['bolt', 'nut', 'washer'].includes(c.src) ? 7.85 : (c.part && pmatKey(c.part.material) ? pmatRho(c.part.material) : null));
+function assySkipped(bad) { return bad.length ? L(` ${bad.length} component(s) did not build and are not in it: ${bad.map((x) => x.name).join(', ')}.`, ` ${bad.length} komponen gagal dibangun dan tidak ikut: ${bad.map((x) => x.name).join(', ')}.`) : ''; }
+function assyNotReady() { const a = state.assy2;
+  if (!a.comps.length) return L('The assembly has no components yet: Insert Component first.', 'Assembly belum punya komponen: Insert Component dulu.');
+  if (assyBusy || !a.info) return L('The assembly is still rebuilding: try again when the components are on screen.', 'Assembly masih dibangun ulang: coba lagi setelah komponennya tampil.');
+  return L('No component of this assembly built, so there is nothing to export or weigh.', 'Tidak ada komponen assembly ini yang berhasil dibangun, jadi tidak ada yang bisa diekspor atau ditimbang.'); }
+
+async function assyExport(kind) {
+  const { a, ok, bad } = assyBuilt(); if (!ok.length) return say(h('div', { class: 'warnbox bad' }, assyNotReady()));
+  const R = await kernel(); let blob;
+  try {
+    if (kind === 'step') blob = R.exportSTEP(ok.map((x, i) => ({ shape: x.shape.clone(), name: String(x.name).slice(0, 60), color: '#' + COLOURS[i % COLOURS.length].map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('') })));
+    else blob = R.makeCompound(ok.map((x) => x.shape.clone())).blobSTL({ tolerance: 0.02, angularTolerance: 0.1, binary: true });
+  } catch (e) { return say(h('div', { class: 'warnbox bad' }, L(`The ${kind.toUpperCase()} export failed in the kernel: `, `Ekspor ${kind.toUpperCase()} gagal di kernel: `) + String((e && e.message) || e).slice(0, 160))); }
+  const name = `${assyFile(a)}.${kind}`, url = URL.createObjectURL(blob), el = h('a', { href: url, download: name }); document.body.append(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+  say(h('div', { class: bad.length ? 'warnbox' : 'metabox' }, para(kind === 'step'
+    ? L(`STEP downloaded: ${name}, ${ok.length} component(s) as exact B-rep solids in their assembly positions, one named product each.`, `STEP terunduh: ${name}, ${ok.length} komponen sebagai solid B-rep eksak di posisi assembly-nya, satu produk bernama per komponen.`)
+    : L(`STL downloaded: ${name}, ${ok.length} component(s) in one mesh, in their assembly positions.`, `STL terunduh: ${name}, ${ok.length} komponen dalam satu mesh, di posisi assembly-nya.`)) , bad.length ? para(assySkipped(bad)) : null));
+  learnMark('shop');
+}
+async function assyAP242() {
+  const { a, ok, bad } = assyBuilt(); if (!ok.length) return say(h('div', { class: 'warnbox bad' }, assyNotReady()));
+  const parts = ok.map((x, i) => { const m = x.shape.mesh({ tolerance: 0.05, angularTolerance: 0.2 }); return meshPart(x.name, m.vertices, m.triangles, i); });
+  const title = String(a.name || 'Idris assembly').slice(0, 50);
+  const res = await apiJSON('/exchange/step-ap242', { title, parts }, 120000).catch((e) => ({ status: 0, d: { error: e.message } }));
+  const d = res.d || {};
+  if (!res.ok || !d.success || !d.step) return say(h('div', { class: 'warnbox bad' }, solverErr(res, 'POST /exchange/step-ap242'), para(L('The exact STEP (Manage → Export STEP) works without the solver.', 'STEP eksak (Manage → Export STEP) jalan tanpa solver.'), 'm')));
+  dlText(d.step, d.filename || title.replace(/\W+/g, '_') + '_AP242.step', 'application/step');
+  const fails = (d.checks || []).filter((c) => !c.ok);
+  say(h('div', { class: fails.length || bad.length ? 'warnbox' : 'metabox' }, para(L(`STEP AP242 downloaded: ${ok.length} component(s) at their assembly positions, ${(d.stats || {}).faces ?? '?'} faces (facets of the kernel mesh), names, colours, mm.`, `STEP AP242 terunduh: ${ok.length} komponen di posisi assembly-nya, ${(d.stats || {}).faces ?? '?'} muka (facet dari mesh kernel), nama, warna, mm.`)),
+    fails.length ? para(L(`Self-checks failed: ${fails.map((c) => c.id).join(', ')}. Open it in your CAD before using it.`, `Self-check gagal: ${fails.map((c) => c.id).join(', ')}. Buka di CAD-mu sebelum dipakai.`)) : null, bad.length ? para(assySkipped(bad)) : null));
+}
+function assyMass() {
+  const { a, ok, bad } = assyBuilt(); if (!ok.length) return say(h('div', { class: 'warnbox bad' }, assyNotReady()));
+  let vol = 0, mass = 0; const noRho = [];
+  const rows = ok.map((x) => { const rho = assyRho(x.comp); vol += x.vol; if (rho == null) noRho.push(x.name); else mass += x.vol / 1000 * rho;
+    return [x.name, `${f(x.vol / 1000, 2)} cm³` + (rho == null ? L(' · no material', ' · tanpa material') : ` · ${f(x.vol / 1000 * rho, 1)} g`)]; });
+  const lo = [0, 1, 2].map((k) => Math.min(...ok.map((x) => x.bounds[0][k]))), hi = [0, 1, 2].map((k) => Math.max(...ok.map((x) => x.bounds[1][k])));
+  say(h('div', { class: noRho.length || bad.length ? 'warnbox' : 'metabox' },
+    para(L(`Assembly mass properties (OpenCascade volumes): ${ok.length} component(s), total volume ${f(vol / 1000, 2)} cm³, `, `Properti massa assembly (volume OpenCascade): ${ok.length} komponen, volume total ${f(vol / 1000, 2)} cm³, `)
+      + (noRho.length ? L(`mass not totalled: no material on ${noRho.join(', ')}.`, `massa tidak dijumlah: belum ada material di ${noRho.join(', ')}.`) : L(`mass ${f(mass / 1000, 3)} kg (volume × each part's density).`, `massa ${f(mass / 1000, 3)} kg (volume × densitas tiap part).`))
+      + L(` Envelope ${hi.map((v, k) => f(v - lo[k], 1)).join(' × ')} mm.`, ` Selubung ${hi.map((v, k) => f(v - lo[k], 1)).join(' × ')} mm.`)),
+    kvs(rows.slice(0, 40)), rows.length > 40 ? para(L(`… and ${rows.length - 40} more.`, `… dan ${rows.length - 40} lagi.`), 'm') : null, bad.length ? para(assySkipped(bad)) : null));
+}
+{ const ep = exportPart; exportPart = function (kind) { if (state.assy2 && !state.part) return assyExport(kind === 'step' ? 'step' : 'stl'); return ep.apply(this, arguments); };
+  const ea = exportAP242; exportAP242 = function (assembly) { if (state.assy2 && !state.part) return assyAP242(); return ea.apply(this, arguments); };
+  const rf = ribAct; ribAct = function (act) {
+    if (state.assy2 && !state.part) {
+      if (act === 'mass') return assyMass();
+      if (act === 'sectionAny' || act === 'dwgSection') return say(h('div', { class: 'warnbox' }, L('Section View cuts one part, not an assembly yet. Open the part from the Library (or Close assembly) to cut it; for the assembly use Interference Detection or Exploded View.', 'Section View memotong satu part, belum assembly. Buka part-nya dari Library (atau Tutup assembly) untuk memotongnya; untuk assembly pakai Interference Detection atau Exploded View.')));
+      if (act === 'expPdf' || act === 'drawingAny' || act === 'drawing') return say(h('div', { class: 'warnbox' }, L('Drawings (A3 sheet, PDF / DXF) are made for one part, not an assembly yet. Open the part from the Library to draw it; the assembly exports as STEP or STL (Manage).', 'Gambar kerja (lembar A3, PDF / DXF) dibuat untuk satu part, belum assembly. Buka part-nya dari Library untuk digambar; assembly bisa diekspor sebagai STEP atau STL (Manage).')));
+      if (act === 'rename') { const a = state.assy2, n = prompt(L('Assembly name', 'Nama assembly'), a.name); if (n && n.trim()) { a.name = n.trim().slice(0, 60); saveAssy(); renderCad(); renderTree(); say(para(L(`Assembly renamed to ${a.name}.`, `Assembly diganti nama menjadi ${a.name}.`), 'm')); } return; }
+    }
+    return rf.apply(this, arguments); }; }
 window.__idris = { state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo,
   /* read-only: the design-flow bar, so a spec checks the stages the job really sent */
   proc: () => ({ kind: procState.kind, rule: procState.rule, open: procState.open,
