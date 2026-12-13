@@ -16,8 +16,8 @@
  *   python3 -m http.server 3000 &
  *   BASE=http://127.0.0.1:3000/index.html PW=<playwright/index.mjs> node tests/f2-refplane-cut.spec.mjs
  */
-const BASE = process.env.BASE || 'http://127.0.0.1:3000/index.html';
-const PW = process.env.PW || '/tmp/pw/node_modules/playwright/index.mjs';
+const BASE = process.env.BASE || process.env.BASE_URL || 'http://127.0.0.1:3000/index.html';
+const PW = process.env.PW || 'playwright';
 const { chromium } = await import(PW);
 
 let pass = 0;
@@ -33,7 +33,7 @@ const volumeOf = (info) => {
   return NaN;
 };
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ ...(process.env.CHROME ? { executablePath: process.env.CHROME } : {}), args: ['--no-sandbox', '--disable-gpu'] });
 const page = await browser.newPage();
 const pageErrors = [];
 page.on('pageerror', (e) => pageErrors.push(String(e.message || e)));
@@ -53,7 +53,7 @@ const build = (features) => page.evaluate(async (feats) => {
 
 /* 1: the plate, the 45° plane, a Ø100 sketch on it, and a 700 mm cut */
 const cut = await build([
-  { id: 'f1', type: 'shape', p: { kind: 'box', L: 100, W: 100, H: 20 } },
+  { id: 'f1', type: 'shape', p: { kind: 'box', L: 100, W: 100, H: 20, x: 0, y: 0, z: 0 } },
   { id: 'f2', type: 'refplane', p: { mode: 'angle', base: 'XY', angle: 45 } },
   { id: 'f3', type: 'sketch', p: { prof: 'circle', D: 100, plane: 'f2', u: 0, v: 0 } },
   { id: 'f4', type: 'push', p: { dist: -700, op: 'cut' } },
@@ -66,19 +66,37 @@ check('no step reports an error', cut.errs.every((e) => !e), JSON.stringify(cut.
 
 /* 2: the same cut with the distance the other way round must remove the same material */
 const cut2 = await build([
-  { id: 'f1', type: 'shape', p: { kind: 'box', L: 100, W: 100, H: 20 } },
+  { id: 'f1', type: 'shape', p: { kind: 'box', L: 100, W: 100, H: 20, x: 0, y: 0, z: 0 } },
   { id: 'f2', type: 'refplane', p: { mode: 'angle', base: 'XY', angle: 45 } },
   { id: 'f3', type: 'sketch', p: { prof: 'circle', D: 100, plane: 'f2', u: 0, v: 0 } },
   { id: 'f4', type: 'push', p: { dist: 700, op: 'cut' } },
 ]);
 const v2 = volumeOf(cut2.info);
 check('the cut from the other side removes material too', Number.isFinite(v2) && v2 < 0.9 * 200000, `volume ${v2}`);
-check('both directions leave the same solid', Number.isFinite(v1) && Number.isFinite(v2) && Math.abs(v1 - v2) / Math.max(v1, 1) < 0.01,
-  `${v1} vs ${v2}`);
+/* The two directions are NOT the same solid: the plate sits at z = 0..20, on one side of the plane's origin. The
+ * expected volumes come from an independent count, not the kernel: 600 x 600 x 120 cells of the plate, a cell is
+ * removed when its centre lies within 50 mm of the cut's axis (normal (0, -0.707, 0.707) through the origin) and
+ * 0..700 mm along it. dist -700 leaves 136343 mm3, dist +700 leaves 85768 mm3 (cell error well under 1 %). */
+const near = (v, want) => Number.isFinite(v) && Math.abs(v - want) / want < 0.01;
+check('dist -700 leaves the independently counted 136343 mm3 (1 %)', near(v1, 136343), `kernel ${v1}`);
+check('dist +700 leaves the independently counted 85768 mm3 (1 %)', near(v2, 85768), `kernel ${v2}`);
+
+/* 2b: a cut that only reaches the body from the other side is taken from that side, and says so. A plane 30 mm
+ * above the plate, a 10 mm circle, a 20 mm cut "up" misses; taken down it removes a cylinder of 10 mm length
+ * (z = 10..20): pi x 5^2 x 10 = 785.4 mm3, so 199214.6 mm3 are left. */
+const flip = await build([
+  { id: 'f1', type: 'shape', p: { kind: 'box', L: 100, W: 100, H: 20, x: 0, y: 0, z: 0 } },
+  { id: 'f2', type: 'refplane', p: { mode: 'offset', base: 'XY', dist: 30 } },
+  { id: 'f3', type: 'sketch', p: { prof: 'circle', D: 10, plane: 'f2', u: 0, v: 0 } },
+  { id: 'f4', type: 'push', p: { dist: 20, op: 'cut' } },
+]);
+const v3 = volumeOf(flip.info);
+check('a cut that only reaches from the other side removes pi x 25 x 10 = 785.4 mm3', Number.isFinite(v3) && Math.abs((200000 - v3) - 785.398) < 1, `kernel left ${v3}`);
+check('and its note says the cut ran the other way', /ran the other way|arah sebaliknya/.test(JSON.stringify(flip.notes)), JSON.stringify(flip.notes).slice(0, 300));
 
 /* 3: a cut that cannot reach the body fails with a reason, and the note or the error names the plane */
 const miss = await build([
-  { id: 'f1', type: 'shape', p: { kind: 'box', L: 100, W: 100, H: 20 } },
+  { id: 'f1', type: 'shape', p: { kind: 'box', L: 100, W: 100, H: 20, x: 0, y: 0, z: 0 } },
   { id: 'f2', type: 'refplane', p: { mode: 'offset', base: 'XY', dist: 500 } },
   { id: 'f3', type: 'sketch', p: { prof: 'circle', D: 10, plane: 'f2', u: 0, v: 0 } },
   { id: 'f4', type: 'push', p: { dist: 5, op: 'cut' } },
