@@ -6793,6 +6793,77 @@ function pmatName(name) { const k = pmatKey(name); if (k) return name && name !=
 function pmatRho(name) { const k = pmatKey(name); return k ? PMAT[k][1] : null; }
 function pmatSrc(name) { if (PMAT_ALIAS_SRC[name]) return PMAT_ALIAS_SRC[name]; const k = pmatKey(name); return (k && PMAT_SRC && PMAT_SRC[k]) || null; }
 function pmatOptions() { return [...Object.entries(PMAT).map(([k, [n, rho]]) => [k, `${n} · ${rho} g/cm³`]), ...Object.entries(PMAT_ALIAS).map(([k]) => [k, `${k} · ${PMAT[PMAT_ALIAS[k]][0]} density · ${PMAT[PMAT_ALIAS[k]][1]} g/cm³`])]; }
+/* ---- P7 of 14 Dec 2026 (Tim solver): the material is the solver's, and a mass that was never measured is not 0.0 g
+ *
+ * Muse's chat test wrote "braket L dari pelat baja 3 mm" and Properties showed material "unknown" and "Massa 0.0 g".
+ * The Studio matched the brief's words against its own nine-row catalogue, found nothing, and multiplied the kernel's
+ * volume by a density of null - which is 0, printed as if it were a measurement.
+ *
+ * From now on Properties reads `material_resolved`, the block the solver sends with each variant: the grade, the
+ * density of that grade and where the density comes from. The Studio's own catalogue is used only when the engineer
+ * picks a material from the list. When there is no sourced density the mass says "belum dicek" and names the material
+ * that is missing from the table; a zero is never shown as a result. */
+function matResolved(p) {
+  const r = p && p.materialResolved;
+  if (!r || typeof r !== 'object') return null;
+  const rho = r.density_kg_m3 != null && isFinite(+r.density_kg_m3) ? +r.density_kg_m3 : null;
+  return { text: String(r.text || '').trim(), grade: r.grade || r.name || null, known: !!r.known,
+    rho, rhoSrc: r.density_source || r.source || null, prov: String(r.provenance || ''), why: r.assumed_why || null,
+    standard: r.standard || null };
+}
+const matMassG = (p, info) => { const m = matResolved(p);
+  return m && m.rho != null && info && info.vol != null ? info.vol * m.rho / 1e6 : null; };
+{ const jt = jobOpenTree; if (typeof jt === 'function') jobOpenTree = function (cad) {
+    const r = jt.apply(this, arguments); const p = state.part;
+    const res = cad && cad.material_resolved;
+    if (r && p && res && typeof res === 'object') p.materialResolved = res;
+    return r; }; }
+{ const lp = lpProperties;
+  lpProperties = function () {
+    const wrap = lp.apply(this, arguments);
+    const p = state.part;
+    if (!p || !wrap || !wrap.querySelectorAll) return wrap;
+    const m = matResolved(p);
+    const g = matMassG(p, partInfo);
+    /* the kernel's own mass is the volume times a density: with no sourced density there is no mass, not zero */
+    if (g != null && partInfo && !partInfo.surface) { partInfo.mass = g; partInfo.rho = m.rho / 1000; }
+    const rows = [...wrap.querySelectorAll('.lprow')];
+    const lab = (r) => (((r.querySelector('b') || {}).textContent) || '').trim();
+    const put = (el, txt) => { if (el) el.textContent = txt; };
+    const matRow = rows.find((r) => /^(Material|Bahan)$/i.test(lab(r)));
+    const massRow = rows.find((r) => /^(Mass|Massa)$/i.test(lab(r)));
+    if (m && matRow) {
+      put(matRow.querySelector('span'), m.grade || m.text || pmatName(p.material));
+      const src = [typeof matProvLabel === 'function' ? matProvLabel(p) : (m.prov || 'assumed'),
+        m.rho != null ? `${f(m.rho / 1000, 3)} g/cm³` : L('no sourced density', 'tanpa densitas bersumber'),
+        m.standard || null].filter(Boolean).join(' · ');
+      put(matRow.querySelector('em'), src);
+      matRow.setAttribute('data-material', m.known ? 'known' : 'unknown');
+    }
+    if (massRow) {
+      if (partInfo && partInfo.surface) { /* a surface has no volume and no mass: the row is already honest */ }
+      else if (g != null) {
+        put(massRow.querySelector('span'), f(g, 1) + ' g');
+        put(massRow.querySelector('em'), L(`kernel volume ${f(partInfo.vol / 1000, 2)} cm³ × ${f(m.rho / 1000, 3)} g/cm³ (${m.rhoSrc || 'source not given'})`,
+          `volume kernel ${f(partInfo.vol / 1000, 2)} cm³ × ${f(m.rho / 1000, 3)} g/cm³ (${m.rhoSrc || 'sumber tidak disebut'})`));
+        massRow.setAttribute('data-mass', 'ok');
+      } else {
+        const what = (m && (m.text || m.grade)) || String(p.material || '');
+        put(massRow.querySelector('span'), L('not checked', 'belum dicek'));
+        put(massRow.querySelector('em'), what
+          ? L(`Massa: belum dicek. Material ‘${what}’ tidak ada di tabel material`, `Massa: belum dicek. Material ‘${what}’ tidak ada di tabel material`)
+          : L('Mass: not checked. The part has no material with a sourced density.', 'Massa: belum dicek. Part ini tidak punya material dengan densitas bersumber.'));
+        massRow.setAttribute('data-mass', 'not_checked');
+      }
+    }
+    /* the caption under the material list used to say "× typical density" over a number nobody could source */
+    const cap = wrap.querySelector('.cmat span:last-child');
+    if (cap && g != null) put(cap, L(`Mass ${f(g, 1)} g (kernel volume × ${f(m.rho / 1000, 3)} g/cm³, ${m.rhoSrc || 'source not given'})`,
+      `Massa ${f(g, 1)} g (volume kernel × ${f(m.rho / 1000, 3)} g/cm³, ${m.rhoSrc || 'sumber tidak disebut'})`));
+    else if (cap) put(cap, L('Mass not shown: no material with a sourced density (choose one in the list only if you accept it).',
+      'Massa tidak ditampilkan: belum ada material dengan densitas bersumber (pilih dari daftar hanya bila kamu menerimanya).'));
+    return wrap;
+  }; }
 /* ISO 261 coarse threads → common tap-drill sizes (ISO 2306) */
 const TAP = { M3: 2.5, M4: 3.3, M5: 4.2, M6: 5.0, M8: 6.8, M10: 8.5, M12: 10.2, M16: 14.0 };
 let partSel = null, partArm = null, partBusy = false, partInfo = null, partSeq = 0;
