@@ -18469,6 +18469,63 @@ async function asmExplode() {
     if (a === 'asmExplode') return asmExplode();
     return ra.apply(this, arguments); }; }
 
+/* ---- P4 (14 Dec 2026, Tim solver): Mass Properties and Check show a panel, and the log says so only when it does.
+ * Muse's 14 Dec test clicked Mass Properties in the CAD layout on desktop and saw nothing: the values were drawn into
+ * the Edit page of the left panel while another page was on screen (and on a phone the chat covered the panel), and
+ * the action log wrote `mass ok` before anything was drawn. The log entry is a claim about the screen: it may only be
+ * `ok` when the panel is really on screen. */
+function lpEditVisible() {
+  const pr = document.querySelector('#cadProps'); if (!pr) return false;
+  const box = (document.querySelector('#lpScroll') || pr).getBoundingClientRect(), r = pr.getBoundingClientRect();
+  if (!(r.width > 0 && r.height > 0)) return false;
+  return r.right > box.left + 2 && r.left < box.right - 2;
+}
+/* put the Properties panel where a person can see it: the Edit page of the left panel, and a chat that does not cover it */
+function lpShowEdit() {
+  try { if (!document.body.classList.contains('sketching')) setLpTab('edit'); } catch (e) { /* UI only */ }
+  const pr = document.querySelector('#cadProps'), page = document.querySelector('#lppEdit');
+  if (pr && page && pr.parentElement !== page) page.append(pr);   /* S15: a tool that cleared the page took it with it */
+  if (narrow() && chatShown()) setChat(false);                    /* on a phone the chat is the whole screen */
+}
+/* What the panel really shows, in words the user used: the tool's own heading and its numbers */
+function lpPanelShown(word) {
+  const pr = document.querySelector('#cadProps'); if (!pr || !lpEditVisible()) return false;
+  return !word || new RegExp(word, 'i').test(pr.innerText || '');
+}
+function massPanelAction() {
+  if (!state.part || !partInfo) {
+    logAction('mass', 'fail', L('no part is open, so no panel was shown', 'tidak ada part terbuka, jadi tidak ada panel'));
+    return say(para(L('Build or open a part first.', 'Bangun atau buka part dulu.'), 'm'));
+  }
+  if (!isCad()) setLayout('cad');
+  partArm = null; partSel = 'mass'; cadTab = 'design'; renderCad(); lpShowEdit(); renderCad();
+  const shown = lpPanelShown(L('Mass Properties|Properti Massa'));
+  const name = (state.part && state.part.name) || 'part';
+  logAction('mass', shown ? 'ok' : 'fail', name + (shown ? '' : ' · ' + L('the panel is not on screen', 'panel tidak tampil di layar')));
+  return shown;
+}
+function checkPanelAction() {
+  if (!state.part) {
+    logAction('check', 'fail', L('no part is open, so no check panel was shown', 'tidak ada part terbuka, jadi tidak ada panel cek'));
+    return say(para(L('Build or open a part first, then Check measures it.', 'Bangun atau buka part dulu, lalu Check mengukurnya.'), 'm'));
+  }
+  if (!isCad()) setLayout('cad');
+  cadTab = 'check'; partArm = null; partSel = 'measure'; renderCad(); lpShowEdit(); renderCad();
+  const shown = lpPanelShown(L('Measure|Ukur'));
+  const name = (state.part && state.part.name) || 'part';
+  logAction('check', shown ? 'ok' : 'fail', name + (shown ? '' : ' · ' + L('the panel is not on screen', 'panel tidak tampil di layar')));
+  return shown;
+}
+{ const ra4 = ribAct; ribAct = function (a) {
+    if (a === 'mass') return massPanelAction();
+    if (a === 'check') return checkPanelAction();
+    return ra4.apply(this, arguments); }; }
+{ const cg = cadTabGo; cadTabGo = function (t, btn) {
+    if (t === 'check' && state.part) return checkPanelAction();
+    const r = cg.apply(this, arguments);
+    /* a Check tab click on a part lands on the Measure panel: say in the log whether it is on screen */
+    return r; }; }
+
 /* Batch A/B/C: these are ordinary Idris features now. None is labelled by product phase or machine type. */
 { const ra6 = ribAct; ribAct = function (a, name) {
     if (a === 'gearCalc') return calculatorsTool('gear_pair_iso6336');
