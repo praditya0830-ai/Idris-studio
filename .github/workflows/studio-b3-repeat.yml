@@ -1,0 +1,108 @@
+# The repeated run behind the b3 read-timing fix of 14 Dec 2026 (PR studio/b3-stable-read).
+#
+# b3-feature-rung failed three times in the Gate and passed when the job was run again, with no code change. These
+# jobs make that visible instead of guessing:
+#
+#   probe   opens the Studio as it is on main, sends the 6-step plate, and prints every step caption the page draws
+#           with the tree of that same render (report only).
+#   before  runs b3-feature-rung 20 times in a row on main (the spec as it was).
+#   after   runs b3-feature-rung 20 times in a row on this branch (the spec after the fix).
+#
+# Manual only: it takes about half an hour, so it is not part of a pull request.
+name: b3 stable read
+
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: runs per table
+        default: "20"
+
+jobs:
+  probe:
+    name: What the page draws (main, report only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      BASE: http://127.0.0.1:3000/index.html
+      BASE_URL: http://127.0.0.1:3000
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Take the probe from this branch
+        run: |
+          git fetch --depth=1 origin "${{ github.ref_name }}"
+          git show "origin/${{ github.ref_name }}:tests/b3-stable-read-probe.mjs" > tests/b3-stable-read-probe.mjs
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install Playwright and Chromium
+        run: |
+          npm init -y >/dev/null 2>&1 || true
+          npm i --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Serve the Studio
+        run: |
+          python3 -m http.server 3000 --bind 127.0.0.1 >/tmp/studio-server.log 2>&1 &
+          for i in $(seq 1 40); do curl -fsS http://127.0.0.1:3000/index.html >/dev/null && break || sleep 1; done
+          curl -fsS http://127.0.0.1:3000/index.html >/dev/null
+      - name: Print the captions the page draws
+        run: node tests/b3-stable-read-probe.mjs
+
+  before:
+    name: b3 on main (before the fix)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      BASE: http://127.0.0.1:3000/index.html
+      BASE_URL: http://127.0.0.1:3000
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Take the repeat runner from this branch
+        run: |
+          git fetch --depth=1 origin "${{ github.ref_name }}"
+          git show "origin/${{ github.ref_name }}:tests/repeat-spec.mjs" > tests/repeat-spec.mjs
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install Playwright and Chromium
+        run: |
+          npm init -y >/dev/null 2>&1 || true
+          npm i --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Serve the Studio
+        run: |
+          python3 -m http.server 3000 --bind 127.0.0.1 >/tmp/studio-server.log 2>&1 &
+          for i in $(seq 1 40); do curl -fsS http://127.0.0.1:3000/index.html >/dev/null && break || sleep 1; done
+          curl -fsS http://127.0.0.1:3000/index.html >/dev/null
+      - name: Run b3 20 times
+        continue-on-error: true
+        run: node tests/repeat-spec.mjs b3-feature-rung "${{ inputs.runs }}"
+
+  after:
+    name: b3 on this branch (after the fix)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      BASE: http://127.0.0.1:3000/index.html
+      BASE_URL: http://127.0.0.1:3000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install Playwright and Chromium
+        run: |
+          npm init -y >/dev/null 2>&1 || true
+          npm i --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Serve the Studio
+        run: |
+          python3 -m http.server 3000 --bind 127.0.0.1 >/tmp/studio-server.log 2>&1 &
+          for i in $(seq 1 40); do curl -fsS http://127.0.0.1:3000/index.html >/dev/null && break || sleep 1; done
+          curl -fsS http://127.0.0.1:3000/index.html >/dev/null
+      - name: Run b3 20 times
+        run: node tests/repeat-spec.mjs b3-feature-rung "${{ inputs.runs }}"

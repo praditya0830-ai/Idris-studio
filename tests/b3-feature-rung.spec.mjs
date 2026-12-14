@@ -4,6 +4,11 @@
  *
  * Run: python3 -m http.server 3051 (in this folder, background) then
  *      NODE_PATH=/tmp/pw/node_modules node tests/b3-feature-rung.spec.mjs [viewport-width]
+ *
+ * Read timing (14 Dec 2026): the tree and the step caption are drawn from the same render, and while the kernel
+ * builds one step the page holds only the steps built so far. A single read can land inside that window, so this
+ * spec records every caption the page draws (MutationObserver), then checks the state that stands still: the whole
+ * six-step tree after a finished rebuild, and a caption history whose first total is the recipe's six steps.
  */
 import { chromium } from 'playwright';
 
@@ -54,12 +59,26 @@ await page.addInitScript((cad) => {
     return of(u, o);
   };
 }, CAD);
-
-const rows = () => page.evaluate(() => document.querySelectorAll('#cadLeft ol.pft li:not([hidden])').length);
-const stepText = () => page.evaluate(() => {
-  const e = document.querySelector('#liveBox .lb-step');
-  return e ? String(e.textContent || '').trim() : '';
+/* every caption the page draws during the live build, with the tree that belongs to that same render */
+await page.addInitScript(() => {
+  window.__b3 = { caps: [] };
+  const snap = () => {
+    const e = document.querySelector('#liveBox .lb-step'), ol = document.querySelector('#cadLeft ol.pft');
+    if (!e || !ol) return;
+    const lis = [...ol.children];
+    const rec = { t: String(e.textContent || '').replace(/\s+/g, ' ').trim(),
+      rows: lis.filter((li) => !li.hidden).length, all: lis.length,
+      src: String((document.querySelector('#liveBox .lb-src') || {}).textContent || '').replace(/\s+/g, ' ').trim() };
+    const last = window.__b3.caps[window.__b3.caps.length - 1];
+    if (last && last.t === rec.t) window.__b3.caps[window.__b3.caps.length - 1] = rec;   // repainted: keep the newest tree
+    else window.__b3.caps.push(rec);
+  };
+  new MutationObserver(snap).observe(document.documentElement,
+    { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['hidden'] });
 });
+
+const caps = () => page.evaluate(() => (window.__b3 && window.__b3.caps) || []);
+const rows = () => page.evaluate(() => document.querySelectorAll('#cadLeft ol.pft li:not([hidden])').length);
 const volume = async () => {
   const t = await page.locator('#cadProps').innerText();
   const m = t.match(/([\d.,]+)\s*cm³/);
@@ -73,36 +92,37 @@ try {
 
   await page.waitForSelector('#treeBadge [data-tree-badge="features"]', { timeout: 90000 });
   check('badge: built with CAD features (editable)', /Built with CAD features/.test(await page.locator('#treeBadge').innerText()));
-  check('feature tree: 6 rows in the solver order', (await page.locator('#cadLeft ol.pft li').count()) === 6);
+  /* the state that stands still: the whole tree, after one rebuild has finished */
+  await page.waitForFunction(() => document.querySelectorAll('#cadLeft ol.pft li').length === 6
+    && /Rebuild selesai/.test((document.querySelector('#doneMark') || {}).textContent || ''), null, { timeout: 90000 });
+  const tree = await page.evaluate(() => [...document.querySelectorAll('#cadLeft ol.pft li b')].map((b) => String(b.textContent || '').trim()));
+  check('feature tree: 6 rows in the solver order', tree.length === 6 && /^1\. Sketch/.test(tree[0])
+    && /^2\. Push/.test(tree[1]) && tree.slice(2).every((t, i) => new RegExp(`^${i + 3}\\. Hole`).test(t)), tree.join(' | '));
 
-  // live build: the step caption moves, and the tree shows only the steps already built
-  const seen = [];
-  for (let i = 0; i < 90; i++) {
-    const t = await stepText();
-    const r = await rows();
-    const e = !!t;
-    if (t) {
-      const n = Number((t.match(/Step (\d+)\/(\d+)/) || [])[1] || 0);
-      seen.push([n, r, t]);
-      check(`live build: tree shows exactly ${n} built step(s)`, n === 0 || r === n, `rows=${r} caption=${t}`);
-      if (i === 3) {
-        const all = await page.evaluate(() => {
-          const b = document.querySelector('#liveBox');
-          return b ? String(b.innerText || b.textContent || '') : '';
-        });
-        check('live build: the caption names the step and its source', /you gave it|ISO 273/.test(all), all.replace(/\n/g, ' | '));
-      }
-    }
-    if (seen.length && e && seen[seen.length - 1][0] >= 3) break;   // skip while the build is still running
+  // live build: read the captions the page drew, not one instant of a running build
+  let seen = [];
+  for (let i = 0; i < 240; i++) {
+    seen = (await caps()).filter((s) => /^Step \d+\/\d+/.test(s.t));
+    if (seen.length && Number(seen[seen.length - 1].t.match(/^Step (\d+)\//)[1]) >= 3) break;   // skip while the build is still running
     await sleep(140);
   }
-  const steps = [...new Set(seen.map((s) => s[0]))].filter(Boolean);
+  /* the caption names the recipe's total (6), even while the kernel holds only the built steps */
+  const badTotal = seen.filter((s) => !/^Step \d+\/6\b/.test(s.t));
+  check('live build: every caption counts the recipe\'s 6 steps', seen.length > 0 && !badTotal.length,
+    badTotal.length ? `${badTotal.length} of ${seen.length} named the wrong total: ${badTotal[0].t} (rows=${badTotal[0].rows}/${badTotal[0].all})`
+      : `${seen.length} captions, all /6`);
+  const mismatch = seen.filter((s) => Number(s.t.match(/^Step (\d+)\//)[1]) !== s.rows);
+  check('live build: tree shows exactly the steps built so far', !mismatch.length,
+    mismatch.slice(0, 3).map((s) => `rows=${s.rows} caption=${s.t}`).join(' | '));
+  const steps = [...new Set(seen.map((s) => Number(s.t.match(/^Step (\d+)\//)[1])))];
   check('live build: the part is built step by step (not one frame)', steps.length >= 3, JSON.stringify(steps));
-  check('live build: the caption starts at step 1 of 6', seen[0] && seen[0][2].startsWith('Step 1/6'), seen[0] && seen[0][2]);
+  check('live build: the caption names the step and its source', seen.some((s) => /you gave it|ISO 273/.test(s.src)),
+    seen.slice(0, 4).map((s) => s.src).join(' | '));
+  check('live build: the caption starts at step 1 of 6', seen[0] && seen[0].t.startsWith('Step 1/6'), seen[0] && seen[0].t);
 
   // Skip lands on the same solid: all six steps built by the kernel, nothing left hidden
   // the live box is redrawn on every step, so the button is clicked directly instead of waiting for it to stand still
-  await page.evaluate(() => document.querySelector('[data-live-skip]').click());
+  await page.evaluate(() => { const b = document.querySelector('[data-live-skip]'); if (b) b.click(); });
   await page.waitForFunction(() => !document.querySelector('#liveBox'), null, { timeout: 60000 });
   check('skip: every tree row is shown again', (await rows()) === 6);
 

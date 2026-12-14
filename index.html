@@ -15376,7 +15376,9 @@ async function liveBuildSteps(part, from) {
   renderCad();
 }
 function liveBoxPaint(p) {
-  const vp = $('#viewport'), total = p.features.length, n = Math.max(1, Math.min(liveLimit || 1, total));
+  /* the recipe's own length: while the kernel builds, buildPart holds only the steps built so far, so p.features
+     is not the total then (a 6-step plate would flash "Step 1/1") */
+  const vp = $('#viewport'), total = (liveRun && liveRun.total) || p.features.length, n = Math.max(1, Math.min(liveLimit || 1, total));
   if (!vp) return;
   let box = $('#liveBox');
   if (!box) { box = h('div', { id: 'liveBox', class: 'livebox', role: 'status', 'aria-live': 'polite' }); vp.append(box); }
