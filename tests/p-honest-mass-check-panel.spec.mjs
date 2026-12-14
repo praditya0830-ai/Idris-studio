@@ -69,11 +69,15 @@ const lastLog = (action) => page.evaluate((a) => {
 
 console.log('\nMass Properties in the CAD layout at 1920');
 await check('the tool opens a visible panel with the kernel mass', async () => {
-  const tab = await page.evaluate(() => (window.__idris.ribbon().find((t) => t.n === 'Mass Properties') || {}).tab);
-  ok(tab, 'no Mass Properties tool in the ribbon');
-  await page.evaluate((t) => { const b = [...document.querySelectorAll('#xrib .xr-tabs button')].find((x) => x.textContent.trim() === t); if (b) b.click(); }, tab);
-  await page.waitForTimeout(300);
-  const hit = await page.evaluate(() => { const b = [...document.querySelectorAll('#xrib .xr-t')].find((x) => x.textContent.trim() === 'Mass Properties'); if (!b) return false; b.click(); return true; });
+  /* every ribbon tab in turn, until the tool's own button is on screen: a spec must not guess which tab holds it */
+  const hit = await page.evaluate(() => {
+    for (const t of document.querySelectorAll('#xrib .xr-tabs button')) {
+      t.click();
+      const b = [...document.querySelectorAll('#xrib .xr-t')].find((x) => ((x.querySelector('.xr-n') || {}).textContent || '').trim() === 'Mass Properties');
+      if (b) { b.click(); return true; }
+    }
+    return false;
+  });
   ok(hit, 'the Mass Properties button could not be clicked');
   await page.waitForTimeout(600);
   const p = await panel();

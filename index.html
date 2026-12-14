@@ -18482,7 +18482,12 @@ function lpEditVisible() {
 }
 /* put the Properties panel where a person can see it: the Edit page of the left panel, and a chat that does not cover it */
 function lpShowEdit() {
+  /* no slide for a programmatic switch: the log entry below is a claim about the screen, and it is written now, not
+   * 300 ms from now */
+  const track = document.querySelector('#lpTrack');
+  if (track) track.style.transition = 'none';
   try { if (!document.body.classList.contains('sketching')) setLpTab('edit'); } catch (e) { /* UI only */ }
+  if (track) requestAnimationFrame(() => { track.style.transition = ''; });
   const pr = document.querySelector('#cadProps'), page = document.querySelector('#lppEdit');
   if (pr && page && pr.parentElement !== page) page.append(pr);   /* S15: a tool that cleared the page took it with it */
   if (narrow() && chatShown()) setChat(false);                    /* on a phone the chat is the whole screen */
