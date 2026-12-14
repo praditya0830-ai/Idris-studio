@@ -13231,7 +13231,10 @@ function lpShowToolForm() {
   const pr = document.querySelector('#cadProps'), page = document.querySelector('#lppEdit');
   if (pr && page && pr.parentElement !== page) page.append(pr);   /* S15: a cleared page took the section with it */
   try { setLpTab('edit'); } catch (e) { /* UI only */ }
-  if (narrow() && chatShown()) setChat(false);                    /* on a phone the chat is the whole screen */
+  if (narrow()) {
+    if (chatShown()) setChat(false);          /* on a phone the chat is the whole screen */
+    if (!treeShown()) setTree(true);          /* the panel is a drawer on a phone: open it, or the form is nowhere */
+  }
 }
 { const pt = partTool; partTool = function () {
     const r = pt.apply(this, arguments);

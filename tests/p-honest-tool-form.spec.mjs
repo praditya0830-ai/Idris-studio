@@ -27,7 +27,7 @@ const browser = await chromium.launch(CHROME
   ? { executablePath: CHROME, args: ['--no-sandbox', '--disable-gpu', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'] }
   : { args: ['--no-sandbox'] });
 
-const TOOLS = [['Box', 'L'], ['Hole Wizard', 'd'], ['Fillet', 'r']];
+const TOOLS = [['Box', 'L'], ['Hole Wizard', 'D'], ['Fillet', 'r']];
 const VIEWS = [
   ['desktop CAD 1920x959', { width: 1920, height: 959 }, 'cad'],
   ['desktop Classic 1920x959', { width: 1920, height: 959 }, 'classic'],
@@ -77,11 +77,15 @@ for (const [label, vp, lay] of VIEWS) {
 
   for (const [tool, key] of TOOLS) {
     await check(label + ' · ' + tool + ' shows its own form', async () => {
-      const tab = await page.evaluate((n) => (window.__idris.ribbon().find((t) => t.n === n) || {}).tab, tool);
-      ok(tab, 'no ' + tool + ' tool in the ribbon');
-      await page.evaluate((t) => { const b = [...document.querySelectorAll('#xrib .xr-tabs button')].find((x) => x.textContent.trim() === t); if (b) b.click(); }, tab);
-      await page.waitForTimeout(250);
-      const hit = await page.evaluate((n) => { const b = [...document.querySelectorAll('#xrib .xr-t')].find((x) => x.textContent.trim() === n); if (!b) return false; b.click(); return true; }, tool);
+      /* every ribbon tab in turn, until the tool's own button is on screen: a spec must not guess which tab holds it */
+      const hit = await page.evaluate((n) => {
+        for (const t of document.querySelectorAll('#xrib .xr-tabs button')) {
+          t.click();
+          const b = [...document.querySelectorAll('#xrib .xr-t')].find((x) => ((x.querySelector('.xr-n') || {}).textContent || '').trim() === n);
+          if (b) { b.click(); return true; }
+        }
+        return false;
+      }, tool);
       ok(hit, 'the ' + tool + ' button could not be clicked');
       await page.waitForTimeout(700);
       const s = await page.evaluate(seen, key);
