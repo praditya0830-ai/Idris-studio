@@ -6823,6 +6823,7 @@ const matMassG = (p, info) => { const m = matResolved(p);
     const wrap = lp.apply(this, arguments);
     const p = state.part;
     if (!p || !wrap || !wrap.querySelectorAll) return wrap;
+    wrap.setAttribute('data-props', 'p7');
     const m = matResolved(p);
     const g = matMassG(p, partInfo);
     /* the kernel's own mass is the volume times a density: with no sourced density there is no mass, not zero */
@@ -6850,7 +6851,10 @@ const matMassG = (p, info) => { const m = matResolved(p);
       } else {
         const what = (m && (m.text || m.grade)) || String(p.material || '');
         put(massRow.querySelector('span'), L('not checked', 'belum dicek'));
-        put(massRow.querySelector('em'), what
+        /* the reason needs a place on the row: a row drawn without one gets it now */
+        let why = massRow.querySelector('em');
+        if (!why) { why = document.createElement('em'); massRow.append(why); }
+        put(why, what
           ? L(`Massa: belum dicek. Material ‘${what}’ tidak ada di tabel material`, `Massa: belum dicek. Material ‘${what}’ tidak ada di tabel material`)
           : L('Mass: not checked. The part has no material with a sourced density.', 'Massa: belum dicek. Part ini tidak punya material dengan densitas bersumber.'));
         massRow.setAttribute('data-mass', 'not_checked');

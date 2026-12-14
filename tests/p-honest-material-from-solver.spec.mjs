@@ -42,14 +42,20 @@ const build = (resolved) => page.evaluate(async (res) => {
   I.state.part = { name: 'p7 box', material: 'aluminium', materialResolved: res || undefined, features: [
     { id: 'b1', type: 'shape', p: { kind: 'box', L: 40, W: 30, H: 20, x: 0, y: 0, z: 0, op: 'add' } }] };
   await I.tools.rebuildPart(true);
-  const rows = [...document.querySelectorAll('#cadProps .lprow')];
+  for (let i = 0; i < 600; i++) {
+    const info = typeof I.partInfo === 'function' ? (I.partInfo() || {}) : (I.partInfo || {});
+    if (info.vol > 0) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  const scope = document.querySelector('[data-props="p7"]') || document.querySelector('#cadProps');
+  const rows = scope ? [...scope.querySelectorAll('.lprow')] : [];
   const lab = (r) => (((r.querySelector('b') || {}).textContent) || '').trim();
   const mat = rows.find((r) => /^(Material|Bahan)$/i.test(lab(r)));
   const mass = rows.find((r) => /^(Mass|Massa)$/i.test(lab(r)));
   const read = (r) => r ? { value: ((r.querySelector('span') || {}).textContent || '').trim(),
     src: ((r.querySelector('em') || {}).textContent || '').trim(), mass: r.getAttribute('data-mass') } : null;
   return { mat: read(mat), mass: read(mass), vol: (I.partInfo() || {}).vol || null,
-    text: (document.querySelector('#cadProps') || {}).innerText || '' };
+    text: (scope || {}).innerText || '' };
 }, resolved);
 
 console.log('\nA variant the solver resolved (S235JR, 7850 kg/m3)');
