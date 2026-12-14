@@ -6191,6 +6191,28 @@ function toggleDocMenu() {
   setTimeout(() => document.addEventListener('pointerdown', (e) => { if (!m.contains(e.target) && !b.contains(e.target)) { m.remove(); b.setAttribute('aria-expanded', 'false'); } }, { once: true }), 0);
 }
 const lpRow = (label, value, src) => h('div', { class: 'lprow' }, h('b', null, label), h('span', null, String(value)), src ? h('em', null, src) : null);
+/* P9 of 14 Dec 2026 (Tim solver): when the brief names a material without a grade ("bronze", "steel plate"), the
+ * solver uses the nearest grade in its table and labels it `assumed`. Properties shows that label as a note, with the
+ * reason the solver wrote: a grade chosen for the engineer is never shown as the engineer's own word. */
+{ const jt = jobOpenTree; if (typeof jt === 'function') jobOpenTree = function (cad) {
+    const r = jt.apply(this, arguments); const p = state.part;
+    const res = cad && cad.material_resolved;
+    if (r && p && res && typeof res === 'object') {
+      if (res.provenance === 'assumed' || res.assumed_why) p.materialApprox = String(res.assumed_why || res.text || '');
+      else delete p.materialApprox;
+    }
+    return r; }; }
+{ const lp = lpProperties;
+  lpProperties = function () {
+    const w = lp.apply(this, arguments);
+    const p = state.part;
+    if (!p || !w || !w.querySelector || !p.materialApprox || w.querySelector('#matApprox')) return w;
+    const note = h('p', { class: 'lphint matapprox', id: 'matApprox' },
+      L('Approximate grade: ', 'Grade pendekatan: ') + String(p.materialApprox));
+    const cmat = w.querySelector('.cmat');
+    if (cmat) cmat.before(note); else w.append(note);
+    return w;
+  }; }
 /** Properties for whatever is selected: a feature step, the part, or the open variant. Numbers keep their source. */
 function lpProperties() {
   const wrap = h('div', { class: 'lpprops' }, h('div', { class: 'lphd2' }, L('Properties', 'Properti')));
