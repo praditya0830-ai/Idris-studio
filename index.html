@@ -7674,7 +7674,7 @@ async function buildPart(pArg) {
     /* the AI code step's snippet is not a parameter set: it reaches the kernel exactly as the solver wrote it */
     if (ft.type === 'ai_code_step') q = { ...ft.p };
     else try { q = typeof resolveParams === 'function' ? resolveParams(ft.p, pscope, ft.type) : ft.p; }
-    catch (e) { ft.err = String((e && e.message) || e).slice(0, 220); continue; }
+    catch (e) { ft.err = kernelErrText(e).slice(0, 220); continue; }
     try {
       const pos = (v) => { if (!(+v > 0)) throw new Error(L('Sizes must be above 0 mm.', 'Ukuran harus di atas 0 mm.')); return +v; };
       if (ft.type === 'ai_code_step') {
@@ -8572,7 +8572,7 @@ async function buildPart(pArg) {
         if (!body) throw new Error(L('No body yet.', 'Belum ada body.'));
         body = q.kind === 'mirror' ? body.fuse(body.clone().mirror(q.plane, [0, 0, 0])) : body.translate([+q.dx, +q.dy, +q.dz]);
       }
-    } catch (e) { ft.err = String((e && e.message) || e).slice(0, 220) || L('The kernel could not build this feature.', 'Kernel tidak bisa membangun fitur ini.'); }
+    } catch (e) { ft.err = kernelErrText(e).slice(0, 220) || L('The kernel could not build this feature.', 'Kernel tidak bisa membangun fitur ini.'); }
   }
   const open = sketches.filter((x) => !x.used);
   const sheet = sm.t > 0 ? { t: sm.t, R: sm.R, k: sm.k, mat: sm.mat, L: sm.L, W: sm.W, flat: sm.flat, folds: sm.folds.slice() } : null;
@@ -8617,7 +8617,7 @@ async function rebuildPart(fit) {
         return { surface: true, area, size: [0, 1, 2].map((k) => b[1][k] - b[0][k]), vol: null, mass: null, rho: mat[1], mat, sheet: null }; })() : null);
   } catch (e) {
     partInfo = null; say(h('div', { class: 'warnbox bad' }, h('b', null, L('The CAD kernel could not load', 'Kernel CAD tidak bisa dimuat')),
-      para(L(`The part tools need the kernel files in a kernel/ (or Kernel/) folder next to index.html (${String(e.message || e).slice(0, 120)}).`, `Alat part butuh file kernel di folder kernel/ (atau Kernel/) di samping index.html (${String(e.message || e).slice(0, 120)}).`))));
+      para(L(`The part tools need the kernel files in a kernel/ (or Kernel/) folder next to index.html (${kernelErrText(e).slice(0, 120)}).`, `Alat part butuh file kernel di folder kernel/ (atau Kernel/) di samping index.html (${kernelErrText(e).slice(0, 120)}).`))));
   } finally {
     partBusy = false; logRebuild(state.part ? state.part.name : 'Part', 1, _t0);
     /* Bagian 4: an edit is a different tree than the one the job was built from. The first build of an opened
@@ -8632,6 +8632,47 @@ async function rebuildPart(fit) {
     savePart(); renderCad(); renderTree();
   }
 }
+/* ---- P1 (14 Dec 2026, Tim solver): the action log says what the rebuild really did.
+ * The G2 log wrote `rebuild ok` in `rebuildPart`'s `finally`, whatever the tree said, so a part whose fillet the kernel
+ * refused was logged as a pass. Muse's 14 Dec run also saw `[object WebAssembly.Exception]` in the tree: replicad's
+ * OpenCascade error is a WebAssembly.Exception, and `String(e)` on it is not a message.
+ *   1. `kernelErrText(e)` reads the message from the exception (message, reason, cause, the exception's own
+ *      arguments) and never returns a bare object; with no message at all it says so in words;
+ *   2. the log entry of a rebuild follows the tree: a failed step makes it `fail`, with the step's name and the
+ *      same message the tree shows. A rebuild whose steps all built stays `ok`. */
+function kernelErrText(e) {
+  const nothing = L('kernel error without a message (OpenCascade)', 'kernel error tanpa pesan (OpenCascade)');
+  if (e == null) return nothing;
+  if (typeof e === 'string') return e.trim() || nothing;
+  const plain = (v) => (typeof v === 'string' && v.trim() && !/^\[object .*\]$/.test(v.trim())) ? v.trim() : null;
+  for (const pick of [() => e.message, () => e.reason, () => (e.cause && e.cause.message),
+    () => (e.error && e.error.message), () => (e.original && e.original.message)]) {
+    let v = null; try { v = pick(); } catch (x) { v = null; }
+    const s = plain(v); if (s) return s;
+  }
+  /* a WebAssembly.Exception: its own arguments are the only place the text can be */
+  try {
+    if (typeof WebAssembly !== 'undefined' && WebAssembly.Exception && e instanceof WebAssembly.Exception) {
+      for (let i = 0; i < 3; i++) {
+        let a = null; try { a = e.getArg(e.tag || 0, i); } catch (x) { a = null; }
+        const s = plain(a); if (s) return s;
+      }
+    }
+  } catch (x) { /* not that kind of error */ }
+  let s = ''; try { s = String(e); } catch (x) { s = ''; }
+  return plain(s) || nothing;
+}
+{ const lr = logRebuild;
+  logRebuild = function (name, count, t0) {
+    const p = state.part, feats = (p && Array.isArray(p.features)) ? p.features : [];
+    const bad = feats.map((f, i) => [f, i]).filter(([f]) => !!(f && f.err));
+    if (!bad.length) return lr.apply(this, arguments);
+    const secs = ((performance.now() - t0) / 1000).toFixed(1);
+    const [ft, i] = bad[0], step = `${i + 1}. ${featName(ft)}`, msg = String(ft.err).slice(0, 160);
+    logAction('rebuild', 'fail', `${name} · ${step}: ${msg}`);
+    const d = document.querySelector('#doneMark');
+    if (d) d.textContent = L('Rebuild failed', 'Rebuild gagal') + ' · ' + name + ' · ' + step + ' · ' + secs + ' s';
+  }; }
 function startPart(saved) {
   if (state.busy) return;
   if (state.variants.length || state.data) { resetAll(); }
@@ -11330,7 +11371,7 @@ async function rebuildGen(fit) {
     const cam = fit ? null : [viewer.yaw, viewer.pitch, viewer.dist, viewer.target]; viewer.setParts(parts);
     if (cam) { [viewer.yaw, viewer.pitch, viewer.dist, viewer.target] = cam; viewer.dirty = true; }
     $('#vempty').classList.add('hide');
-  } catch (e) { g.err = String((e && e.message) || e).slice(0, 300); genRes = null; viewer.clear(); $('#vempty').classList.remove('hide'); }
+  } catch (e) { g.err = kernelErrText(e).slice(0, 300); genRes = null; viewer.clear(); $('#vempty').classList.remove('hide'); }
   finally { genBusy = false; genTouch(); savePart(); renderCad(); renderTree(); }
 }
 /* overhang area and bed contact from the kernel mesh (Z up = print orientation as modelled) */
