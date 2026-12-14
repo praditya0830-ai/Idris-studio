@@ -47,13 +47,15 @@ const build = (r) => page.evaluate(async (radius) => {
   const log = I.actionLog();
   const last = [...log].reverse().find((e) => e.action === 'rebuild') || null;
   const row = document.querySelector('#cadLeft .pft li:nth-child(2)');
+  /* the step's message is the button's title (a hover tooltip), not the row's */
+  const btn = row ? row.querySelector('.pfn') : null;
   const ft = I.state.part.features[1];
   return {
     err: ft && ft.err ? String(ft.err) : null,
     entry: last,
     rows: log.filter((e) => e.action === 'rebuild').map((e) => e.result),
     treeText: row ? (row.innerText || '').replace(/\s+/g, ' ').trim() : null,
-    treeTitle: row ? row.getAttribute('title') : null,
+    treeTitle: btn ? btn.getAttribute('title') : null,
     volume: (I.partInfo() || {}).vol || null,
   };
 }, r);
@@ -76,6 +78,7 @@ await check('the log carries the same message as the tree', () => {
 });
 await check('the tree row shows that message', () => {
   const shown = (bad.treeTitle || '') + ' ' + (bad.treeText || '');
+  ok(!/\[object /.test(shown), 'the tree shows a bare object: ' + shown);
   ok(shown.includes(bad.err.slice(0, 30)), 'the row does not show the message: ' + shown);
 });
 
