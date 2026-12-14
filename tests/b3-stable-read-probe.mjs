@@ -56,13 +56,25 @@ await page.addInitScript(() => {
 await page.goto(BASE, { waitUntil: 'domcontentloaded' });
 await page.fill('#inp', 'design a mounting bracket plate 120x80x8 with 4 holes M8');
 await page.press('#inp', 'Enter');
-/* wait for the first kernel build plus a few more steps, or for the build to end */
-for (let i = 0; i < 300; i++) {
-  const n = await page.evaluate(() => (window.__p && window.__p.caps.length) || 0);
-  const live = await page.evaluate(() => !!document.querySelector('#liveBox'));
-  if (n >= 3 && (!live || i > 220)) break;
-  await new Promise((r) => setTimeout(r, 140));
+/* a timeline every 400 ms, so "no caption" cannot be confused with "the page was never asked" */
+const timeline = [];
+for (let i = 0; i < 60; i++) {
+  const s = await page.evaluate(() => ({
+    box: !!document.querySelector('#liveBox'),
+    cap: String((document.querySelector('#liveBox .lb-step') || {}).textContent || '').replace(/\s+/g, ' ').trim(),
+    rows: document.querySelectorAll('#cadLeft ol.pft li:not([hidden])').length,
+    all: document.querySelectorAll('#cadLeft ol.pft li').length,
+    done: String((document.querySelector('#doneMark') || {}).textContent || ''),
+    live: !!(window.__idris && window.__idris.state.part && window.__idris.state.part.tree && window.__idris.state.part.tree.live),
+    caps: (window.__p && window.__p.caps.length) || 0,
+    reduced: !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches),
+  }));
+  timeline.push(s);
+  if (s.caps >= 4 && !s.box) break;
+  if (i === 59) break;
+  await new Promise((r) => setTimeout(r, 400));
 }
+const reduced = timeline.length ? timeline[0].reduced : null;
 const caps = await page.evaluate(() => (window.__p && window.__p.caps) || []);
 const tree = await page.evaluate(() => {
   const ol = document.querySelector('#cadLeft ol.pft');
@@ -70,7 +82,10 @@ const tree = await page.evaluate(() => {
 });
 await browser.close();
 
-console.log('every step caption the page drew (tree at that same render):');
+console.log(`prefers-reduced-motion: reduce = ${reduced}`);
+console.log('timeline (400 ms apart):');
+timeline.forEach((s, i) => console.log(`  ${String(i * 0.4).padStart(4)}s box=${s.box ? 'yes' : 'no '} caption="${s.cap}" rows=${s.rows}/${s.all} live=${s.live} caps=${s.caps} done="${s.done}"`));
+console.log('\nevery step caption the page drew (tree at that same render):');
 caps.forEach((c, i) => console.log(`  ${String(i + 1).padStart(2)}. ${c.t}  | tree rows ${c.rows} shown of ${c.all}`));
 const wrong = caps.filter((c) => /^Step \d+\/(\d+)/.test(c.t) && c.t.match(/^Step \d+\/(\d+)/)[1] !== '6');
 console.log(`\ncaptions: ${caps.length}, captions that name a total other than 6: ${wrong.length}`);

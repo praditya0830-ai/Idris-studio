@@ -95,9 +95,16 @@ try {
   /* the state that stands still: the whole tree, after one rebuild has finished */
   await page.waitForFunction(() => document.querySelectorAll('#cadLeft ol.pft li').length === 6
     && /Rebuild selesai/.test((document.querySelector('#doneMark') || {}).textContent || ''), null, { timeout: 90000 });
-  const tree = await page.evaluate(() => [...document.querySelectorAll('#cadLeft ol.pft li b')].map((b) => String(b.textContent || '').trim()));
-  check('feature tree: 6 rows in the solver order', tree.length === 6 && /^1\. Sketch/.test(tree[0])
-    && /^2\. Push/.test(tree[1]) && tree.slice(2).every((t, i) => new RegExp(`^${i + 3}\\. Hole`).test(t)), tree.join(' | '));
+  const tree = await page.evaluate(() => ({
+    done: String((document.querySelector('#doneMark') || {}).textContent || ''),
+    lis: [...document.querySelectorAll('#cadLeft ol.pft li')].map((li) => (li.hidden ? 'hidden: ' : 'shown: ')
+      + String(li.innerText || '').replace(/\s+/g, ' ').trim()) }));
+  /* rows 2..6 are still hidden while the live build runs: only the row's own words are checked here, not its state */
+  const rowName = (t) => String(t).replace(/^(shown|hidden): /, '');
+  const names = tree.lis.map(rowName);
+  check('feature tree: 6 rows in the solver order', names.length === 6 && /^1\. Sketch/.test(names[0])
+    && /^2\. Push/.test(names[1]) && names.slice(2).every((t, i) => new RegExp(`^${i + 3}\\. Hole`).test(t)),
+    JSON.stringify(tree));
 
   // live build: read the captions the page drew, not one instant of a running build
   let seen = [];
@@ -159,4 +166,5 @@ try {
   await browser.close();
 }
 console.log(ok ? 'ALL PASS' : 'FAILURES');
-process.exit(ok ? 0 : 1);
+/* exitCode, not exit(): process.exit drops stdout that is still buffered, and a run started by run-specs writes to a pipe */
+process.exitCode = ok ? 0 : 1;

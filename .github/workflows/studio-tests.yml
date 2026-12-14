@@ -158,11 +158,19 @@ jobs:
               echo "run $i: PASS"
               pass=$((pass + 1))
             else
-              echo "run $i: FAIL"
-              grep -E '^FAIL ' "/tmp/b3-$i.log" | sed 's/^/    /' || true
+              echo "run $i: FAIL (full output below)"
+              sed 's/^/    /' "/tmp/b3-$i.log"
               fail=$((fail + 1))
             fi
           done
           echo ""
           echo "$pass/$RUNS runs passed, $fail failed"
           exit $fail
+
+      - name: Keep the per-run logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: b3-per-run-logs
+          path: /tmp/b3-*.log
+          if-no-files-found: ignore
