@@ -57,7 +57,13 @@ const buildBox = (page) => page.evaluate(async () => {
   I.state.part = { name: 'p13 box', material: 'steel', features: [
     { id: 'b1', type: 'shape', p: { kind: 'box', L: 40, W: 30, H: 20, x: 0, y: 0, z: 0, op: 'add' } }] };
   await I.tools.rebuildPart(true);
-  return !!(I.partInfo && I.partInfo.vol);
+  /* the kernel builds in the background: wait for a volume instead of reading it once */
+  for (let i = 0; i < 600; i++) {
+    const info = typeof I.partInfo === 'function' ? (I.partInfo() || {}) : (I.partInfo || {});
+    if (info.vol > 0) return true;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return false;
 });
 
 for (const [w, hgt] of [[1920, 1080], [1280, 720]]) {
