@@ -1326,10 +1326,10 @@ if(t==="system")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"lig
           <button id="bEnv" title="Show allowed envelope" disabled><svg class="i"><use href="#i-env"/></svg></button>
           <button id="bEdit" title="Edit: drag handles on the model" disabled hidden><svg class="i"><use href="#i-fit"/></svg></button>
           <button id="bAssemble" title="Watch it assemble, step by step" disabled hidden><svg class="i"><use href="#i-asm"/></svg></button>
-          <button id="bExplode" title="Exploded view: slide the bolted cover off" disabled hidden><svg class="i"><use href="#i-explode"/></svg></button>
+          <button id="bExplode" title="Exploded view: slide the bolted cover off" disabled hidden><svg class="i"><use href="#i-explode"/></svg></button><span class="sep"></span><button id="bLog" title="Action log">Log</button>
         </div>
         <div class="ovl" id="ovl" aria-hidden="true"></div>
-        <div class="vlabel" id="vlabel"></div>
+        <div class="vlabel" id="vlabel"></div><div id="doneMark" style="position:fixed;left:12px;bottom:12px;z-index:60;background:rgba(20,24,32,.85);color:#fff;padding:4px 10px;border-radius:6px;font-size:12px"></div><div id="logPanel" hidden style="position:fixed;right:12px;bottom:48px;z-index:61;width:min(480px,90vw);max-height:50vh;overflow:auto;background:#141820;color:#e8ecf4;padding:10px;border-radius:8px;font-size:12px"><button id="logCopy" type="button">Salin</button><pre id="logList" style="white-space:pre-wrap"></pre></div>
         <div class="skangle" id="skAngle" role="status" hidden></div>
         <div class="vinfo" id="vinfo" hidden></div>
         <div class="legend" id="legend" hidden></div>
@@ -2472,7 +2472,7 @@ function chips(list) {
   list.forEach((c) => box.append(h('button', { class: 'chip' + (c.primary ? ' primary' : ''), onclick: () => { c.fn ? (addUser(c.label), c.fn()) : handleText(c.text || c.label, { local: true }); } }, c.label)));
   return box;
 }
-function say(...blocks) { const b = aiMsg(); blocks.forEach((x) => { if (x == null || x === false) return; b.append(typeof x === 'string' ? para(x) : x); }); scrollDown(); return b; }
+/* G2 action log (display only): last 200 entries {t, action, result, detail}. */ const actionLog = []; function logAction(action, result, detail) { actionLog.push({ t: new Date().toISOString(), action, result, detail: String(detail == null ? '' : detail).slice(0, 200) }); if (actionLog.length > 200) actionLog.splice(0, actionLog.length - 200); } function logSay(b) { try { logAction('say', b.querySelector('.warnbox.bad') ? 'fail' : (b.querySelector('.warnbox') ? 'not_yet' : 'ok'), (b.textContent || '').trim().slice(0, 200)); } catch (e) {} } function setDoneWorking(n, N) { const d = document.querySelector('#doneMark'); if (d) d.textContent = 'working… ' + n + '/' + N; } function logRebuild(name, count, t0) { const secs = ((performance.now() - t0) / 1000).toFixed(1); logAction('rebuild', 'ok', name + ' · ' + count + ' part · ' + secs + ' s'); const d = document.querySelector('#doneMark'); if (d) d.textContent = 'Rebuild selesai · ' + name + ' · ' + secs + ' s'; } { const _ac = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.hasAttribute && this.hasAttribute('download')) logAction('download', 'ok', this.getAttribute('download') || ''); return _ac.call(this); }; const _bl = document.querySelector('#bLog'), _lp = document.querySelector('#logPanel'); const _txt = () => actionLog.map((e) => e.t + ' ' + e.action + ' ' + e.result + ' ' + e.detail).join(String.fromCharCode(10)); if (_bl && _lp) _bl.onclick = () => { _lp.hidden = !_lp.hidden; const l = document.querySelector('#logList'); if (l) l.textContent = _txt(); }; const _cp = document.querySelector('#logCopy'); if (_cp) _cp.onclick = () => { if (navigator.clipboard) navigator.clipboard.writeText(_txt()); }; } function say(...blocks) { const b = aiMsg(); blocks.forEach((x) => { if (x == null || x === false) return; b.append(typeof x === 'string' ? para(x) : x); }); scrollDown(); logSay(b); return b; }
 
 function thinking(steps) {
   const lis = steps.map((t) => h('li', { class: 'wait' }, h('span', { class: 'ic' }), t));
@@ -3194,7 +3194,7 @@ function clearViewport() {
   $('#vempty').classList.remove('hide'); setToolbar(false); $('#vlabel').textContent = '';
   ['#bWire', '#bSection'].forEach((s) => $(s).classList.remove('on')); $('#bSolid').classList.add('on');
 }
-function setToolbar(on) { document.querySelectorAll('.hud button').forEach((b) => { b.disabled = !on; }); }
+function setToolbar(on) { document.querySelectorAll('.hud button').forEach((b) => { if (b.id !== 'bLog') b.disabled = !on; }); }
 function setBusy(b) {
   sendBtn.disabled = b;
   const has = !!state.variants.length;
@@ -8568,7 +8568,7 @@ function meshToSTL(m) {
 const zUp = (m) => { const v = Float32Array.from(m.vertices); for (let i = 0; i < v.length; i += 3) { const y = v[i + 1]; v[i + 1] = v[i + 2]; v[i + 2] = -y; } return { vertices: v, triangles: m.triangles }; };
 let partShape = null;
 async function rebuildPart(fit) {
-  if (!state.part) return; partBusy = true; renderCad(); const seq = ++partSeq;
+  if (!state.part) return; partBusy = true; renderCad(); const seq = ++partSeq; const _t0 = performance.now(); setDoneWorking(0, (state.part.features || []).length || 1);
   try {
     const out = await buildPart(); if (seq !== partSeq || !state.part) return;
     partShape = out.body; const parts = [];
@@ -8595,7 +8595,7 @@ async function rebuildPart(fit) {
     partInfo = null; say(h('div', { class: 'warnbox bad' }, h('b', null, L('The CAD kernel could not load', 'Kernel CAD tidak bisa dimuat')),
       para(L(`The part tools need the kernel files in a kernel/ (or Kernel/) folder next to index.html (${String(e.message || e).slice(0, 120)}).`, `Alat part butuh file kernel di folder kernel/ (atau Kernel/) di samping index.html (${String(e.message || e).slice(0, 120)}).`))));
   } finally {
-    partBusy = false;
+    partBusy = false; logRebuild(state.part ? state.part.name : 'Part', 1, _t0);
     /* Bagian 4: an edit is a different tree than the one the job was built from. The first build of an opened
      * variant is the baseline; every later one is an edit, and it is sent to the server to be built, measured and
      * judged against the locked contract. */
@@ -11697,14 +11697,14 @@ function assyStart() {
   const first = state.part && (state.part.features.length || state.part.gen) ? JSON.parse(JSON.stringify(state.part)) : null;
   state.part = null; genRes = null;
   state.assy2 = { id: Date.now().toString(36) + 'a', name: L('Assembly', 'Assembly') + ' ' + (loadAssys().length + 1), comps: [], mates: [], findings: [], log: [] };
-  if (first) state.assy2.comps.push({ cid: 'c1', src: 'part', part: first, name: first.name, t: [0, 0, 0], rz: 0 });
+  if (first) state.assy2.comps.push({ cid: 'c1', src: 'part', part: first, name: first.name, t: [0, 0, 0], rz: 0, ...(first.id ? { link: first.id } : {}) });
   say(para(L('Assembly started. Insert parts (saved parts or the Library), then press Auto Assembly: IDRIS stacks them, lines up the holes, adds ISO bolts from the solver catalog, checks every bolt and looks for clashes. Every change it wants is asked first.',
     'Assembly dimulai. Masukkan part (part tersimpan atau Library), lalu tekan Auto Assembly: IDRIS menumpuknya, menyejajarkan lubang, menambah baut ISO dari katalog solver, mengecek setiap baut, dan mencari tabrakan. Setiap perubahan yang diusulkan ditanyakan dulu.')));
   assyRebuild(true);
 }
 function assyLeave() { saveAssy(); state.assy2 = null; assySel = null; assyMesh = null; viewer.clear(); $('#vempty').classList.remove('hide'); renderCad(); renderTree(); }
 function assyNextId() { const a = state.assy2; let i = a.comps.length + 1; while (a.comps.some((c) => c.cid === 'c' + i)) i++; return 'c' + i; }
-function assyInsertPart(part) { const a = state.assy2; const c = { cid: assyNextId(), src: 'part', part: JSON.parse(JSON.stringify(part)), name: part.name, t: [0, 0, 0], rz: 0 };
+function assyInsertPart(part) { const a = state.assy2; const c = { cid: assyNextId(), src: 'part', part: JSON.parse(JSON.stringify(part)), name: part.name, t: [0, 0, 0], rz: 0, ...(part.id && loadParts().some((x) => x.id === part.id) ? { link: part.id } : {}) };
   const top = a.info ? Math.max(0, ...a.info.filter((x) => x.ok).map((x) => x.bounds[1][2])) : 0; c.t[2] = top; a.comps.push(c); assySel = c.cid; assyRebuild(true); }
 async function assyInsertBolt(M, len, at) { const a = state.assy2;
   try { const dm = await catBoltDims(M); const Ls = len || dm.lengths[Math.floor(dm.lengths.length / 3)];
@@ -11735,13 +11735,26 @@ function assyBuildCaption(i, n, c, done) {
     h('div', { class: 'lb-btns' }, h('button', { class: 'chip', 'data-assy-skip': '1', onclick: () => { assyLiveSkip = true; assyBuildCaption(0, 0, {}, true); } }, L('Skip to the end', 'Lewati ke akhir'))));
 }
 async function assyRebuild(fit) {
-  const a = state.assy2; if (!a) return; assyBusy = true; renderCad();
+  const a = state.assy2; if (!a) return; assyBusy = true; renderCad(); const _t0 = performance.now(); setDoneWorking(0, a.comps.length);
   const parts = [], info = [];
   assyLiveSkip = liveReduced() || document.body.classList.contains('executor');
+  /* E2 (13 Dec 2026): the caption used to hold every component for 350 ms, so 164 components waited 57 s for the
+     animation alone (Muse's V8 test: rebuild > 60 s from ~164 components). The caption now shares a 3 s budget. */
+  const t0 = performance.now(), hold = a.comps.length ? Math.min(350, 3000 / a.comps.length) : 0;
+  /* E2: a component inserted from a saved part is linked to it by id: the rebuild uses the part as it is saved now,
+     so changing the source changes every copy. Each distinct source is built once and cloned for its copies. */
+  const saved = new Map(loadParts().map((x) => [x.id, x])), built = new Map(); let unique = 0;
+  const srcOf = (c) => { if (c.link && saved.has(c.link)) c.part = JSON.parse(JSON.stringify(saved.get(c.link))); return c.part; };
+  const keyOf = (c) => c.src === 'part' ? 'part:' + JSON.stringify([c.part.features, c.part.gen && c.part.gen.code, c.part.gen && c.part.gen.params, c.part.params, c.part.config])
+    : c.src + ':' + JSON.stringify(c[c.src]);
+  const shapeFor = async (R, c) => { const k = keyOf(c); if (!built.has(k)) { unique++;
+      built.set(k, await (c.src === 'bolt' ? boltShape(R, c.bolt) : c.src === 'nut' ? nutShape(R, c.nut) : c.src === 'washer' ? washerShape(R, c.washer) : shapeOfPart(c.part)).catch((e) => ({ err: e }))); }
+    const got = built.get(k); if (got && got.err) throw got.err; return got.clone(); };
   try { const R = await kernel();
     for (const [i, c] of a.comps.entries()) {
-      if (!assyLiveSkip) { assyBuildCaption(i + 1, a.comps.length, c, false); await liveSleep(350); }
-      try { let sh = c.src === 'bolt' ? await boltShape(R, c.bolt) : c.src === 'nut' ? nutShape(R, c.nut) : c.src === 'washer' ? washerShape(R, c.washer) : await shapeOfPart(c.part);
+      setDoneWorking(i + 1, a.comps.length); if (!assyLiveSkip) { assyBuildCaption(i + 1, a.comps.length, c, false); await liveSleep(hold); }
+      if (c.src === 'part') srcOf(c);
+      try { let sh = await shapeFor(R, c);
         if (c.rz) sh = sh.rotate(c.rz, [0, 0, 0], [0, 0, 1]); sh = sh.translate(c.t);
         /* S19: a mirrored component is the mirror of its source where the source already is */
         if (c.mir) sh = sh.mirror(c.mir);
@@ -11751,10 +11764,11 @@ async function assyRebuild(fit) {
       catch (e) { info.push({ cid: c.cid, ok: false, err: String((e && e.message) || e).slice(0, 200) }); }
     }
     a.info = info;
+    a.lastRebuild = { s: +((performance.now() - t0) / 1000).toFixed(2), comps: a.comps.length, unique };
     if (parts.length) { const cam = fit ? null : [viewer.yaw, viewer.pitch, viewer.dist, viewer.target]; viewer.setParts(parts); if (cam) { [viewer.yaw, viewer.pitch, viewer.dist, viewer.target] = cam; viewer.dirty = true; } $('#vempty').classList.add('hide'); }
     else { viewer.clear(); $('#vempty').classList.remove('hide'); }
   } catch (e) { say(para(L(`The CAD kernel could not build the assembly: ${e.message}`, `Kernel CAD tidak bisa membangun assembly: ${e.message}`), 'm')); }
-  finally { assyBuildCaption(0, 0, {}, true); assyBusy = false; saveAssy(); renderCad(); renderTree(); }
+  finally { assyBuildCaption(0, 0, {}, true); assyBusy = false; logRebuild(a.name, a.comps.length, _t0); saveAssy(); renderCad(); renderTree(); }
 }
 const assyInfo = (cid) => (state.assy2.info || []).find((x) => x.cid === cid);
 /* clash check: OpenCascade common volume between every pair (a bolt inside its own tapped hole is expected: thread not modelled) */
@@ -12275,6 +12289,10 @@ function renderAssyCad() {
     const num = (k, lab) => h('label', null, h('span', null, lab), h('span', { class: 'pnum' }, h('input', { type: 'number', value: +(+ed[k]).toFixed(3), step: 'any', oninput: (e) => { ed[k] = +e.target.value; } }), h('em', null, k === 'rz' ? '°' : 'mm')));
     pr.append(...[h('h2', null, h('span', null, c.name), h('span', { class: 'phd' }, h('small', null, c.src === 'bolt' ? 'ISO 4762' : L('Component', 'Komponen')))),
       inf && !inf.ok ? h('div', { class: 'warnbox bad' }, inf.err) : null,
+      /* E2: a linked component follows its saved source part; Unlink keeps this copy as it is now */
+      c.src === 'part' ? (c.link ? h('p', { class: 'm', 'data-idris-field': 'assy.link' }, L(`Linked to the saved part “${c.part.name}”: change and save that part and every linked copy follows on the next rebuild. `, `Terhubung ke part tersimpan “${c.part.name}”: ubah dan simpan part itu, maka semua salinan yang terhubung ikut berubah saat rebuild berikutnya. `),
+          h('button', { class: 'linkbtn', 'data-idris-action': 'assy.unlink', onclick: () => { delete c.link; saveAssy(); renderCad(); say(para(L(`“${c.name}” is unlinked: it keeps its current shape.`, `“${c.name}” dilepas: bentuknya tetap seperti sekarang.`), 'm')); } }, L('Unlink', 'Lepas tautan')))
+        : h('p', { class: 'm' }, L('Not linked: this copy keeps its own feature tree.', 'Tidak terhubung: salinan ini memakai pohon fiturnya sendiri.'))) : null,
       h('div', { class: 'pform' }, num('x', L('Position X', 'Posisi X')), num('y', L('Position Y', 'Posisi Y')), num('z', L('Position Z', 'Posisi Z')), num('rz', L('Rotation about Z', 'Putaran sumbu Z')),
         h('div', { class: 'pact' }, h('button', { class: 'chip primary', disabled: assyBusy, onclick: () => { c.t = [+ed.x || 0, +ed.y || 0, +ed.z || 0]; c.rz = +ed.rz || 0; c.manual = c.src === 'bolt' ? true : c.manual; a.clashDone = false; assyRebuild(false); } }, L('Move', 'Pindahkan')),
           h('button', { class: 'chip', disabled: assyBusy, onclick: () => { a.comps = a.comps.filter((x) => x.cid !== c.cid); a.mates = a.mates.filter((m) => m.upper !== c.cid && m.lower !== c.cid && m.bolt !== c.cid); assySel = null; a.clashDone = false; assyRebuild(false); } }, L('Remove', 'Hapus')))),
@@ -12282,6 +12300,7 @@ function renderAssyCad() {
       c.src === 'bolt' ? para(L('Socket head cap screw from the solver catalog (ISO 4762 head and length). The thread is not modelled.', 'Baut kepala silinder dari katalog solver (kepala dan panjang ISO 4762). Ulir tidak dimodelkan.'), 'm') : null].filter(Boolean)); }
   /* S11-B6: the assembly (components) panel comes first; bolt checks follow it. */
   pr.append(h('h3', { class: 'gen-h' }, L('Assembly components', 'Komponen assembly')));
+  if (a.lastRebuild) pr.append(h('p', { class: 'm', id: 'assyRebuildTime' }, L(`Last rebuild: ${a.lastRebuild.comps} component(s), ${a.lastRebuild.unique} distinct shape(s) built, ${f(a.lastRebuild.s, 2)} s.`, `Rebuild terakhir: ${a.lastRebuild.comps} komponen, ${a.lastRebuild.unique} bentuk berbeda dibangun, ${f(a.lastRebuild.s, 2)} s.`)));
   pr.append(info.length ? h('ul', { class: 'gen-checks' }, info.map((x) => { const c = a.comps.find((q) => q.cid === x.cid) || {};
     return h('li', null, h('span', { class: 'cdot ' + (x.ok ? 'ok' : 'bad'), 'aria-hidden': 'true' }), h('div', null, h('b', null, c.name || x.cid), h('span', null, x.ok ? `${L('position', 'posisi')} x ${f(c.t[0], 1)} · y ${f(c.t[1], 1)} · z ${f(c.t[2], 1)} mm` : x.err))); }))
     : para(L('No components yet. Insert Component brings in saved parts, Library parts or ISO bolts.', 'Belum ada komponen. Insert Component memasukkan part tersimpan, part Library, atau baut ISO.'), 'm'));
@@ -19583,7 +19602,7 @@ function assyMass() {
       if (act === 'rename') { const a = state.assy2, n = prompt(L('Assembly name', 'Nama assembly'), a.name); if (n && n.trim()) { a.name = n.trim().slice(0, 60); saveAssy(); renderCad(); renderTree(); say(para(L(`Assembly renamed to ${a.name}.`, `Assembly diganti nama menjadi ${a.name}.`), 'm')); } return; }
     }
     return rf.apply(this, arguments); }; }
-window.__idris = { state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo,
+window.__idris = { actionLog: () => actionLog.slice(), state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo,
   /* read-only: the design-flow bar, so a spec checks the stages the job really sent */
   proc: () => ({ kind: procState.kind, rule: procState.rule, open: procState.open,
     rows: procRows().map((r) => `${r.stage}:${r.state}`) }),
