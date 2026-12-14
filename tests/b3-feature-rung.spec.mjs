@@ -73,7 +73,8 @@ await page.addInitScript(() => {
     if (last && last.t === rec.t) window.__b3.caps[window.__b3.caps.length - 1] = rec;   // repainted: keep the newest tree
     else window.__b3.caps.push(rec);
   };
-  new MutationObserver(snap).observe(document.documentElement,
+  /* observe(document), not documentElement: at init-script time the document can still have no root element */
+  new MutationObserver(snap).observe(document,
     { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['hidden'] });
 });
 

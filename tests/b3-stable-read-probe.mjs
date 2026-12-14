@@ -49,7 +49,8 @@ await page.addInitScript(() => {
     if (last && last.t === rec.t) window.__p.caps[window.__p.caps.length - 1] = rec;
     else window.__p.caps.push(rec);
   };
-  new MutationObserver(snap).observe(document.documentElement,
+  /* observe(document), not documentElement: at init-script time the document can still have no root element */
+  new MutationObserver(snap).observe(document,
     { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['hidden'] });
 });
 

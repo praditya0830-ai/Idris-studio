@@ -22,14 +22,8 @@ on:
   workflow_dispatch:
     inputs:
       runs:
-        description: how many times the repeat job runs b3-feature-rung
-        default: "5"
-      spec_ref:
-        description: ref whose specs are run (empty = the ref of this run)
-        default: ""
-      tools_ref:
-        description: ref to take tests/b3-stable-read-probe.mjs from (empty = the ref of this run)
-        default: ""
+        description: how many times the repeat job runs each spec
+        default: "20"
 
 jobs:
   studio:
@@ -109,10 +103,14 @@ jobs:
             /tmp/feed-server.log
           if-no-files-found: warn
 
-  # One spec, many times: the Gate's b3-feature-rung failed three times and passed when the job was run again, so on
-  # 14 Dec 2026 it was read too early (the page draws the tree and the caption while it holds only the steps built so
-  # far). The probe prints every caption the page draws and the tree of that same render; the table says how many of
-  # N runs passed. Manual only: it takes about half an hour.
+  # One spec, many times: the Gate's b3-feature-rung failed three times and passed when the job was run again, with
+  # no code change. Two questions are answered here, with numbers:
+  #
+  #   probe     what the page draws while a 6-step part is built (every step caption, with the tree of that same
+  #             render), on the Studio as it is on main and on the Studio of this ref.
+  #   table     b3-feature-rung N times in a row: once with the spec as it is on main, once with the spec of this ref.
+  #
+  # Manual only: it takes about half an hour.
   b3-repeat:
     name: b3-feature-rung, N runs in a row (manual)
     if: github.event_name == 'workflow_dispatch'
@@ -124,8 +122,6 @@ jobs:
       RUNS: ${{ inputs.runs }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.spec_ref || github.ref_name }}
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
@@ -136,36 +132,50 @@ jobs:
           npm i --no-save playwright
           npx playwright install --with-deps chromium
 
-      - name: Take the probe from its branch
+      - name: Serve the Studio of this ref on 3000, and the Studio of main on 3002
         run: |
-          git fetch --depth=1 origin "${{ inputs.tools_ref || github.ref_name }}"
-          git show "origin/${{ inputs.tools_ref || github.ref_name }}:tests/b3-stable-read-probe.mjs" > tests/b3-stable-read-probe.mjs
-
-      - name: Serve the Studio
-        run: |
+          git fetch --depth=1 origin main:refs/remotes/origin/main
+          git worktree add /tmp/main-studio origin/main
           python3 -m http.server 3000 --bind 127.0.0.1 >/tmp/studio-server.log 2>&1 &
-          for i in $(seq 1 40); do curl -fsS http://127.0.0.1:3000/index.html >/dev/null && break || sleep 1; done
+          python3 -m http.server 3002 --bind 127.0.0.1 --directory /tmp/main-studio >/tmp/main-server.log 2>&1 &
+          for i in $(seq 1 40); do
+            curl -fsS http://127.0.0.1:3000/index.html >/dev/null && curl -fsS http://127.0.0.1:3002/index.html >/dev/null && break || sleep 1
+          done
           curl -fsS http://127.0.0.1:3000/index.html >/dev/null
+          curl -fsS http://127.0.0.1:3002/index.html >/dev/null
 
-      - name: Probe — what the page draws during the live build (report only)
+      - name: Probe — the page as it is on main (report only)
+        run: node tests/b3-stable-read-probe.mjs
+        env:
+          BASE: http://127.0.0.1:3002/index.html
+          BASE_URL: http://127.0.0.1:3002
+
+      - name: Probe — the page of this ref (report only)
         run: node tests/b3-stable-read-probe.mjs
 
-      - name: Run b3-feature-rung N times in a row
+      - name: Run b3-feature-rung N times in a row, main's spec and this ref's spec
         run: |
-          pass=0; fail=0
-          for i in $(seq 1 "$RUNS"); do
-            if node tests/run-specs.mjs b3-feature-rung > "/tmp/b3-$i.log" 2>&1; then
-              echo "run $i: PASS"
-              pass=$((pass + 1))
-            else
-              echo "run $i: FAIL (full output below)"
-              sed 's/^/    /' "/tmp/b3-$i.log"
-              fail=$((fail + 1))
-            fi
-          done
+          table () {
+            spec="$1"; pass=0; fail=0
+            for i in $(seq 1 "$RUNS"); do
+              if node tests/run-specs.mjs "$spec" > "/tmp/$spec-$i.log" 2>&1; then
+                echo "  run $i: PASS"
+                pass=$((pass + 1))
+              else
+                echo "  run $i: FAIL (full output below)"
+                sed 's/^/    /' "/tmp/$spec-$i.log"
+                fail=$((fail + 1))
+              fi
+            done
+            echo "  $pass/$RUNS runs passed, $fail failed"
+            return $fail
+          }
+          echo "=== table 1: the spec as it is on main (before)"
+          git show origin/main:tests/b3-feature-rung.spec.mjs > tests/b3-old.spec.mjs
+          table b3-old || true
           echo ""
-          echo "$pass/$RUNS runs passed, $fail failed"
-          exit $fail
+          echo "=== table 2: the spec of this ref (after)"
+          table b3-feature-rung
 
       - name: Keep the per-run logs
         if: always()
