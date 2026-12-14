@@ -14563,6 +14563,55 @@ async function jobStop(job) {
   renderJob();
 }
 const statusDot = (s) => s === 'pass' ? 'ok' : s === 'fail' ? 'bad' : s === 'running' || s === 'waiting' ? 'run' : s === 'warn' ? 'warn' : 'muted';
+
+/* ---- P2 (14 Dec 2026, Tim solver): a progress card stops when the job stops.
+ * Muse's 14 Dec test: a job that ended in `ai_unavailable` or `failed` left the card saying "IDRIS sedang mendesain"
+ * with a running timer and a Stop button, and no banner. A status the server really sent was not in JOB_TERMINAL, so
+ * the page polled a finished job for ever. That is a false pass in the UI: the card said work was happening.
+ *   1. every end state the solver can send stops the poll and the card;
+ *   2. no Stop button on a card that has nothing left to stop, and no timer;
+ *   3. one banner with the end state in human words: `ai_unavailable` never shows a key, an HTTP code or JSON. */
+const JOB_END_STATES = ['done', 'not_finished', 'failed', 'ai_unavailable', 'ai_budget_reached', 'conflict',
+  'needs_input', 'stopped', 'ai_timeout', 'unverified', 'not_checked'];
+JOB_END_STATES.forEach((s) => { if (!JOB_TERMINAL.includes(s)) JOB_TERMINAL.push(s); });
+const AI_UNAVAILABLE_SAY = L('The IDRIS AI brain cannot be reached right now. Manual design and every check still work. Try again later.',
+  'Otak AI IDRIS sedang tidak bisa dihubungi. Desain manual dan semua pengecekan tetap jalan. Coba lagi nanti.');
+const AI_BUDGET_SAY = L('The AI budget for today is used up. Manual design and every check still work. Try again tomorrow.',
+  'Kuota AI hari ini sudah habis. Desain manual dan semua pengecekan tetap jalan. Coba lagi besok.');
+const STOPPED_SAY = L('The job was stopped. The variants that were finished are kept.',
+  'Job dihentikan. Varian yang sudah jadi tetap ada.');
+/* the end state in words; a technical error string never reaches an `ai_unavailable` card */
+function jobEndReason(job) {
+  const st = String(job.status || '');
+  if (st === 'ai_unavailable') return AI_UNAVAILABLE_SAY;
+  if (st === 'ai_budget_reached') return AI_BUDGET_SAY;
+  if (st === 'stopped') return STOPPED_SAY;
+  return String(job.error || '');
+}
+{ const jas = jobApplyStatus; jobApplyStatus = function (job, b) {
+    const r = jas.apply(this, arguments);
+    /* the words a person reads, not the provider's answer: a 401 body is not an explanation for an engineer */
+    if (job && job.status === 'ai_unavailable') job.error = AI_UNAVAILABLE_SAY;
+    if (job && job.status === 'ai_budget_reached') job.error = AI_BUDGET_SAY;
+    return r; }; }
+/* after every render: a card of a finished job shows the end state, and offers nothing to stop */
+function jobCardStop() {
+  const box = document.querySelector('#jobPanel'), job = designJob; if (!box || !job) return;
+  if (!JOB_END_STATES.includes(String(job.status))) return;
+  box.querySelectorAll('#jobStop').forEach((b) => b.remove());
+  box.querySelectorAll('#jobTimer,#jobIdle').forEach((b) => b.remove());
+  if (job.status === 'done') return;
+  const shown = [...box.querySelectorAll('.warnbox')].some((w) => (w.textContent || '').trim());
+  const why = jobEndReason(job);
+  if (!shown && !box.querySelector('#jobEndBanner')) {
+    box.append(h('div', { class: 'warnbox bad', id: 'jobEndBanner', 'data-status': String(job.status) },
+      h('b', null, L('This job has stopped: ', 'Job ini sudah berhenti: ')), why || L('no reason was sent', 'tidak ada alasan yang dikirim')));
+  }
+}
+{ const rj = renderJob; renderJob = function () {
+    const r = rj.apply(this, arguments);
+    try { jobCardStop(); } catch (e) { /* UI only: a card must never break the page */ }
+    return r; }; }
 /* ---- Part 6 (6 Dec 2026): the locked contract, every item, and the rounds that got here --------------------
  * The solver hands back the locked contract (`contract.items`) next to one check row per item (`contract.check`).
  * This panel shows the item's own words (`quote`), the value as written and in mm, its status, and the number the
