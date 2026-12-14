@@ -17,7 +17,13 @@ on:
   pull_request:
   push:
     branches: [main]
+  # The manual run exists for one repeated spec: a spec that fails sometimes and passes on a rerun needs the same
+  # spec run many times in a row before its result means anything (b3-feature-rung, 14 Dec 2026).
   workflow_dispatch:
+    inputs:
+      runs:
+        description: how many times the repeat job runs each spec
+        default: "20"
 
 jobs:
   studio:
@@ -96,3 +102,85 @@ jobs:
             /tmp/studio-server.log
             /tmp/feed-server.log
           if-no-files-found: warn
+
+  # One spec, many times: the Gate's b3-feature-rung failed three times and passed when the job was run again, with
+  # no code change. Two questions are answered here, with numbers:
+  #
+  #   probe     what the page draws while a 6-step part is built (every step caption, with the tree of that same
+  #             render), on the Studio as it is on main and on the Studio of this ref.
+  #   table     b3-feature-rung N times in a row: once with the spec as it is on main, once with the spec of this ref.
+  #
+  # Manual only: it takes about half an hour.
+  b3-repeat:
+    name: b3-feature-rung, N runs in a row (manual)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      BASE: http://127.0.0.1:3000/index.html
+      BASE_URL: http://127.0.0.1:3000
+      RUNS: ${{ inputs.runs }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Playwright and Chromium
+        run: |
+          npm init -y >/dev/null 2>&1 || true
+          npm i --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Serve the Studio of this ref on 3000, and the Studio of main on 3002
+        run: |
+          git fetch --depth=1 origin main:refs/remotes/origin/main
+          git worktree add /tmp/main-studio origin/main
+          python3 -m http.server 3000 --bind 127.0.0.1 >/tmp/studio-server.log 2>&1 &
+          python3 -m http.server 3002 --bind 127.0.0.1 --directory /tmp/main-studio >/tmp/main-server.log 2>&1 &
+          for i in $(seq 1 40); do
+            curl -fsS http://127.0.0.1:3000/index.html >/dev/null && curl -fsS http://127.0.0.1:3002/index.html >/dev/null && break || sleep 1
+          done
+          curl -fsS http://127.0.0.1:3000/index.html >/dev/null
+          curl -fsS http://127.0.0.1:3002/index.html >/dev/null
+
+      - name: Probe — the page as it is on main (report only)
+        run: node tests/b3-stable-read-probe.mjs
+        env:
+          BASE: http://127.0.0.1:3002/index.html
+          BASE_URL: http://127.0.0.1:3002
+
+      - name: Probe — the page of this ref (report only)
+        run: node tests/b3-stable-read-probe.mjs
+
+      - name: Run b3-feature-rung N times in a row, main's spec and this ref's spec
+        run: |
+          table () {
+            spec="$1"; pass=0; fail=0
+            for i in $(seq 1 "$RUNS"); do
+              if node tests/run-specs.mjs "$spec" > "/tmp/$spec-$i.log" 2>&1; then
+                echo "  run $i: PASS"
+                pass=$((pass + 1))
+              else
+                echo "  run $i: FAIL (full output below)"
+                sed 's/^/    /' "/tmp/$spec-$i.log"
+                fail=$((fail + 1))
+              fi
+            done
+            echo "  $pass/$RUNS runs passed, $fail failed"
+            return $fail
+          }
+          echo "=== table 1: the spec as it is on main (before)"
+          git show origin/main:tests/b3-feature-rung.spec.mjs > tests/b3-old.spec.mjs
+          table b3-old || true
+          echo ""
+          echo "=== table 2: the spec of this ref (after)"
+          table b3-feature-rung
+
+      - name: Keep the per-run logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: b3-per-run-logs
+          path: /tmp/b3-*.log
+          if-no-files-found: ignore
