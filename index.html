@@ -1326,10 +1326,10 @@ if(t==="system")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"lig
           <button id="bEnv" title="Show allowed envelope" disabled><svg class="i"><use href="#i-env"/></svg></button>
           <button id="bEdit" title="Edit: drag handles on the model" disabled hidden><svg class="i"><use href="#i-fit"/></svg></button>
           <button id="bAssemble" title="Watch it assemble, step by step" disabled hidden><svg class="i"><use href="#i-asm"/></svg></button>
-          <button id="bExplode" title="Exploded view: slide the bolted cover off" disabled hidden><svg class="i"><use href="#i-explode"/></svg></button>
+          <button id="bExplode" title="Exploded view: slide the bolted cover off" disabled hidden><svg class="i"><use href="#i-explode"/></svg></button><span class="sep"></span><button id="bLog" title="Action log">Log</button>
         </div>
         <div class="ovl" id="ovl" aria-hidden="true"></div>
-        <div class="vlabel" id="vlabel"></div>
+        <div class="vlabel" id="vlabel"></div><div id="doneMark" style="position:fixed;left:12px;bottom:12px;z-index:60;background:rgba(20,24,32,.85);color:#fff;padding:4px 10px;border-radius:6px;font-size:12px"></div><div id="logPanel" hidden style="position:fixed;right:12px;bottom:48px;z-index:61;width:min(480px,90vw);max-height:50vh;overflow:auto;background:#141820;color:#e8ecf4;padding:10px;border-radius:8px;font-size:12px"><button id="logCopy" type="button">Salin</button><pre id="logList" style="white-space:pre-wrap"></pre></div>
         <div class="skangle" id="skAngle" role="status" hidden></div>
         <div class="vinfo" id="vinfo" hidden></div>
         <div class="legend" id="legend" hidden></div>
@@ -2471,7 +2471,7 @@ function chips(list) {
   list.forEach((c) => box.append(h('button', { class: 'chip' + (c.primary ? ' primary' : ''), onclick: () => { c.fn ? (addUser(c.label), c.fn()) : handleText(c.text || c.label, { local: true }); } }, c.label)));
   return box;
 }
-function say(...blocks) { const b = aiMsg(); blocks.forEach((x) => { if (x == null || x === false) return; b.append(typeof x === 'string' ? para(x) : x); }); scrollDown(); return b; }
+/* G2 action log (display only): last 200 entries {t, action, result, detail}. */ const actionLog = []; function logAction(action, result, detail) { actionLog.push({ t: new Date().toISOString(), action, result, detail: String(detail == null ? '' : detail).slice(0, 200) }); if (actionLog.length > 200) actionLog.splice(0, actionLog.length - 200); } function logSay(b) { try { logAction('say', b.querySelector('.warnbox.bad') ? 'fail' : (b.querySelector('.warnbox') ? 'not_yet' : 'ok'), (b.textContent || '').trim().slice(0, 200)); } catch (e) {} } function setDoneWorking(n, N) { const d = document.querySelector('#doneMark'); if (d) d.textContent = 'working… ' + n + '/' + N; } function logRebuild(name, count, t0) { const secs = ((performance.now() - t0) / 1000).toFixed(1); logAction('rebuild', 'ok', name + ' · ' + count + ' part · ' + secs + ' s'); const d = document.querySelector('#doneMark'); if (d) d.textContent = 'Rebuild selesai · ' + name + ' · ' + secs + ' s'; } { const _ac = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.hasAttribute && this.hasAttribute('download')) logAction('download', 'ok', this.getAttribute('download') || ''); return _ac.call(this); }; const _bl = document.querySelector('#bLog'), _lp = document.querySelector('#logPanel'); const _txt = () => actionLog.map((e) => e.t + ' ' + e.action + ' ' + e.result + ' ' + e.detail).join(String.fromCharCode(10)); if (_bl && _lp) _bl.onclick = () => { _lp.hidden = !_lp.hidden; const l = document.querySelector('#logList'); if (l) l.textContent = _txt(); }; const _cp = document.querySelector('#logCopy'); if (_cp) _cp.onclick = () => { if (navigator.clipboard) navigator.clipboard.writeText(_txt()); }; } function say(...blocks) { const b = aiMsg(); blocks.forEach((x) => { if (x == null || x === false) return; b.append(typeof x === 'string' ? para(x) : x); }); scrollDown(); logSay(b); return b; }
 
 function thinking(steps) {
   const lis = steps.map((t) => h('li', { class: 'wait' }, h('span', { class: 'ic' }), t));
@@ -3193,7 +3193,7 @@ function clearViewport() {
   $('#vempty').classList.remove('hide'); setToolbar(false); $('#vlabel').textContent = '';
   ['#bWire', '#bSection'].forEach((s) => $(s).classList.remove('on')); $('#bSolid').classList.add('on');
 }
-function setToolbar(on) { document.querySelectorAll('.hud button').forEach((b) => { b.disabled = !on; }); }
+function setToolbar(on) { document.querySelectorAll('.hud button').forEach((b) => { if (b.id !== 'bLog') b.disabled = !on; }); }
 function setBusy(b) {
   sendBtn.disabled = b;
   const has = !!state.variants.length;
@@ -8567,7 +8567,7 @@ function meshToSTL(m) {
 const zUp = (m) => { const v = Float32Array.from(m.vertices); for (let i = 0; i < v.length; i += 3) { const y = v[i + 1]; v[i + 1] = v[i + 2]; v[i + 2] = -y; } return { vertices: v, triangles: m.triangles }; };
 let partShape = null;
 async function rebuildPart(fit) {
-  if (!state.part) return; partBusy = true; renderCad(); const seq = ++partSeq;
+  if (!state.part) return; partBusy = true; renderCad(); const seq = ++partSeq; const _t0 = performance.now(); setDoneWorking(0, (state.part.features || []).length || 1);
   try {
     const out = await buildPart(); if (seq !== partSeq || !state.part) return;
     partShape = out.body; const parts = [];
@@ -8594,7 +8594,7 @@ async function rebuildPart(fit) {
     partInfo = null; say(h('div', { class: 'warnbox bad' }, h('b', null, L('The CAD kernel could not load', 'Kernel CAD tidak bisa dimuat')),
       para(L(`The part tools need the kernel files in a kernel/ (or Kernel/) folder next to index.html (${String(e.message || e).slice(0, 120)}).`, `Alat part butuh file kernel di folder kernel/ (atau Kernel/) di samping index.html (${String(e.message || e).slice(0, 120)}).`))));
   } finally {
-    partBusy = false;
+    partBusy = false; logRebuild(state.part ? state.part.name : 'Part', 1, _t0);
     /* Bagian 4: an edit is a different tree than the one the job was built from. The first build of an opened
      * variant is the baseline; every later one is an edit, and it is sent to the server to be built, measured and
      * judged against the locked contract. */
@@ -11734,7 +11734,7 @@ function assyBuildCaption(i, n, c, done) {
     h('div', { class: 'lb-btns' }, h('button', { class: 'chip', 'data-assy-skip': '1', onclick: () => { assyLiveSkip = true; assyBuildCaption(0, 0, {}, true); } }, L('Skip to the end', 'Lewati ke akhir'))));
 }
 async function assyRebuild(fit) {
-  const a = state.assy2; if (!a) return; assyBusy = true; renderCad();
+  const a = state.assy2; if (!a) return; assyBusy = true; renderCad(); const _t0 = performance.now(); setDoneWorking(0, a.comps.length);
   const parts = [], info = [];
   assyLiveSkip = liveReduced();
   /* E2 (13 Dec 2026): the caption used to hold every component for 350 ms, so 164 components waited 57 s for the
@@ -11751,7 +11751,7 @@ async function assyRebuild(fit) {
     const got = built.get(k); if (got && got.err) throw got.err; return got.clone(); };
   try { const R = await kernel();
     for (const [i, c] of a.comps.entries()) {
-      if (!assyLiveSkip) { assyBuildCaption(i + 1, a.comps.length, c, false); await liveSleep(hold); }
+      setDoneWorking(i + 1, a.comps.length); if (!assyLiveSkip) { assyBuildCaption(i + 1, a.comps.length, c, false); await liveSleep(hold); }
       if (c.src === 'part') srcOf(c);
       try { let sh = await shapeFor(R, c);
         if (c.rz) sh = sh.rotate(c.rz, [0, 0, 0], [0, 0, 1]); sh = sh.translate(c.t);
@@ -11767,7 +11767,7 @@ async function assyRebuild(fit) {
     if (parts.length) { const cam = fit ? null : [viewer.yaw, viewer.pitch, viewer.dist, viewer.target]; viewer.setParts(parts); if (cam) { [viewer.yaw, viewer.pitch, viewer.dist, viewer.target] = cam; viewer.dirty = true; } $('#vempty').classList.add('hide'); }
     else { viewer.clear(); $('#vempty').classList.remove('hide'); }
   } catch (e) { say(para(L(`The CAD kernel could not build the assembly: ${e.message}`, `Kernel CAD tidak bisa membangun assembly: ${e.message}`), 'm')); }
-  finally { assyBuildCaption(0, 0, {}, true); assyBusy = false; saveAssy(); renderCad(); renderTree(); }
+  finally { assyBuildCaption(0, 0, {}, true); assyBusy = false; logRebuild(a.name, a.comps.length, _t0); saveAssy(); renderCad(); renderTree(); }
 }
 const assyInfo = (cid) => (state.assy2.info || []).find((x) => x.cid === cid);
 /* clash check: OpenCascade common volume between every pair (a bolt inside its own tapped hole is expected: thread not modelled) */
@@ -19601,7 +19601,7 @@ function assyMass() {
       if (act === 'rename') { const a = state.assy2, n = prompt(L('Assembly name', 'Nama assembly'), a.name); if (n && n.trim()) { a.name = n.trim().slice(0, 60); saveAssy(); renderCad(); renderTree(); say(para(L(`Assembly renamed to ${a.name}.`, `Assembly diganti nama menjadi ${a.name}.`), 'm')); } return; }
     }
     return rf.apply(this, arguments); }; }
-window.__idris = { state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo,
+window.__idris = { actionLog: () => actionLog.slice(), state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo,
   /* read-only: the design-flow bar, so a spec checks the stages the job really sent */
   proc: () => ({ kind: procState.kind, rule: procState.rule, open: procState.open,
     rows: procRows().map((r) => `${r.stage}:${r.state}`) }),
