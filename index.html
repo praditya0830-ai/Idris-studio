@@ -5956,6 +5956,7 @@ const notAvailableWhy = (src) => {
   if (src === '#cRep') return L('no report yet: build the part first', 'belum ada laporan: bangun part dulu');
   return L('not available yet', 'belum tersedia');
 };
+try { window.__toggleCadExport = (b) => toggleCadExport(b); } catch (e) { /* no window */ }
 function toggleCadExport(btn) {
   const old = $('#cadExp'); if (old) { old.remove(); return; }
   const r = btn.getBoundingClientRect(), ar = document.querySelector('.app').getBoundingClientRect();

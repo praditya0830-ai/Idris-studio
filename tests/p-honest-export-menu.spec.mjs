@@ -107,7 +107,7 @@ console.log('\nAn export that is not available yet');
   ok(built, 'the box did not build');
   /* no mesh: the STL item has nothing to write. It must stay on the menu and say why. */
   await page.evaluate(() => { const s = document.getElementById('cStl'); if (s) s.disabled = true;
-    toggleCadExport(document.querySelector('#cadTabs [data-ctab=export]')); });
+    window.__toggleCadExport(document.querySelector('#cadTabs [data-ctab=export]')); });
   await page.waitForTimeout(150);
   const boxes = await menuBoxes(page, 'cadExp');
   await check('the ribbon Export menu stays inside the window', () => {
