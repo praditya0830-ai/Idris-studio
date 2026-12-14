@@ -54,8 +54,10 @@ jobs:
           echo "both servers answer"
 
       - name: Every honest-UI spec in this branch
+        # pipefail matters: without it `node … | tee` returns tee's status, so a failing spec reported success. A judge
+        # that cannot fail is a false pass, which is the whole point of these specs.
         run: |
-          set -e
+          set -euo pipefail
           shopt -s nullglob
           files=(tests/p-honest-*.spec.mjs)
           if [ ${#files[@]} -eq 0 ]; then echo "no tests/p-honest-*.spec.mjs in this branch"; exit 0; fi
