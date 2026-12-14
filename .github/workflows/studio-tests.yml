@@ -77,6 +77,7 @@ jobs:
             s24-review-gate s26-gear-thermal s27-overlay s6-drawing t40-process-timeline \
             t41-design-flow-view t42-chat-starts-job t43-assembly-part-variants t44-no-client-veto s44-ai-today-from-api \
             t45-recheck-after-edit c4-open-not-finished f31-fea-waking f32-fea-face-reset
+          node tests/run-specs.mjs e2-linked-components
 
       - name: Every other spec (report only)
         if: always()
