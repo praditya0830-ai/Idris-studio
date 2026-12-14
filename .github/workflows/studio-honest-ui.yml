@@ -1,0 +1,78 @@
+# The 14 Dec 2026 honest-UI specs (Tim solver: P1-P6). One job runs every tests/p-honest-*.spec.mjs that exists in
+# the branch, so a new spec is picked up by adding the file and no other PR has to edit this workflow. A spec that
+# fails fails the job: these specs exist to stop a false pass, so they are a gate, not a report.
+#
+# Two servers, as in studio-tests.yml: the Studio with its kernel/ files on 3000, and the feed mock
+# (tests/feed-mock-server.py) on 3001, which replays tests/fixtures/design-job-events.json and can be told to end a
+# job in an end state (GET /__mode?value=...).
+name: studio-honest-ui
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  specs:
+    name: Honest-UI specs (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      BASE: http://127.0.0.1:3000/index.html
+      BASE_URL: http://127.0.0.1:3000
+      FEED_BASE_URL: http://127.0.0.1:3001
+      PW: /tmp/pw2/node_modules/playwright/index.mjs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Playwright and Chromium
+        run: |
+          npm init -y >/dev/null 2>&1 || true
+          npm i --no-save playwright
+          npx playwright install --with-deps chromium
+          mkdir -p /tmp/pw/node_modules /tmp/pw2/node_modules
+          for d in /tmp/pw /tmp/pw2; do
+            ln -sfn "$PWD/node_modules/playwright" "$d/node_modules/playwright"
+            ln -sfn "$PWD/node_modules/playwright-core" "$d/node_modules/playwright-core"
+          done
+          CHROME=$(ls -d "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux*/chrome | head -1)
+          echo "CHROME=$CHROME" >> "$GITHUB_ENV"
+          echo "using $CHROME"
+
+      - name: Serve the Studio and the feed fixture
+        run: |
+          python3 -m http.server 3000 --bind 127.0.0.1 >/tmp/studio-server.log 2>&1 &
+          python3 tests/feed-mock-server.py 3001 >/tmp/feed-server.log 2>&1 &
+          for i in $(seq 1 40); do
+            curl -fsS http://127.0.0.1:3000/index.html >/dev/null && curl -fsS http://127.0.0.1:3001/index.html >/dev/null && break || sleep 1
+          done
+          curl -fsS http://127.0.0.1:3000/index.html >/dev/null
+          echo "both servers answer"
+
+      - name: Every honest-UI spec in this branch
+        # pipefail matters: without it `node … | tee` returns tee's status, so a failing spec reported success. A judge
+        # that cannot fail is a false pass, which is the whole point of these specs.
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(tests/p-honest-*.spec.mjs)
+          if [ ${#files[@]} -eq 0 ]; then echo "no tests/p-honest-*.spec.mjs in this branch"; exit 0; fi
+          for f in "${files[@]}"; do
+            echo "=== $f"
+            node "$f" 2>&1 | tee "/tmp/$(basename "$f" .mjs).log"
+          done
+
+      - name: Upload the spec output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: honest-ui-specs
+          path: |
+            /tmp/p-honest-*.log
+            /tmp/studio-server.log
+            /tmp/feed-server.log
+          if-no-files-found: warn
