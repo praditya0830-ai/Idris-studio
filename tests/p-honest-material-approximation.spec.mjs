@@ -41,9 +41,15 @@ const build = (resolved) => page.evaluate(async (res) => {
   I.state.part = { name: 'p9 bracket', material: 'steel', materialResolved: res || undefined, features: [
     { id: 'b1', type: 'shape', p: { kind: 'box', L: 40, W: 30, H: 3, x: 0, y: 0, z: 0, op: 'add' } }] };
   await I.tools.rebuildPart(true);
+  for (let i = 0; i < 600; i++) {
+    const info = typeof I.partInfo === 'function' ? (I.partInfo() || {}) : (I.partInfo || {});
+    if (info.vol > 0) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
   const note = document.getElementById('matApprox');
+  const scope = document.querySelector('[data-props="p9"]') || document.querySelector('.lpprops') || document.querySelector('#cadProps');
   return { note: note ? (note.innerText || '').replace(/\s+/g, ' ').trim() : null,
-    props: (document.querySelector('#cadProps') || {}).innerText || '' };
+    props: (scope || {}).innerText || '' };
 }, resolved);
 
 console.log('\nA brief that says "bronze" and no grade');
