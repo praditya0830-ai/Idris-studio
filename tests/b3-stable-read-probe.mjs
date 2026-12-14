@@ -56,8 +56,13 @@ await page.addInitScript(() => {
 await page.goto(BASE, { waitUntil: 'domcontentloaded' });
 await page.fill('#inp', 'design a mounting bracket plate 120x80x8 with 4 holes M8');
 await page.press('#inp', 'Enter');
-/* long enough for the first kernel build plus two more steps */
-await new Promise((r) => setTimeout(r, 12000));
+/* wait for the first kernel build plus a few more steps, or for the build to end */
+for (let i = 0; i < 300; i++) {
+  const n = await page.evaluate(() => (window.__p && window.__p.caps.length) || 0);
+  const live = await page.evaluate(() => !!document.querySelector('#liveBox'));
+  if (n >= 3 && (!live || i > 220)) break;
+  await new Promise((r) => setTimeout(r, 140));
+}
 const caps = await page.evaluate(() => (window.__p && window.__p.caps) || []);
 const tree = await page.evaluate(() => {
   const ol = document.querySelector('#cadLeft ol.pft');
