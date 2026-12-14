@@ -41,7 +41,13 @@ const buildWith = (extra) => page.evaluate(async (add) => {
   I.state.part = Object.assign({ name: 'p10 box', material: 'aluminium', features: [
     { id: 'b1', type: 'shape', p: { kind: 'box', L: 40, W: 30, H: 20, x: 0, y: 0, z: 0, op: 'add' } }] }, add || {});
   await I.tools.rebuildPart(true);
-  const rows = [...document.querySelectorAll('#cadProps .lprow')];
+  for (let i = 0; i < 600; i++) {
+    const info = typeof I.partInfo === 'function' ? (I.partInfo() || {}) : (I.partInfo || {});
+    if (info.vol > 0) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  const scope = document.querySelector('[data-props="p10"]') || document.querySelector('.lpprops') || document.querySelector('#cadProps');
+  const rows = scope ? [...scope.querySelectorAll('.lprow')] : [];
   const row = rows.find((r) => /^(Material|Bahan)$/i.test(((r.querySelector('b') || {}).textContent || '').trim()));
   return row ? { value: (row.querySelector('span') || {}).textContent || '', src: (row.querySelector('em') || {}).textContent || '' } : null;
 }, extra);

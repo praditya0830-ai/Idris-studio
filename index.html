@@ -6228,7 +6228,7 @@ try { window.__matProvLabel = matProvLabel; } catch (e) { /* a page without a wi
     return r; }; }
 /** Properties for whatever is selected: a feature step, the part, or the open variant. Numbers keep their source. */
 function lpProperties() {
-  const wrap = h('div', { class: 'lpprops' }, h('div', { class: 'lphd2' }, L('Properties', 'Properti')));
+  const wrap = h('div', { class: 'lpprops', 'data-props': 'p10' }, h('div', { class: 'lphd2' }, L('Properties', 'Properti')));
   const p = state.part;
   if (p) {
     const sel = typeof partSel === 'number' ? p.features[partSel] : null;
