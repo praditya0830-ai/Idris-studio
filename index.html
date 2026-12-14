@@ -6206,10 +6206,14 @@ const lpRow = (label, value, src) => h('div', { class: 'lprow' }, h('b', null, l
   lpProperties = function () {
     const w = lp.apply(this, arguments);
     const p = state.part;
-    if (!p || !w || !w.querySelector || !p.materialApprox || w.querySelector('#matApprox')) return w;
+    if (!p || !w || !w.querySelector) return w;
+    const res = p.materialResolved && typeof p.materialResolved === 'object' ? p.materialResolved : null;
+    const why = p.materialApprox || (res && (res.provenance === 'assumed' || res.assumed_why)
+      ? String(res.assumed_why || res.source || '') : '');
+    if (!why || w.querySelector('#matApprox')) return w;
     w.setAttribute('data-props', 'p9');
     const note = h('p', { class: 'lphint matapprox', id: 'matApprox' },
-      L('Approximate grade: ', 'Grade pendekatan: ') + String(p.materialApprox));
+      L('Approximate grade: ', 'Grade pendekatan: ') + String(why));
     const cmat = w.querySelector('.cmat');
     if (cmat) cmat.before(note); else w.append(note);
     return w;
