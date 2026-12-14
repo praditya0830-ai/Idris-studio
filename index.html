@@ -17606,6 +17606,19 @@ async function dfmPart(focus) {
     out.append(h('ul', { class: 'gen-checks' }, o.findings.map((x) => h('li', null, h('span', { class: 'cdot ' + verdictDot(x.status), 'aria-hidden': 'true' }),
       h('div', null, h('b', null, `${x.check}` + (dfmFindingValue(x) ? ` · ${dfmFindingValue(x)}` : '') + (x.limit != null ? ` (${L('limit', 'batas')} ${f(x.limit, 3)} ${x.unit || ''})` : '') + ` · ${x.status === 'not_checked' ? L('not checked', 'tidak dicek') : x.status}`),
         h('span', null, x.message || ''), x.source ? h('span', { class: 'tool-src' }, `${L('Rule', 'Aturan')}: ${x.source}${x.source_status ? ` [${x.source_status}]` : ''}`) : null)))));
+    /* P12 of 14 Dec 2026 (Tim solver): the solver's own verdict, and a guideline that did not pass is shown as a
+     * warning with its numbers, never behind a plain OK. */
+    const vd = String(d.verdict || '').toUpperCase();
+    const warnRows = Array.isArray(o.verdict_warnings) ? o.verdict_warnings : [];
+    if (vd) {
+      p.dfm.verdict = vd; savePart();
+      out.append(h('div', { class: 'warnbox ' + (/FAIL|ERROR/.test(vd) ? 'bad' : /WARN/.test(vd) ? '' : 'ok'),
+        id: 'dfmVerdict', 'data-verdict': vd },
+        h('b', null, /WARN/.test(vd) ? L('OK with warnings — this is not a pass', 'OK dengan peringatan — ini bukan lulus')
+          : (/FAIL|ERROR/.test(vd) ? L('Not OK: ', 'Tidak OK: ') + vd
+            : L('OK — every rule that could be decided passed', 'OK — semua aturan yang bisa diputuskan lolos'))),
+        warnRows.length ? h('ul', { class: 'dfm-warn-rows' }, warnRows.map((w) => h('li', null, String(w)))) : null));
+    }
     /* S9: the method and its resolution are shown next to the number, never hidden behind it */
     if (coarse) out.append(h('div', { class: 'warnbox' }, L(`The minimum-wall check is NOT CHECKED: the solver measured on a ${note.resolution_mm != null ? f(note.resolution_mm, 2) : 'coarse'} mm grid, which is coarser than the ${w.p5_mm != null ? f(w.p5_mm, 2) : 'measured'} mm wall it is compared with (${note.text || 'method not given'}). The wall numbers below are a measurement ± one cell, not a pass.`, `Cek dinding minimum TIDAK DICEK: solver mengukur di grid ${note.resolution_mm != null ? f(note.resolution_mm, 2) : 'kasar'} mm, lebih kasar daripada dinding ${w.p5_mm != null ? f(w.p5_mm, 2) : 'terukur'} mm yang dibandingkan (${note.text || 'metode tidak disebut'}). Angka dinding di bawah adalah pengukuran ± satu sel, bukan lulus.`)));
     if (w.p5_mm != null) { const pm = note.resolution_mm != null ? `± ${f(note.resolution_mm, 3)} mm` : '';
