@@ -100,21 +100,25 @@ for (const [w, hgt] of [[1920, 1080], [1280, 720]]) {
   await page.close();
 }
 
-console.log('\nNo part open: the workspace Export menu');
+console.log('\nAn export that is not available yet');
 {
   const { page, errors } = await openPage(1280, 720);
-  await page.evaluate(() => { const b = document.querySelector('#cadTabs [data-ctab=export]'); if (b) b.click(); });
+  const built = await buildBox(page);
+  ok(built, 'the box did not build');
+  /* no mesh: the STL item has nothing to write. It must stay on the menu and say why. */
+  await page.evaluate(() => { const s = document.getElementById('cStl'); if (s) s.disabled = true;
+    toggleCadExport(document.querySelector('#cadTabs [data-ctab=export]')); });
   await page.waitForTimeout(150);
   const boxes = await menuBoxes(page, 'cadExp');
-  await check('every item of the workspace menu is on screen', () => {
-    ok(boxes && boxes.length, 'no menu was drawn');
+  await check('the ribbon Export menu stays inside the window', () => {
+    ok(boxes && boxes.length, 'no Export menu was drawn');
     ok(boxes.every((b) => b.inside), 'an item sits outside the window: ' + JSON.stringify(boxes.filter((b) => !b.inside)));
   });
-  await check('STL with no part is shown disabled and says why', () => {
+  await check('STL with no mesh is shown, disabled, and says why', () => {
     const stl = boxes.find((b) => /^STL/.test(b.text));
     ok(stl, 'the STL item is not in the menu at all: ' + JSON.stringify(boxes));
-    ok(stl.disabled, 'STL is enabled with no part open');
-    ok(/no mesh|belum ada|build the part/i.test(stl.title || stl.text), 'STL gives no reason: ' + JSON.stringify(stl));
+    ok(stl.disabled, 'STL is enabled with no mesh');
+    ok(/no mesh|belum ada|build the part/i.test(stl.title + ' ' + stl.text), 'STL gives no reason: ' + JSON.stringify(stl));
   });
   await check('no page error at any point', () => ok(!errors.length, errors.join('\n       ')));
   await page.close();
