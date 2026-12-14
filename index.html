@@ -1326,10 +1326,10 @@ if(t==="system")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"lig
           <button id="bEnv" title="Show allowed envelope" disabled><svg class="i"><use href="#i-env"/></svg></button>
           <button id="bEdit" title="Edit: drag handles on the model" disabled hidden><svg class="i"><use href="#i-fit"/></svg></button>
           <button id="bAssemble" title="Watch it assemble, step by step" disabled hidden><svg class="i"><use href="#i-asm"/></svg></button>
-          <button id="bExplode" title="Exploded view: slide the bolted cover off" disabled hidden><svg class="i"><use href="#i-explode"/></svg></button>
+          <button id="bExplode" title="Exploded view: slide the bolted cover off" disabled hidden><svg class="i"><use href="#i-explode"/></svg></button><span class="sep"></span><button id="bLog" title="Action log">Log</button>
         </div>
         <div class="ovl" id="ovl" aria-hidden="true"></div>
-        <div class="vlabel" id="vlabel"></div>
+        <div class="vlabel" id="vlabel"></div><div id="doneMark" style="position:fixed;left:12px;bottom:12px;z-index:60;background:rgba(20,24,32,.85);color:#fff;padding:4px 10px;border-radius:6px;font-size:12px"></div><div id="logPanel" hidden style="position:fixed;right:12px;bottom:48px;z-index:61;width:min(480px,90vw);max-height:50vh;overflow:auto;background:#141820;color:#e8ecf4;padding:10px;border-radius:8px;font-size:12px"><button id="logCopy" type="button">Salin</button><pre id="logList" style="white-space:pre-wrap"></pre></div>
         <div class="skangle" id="skAngle" role="status" hidden></div>
         <div class="vinfo" id="vinfo" hidden></div>
         <div class="legend" id="legend" hidden></div>
@@ -2299,7 +2299,8 @@ const panelPrefs = (() => { try { return JSON.parse(localStorage.getItem(PANELS_
 const savePanels = () => { try { localStorage.setItem(PANELS_KEY, JSON.stringify(panelPrefs)); } catch (e) { /* in-memory only */ } };
 const wideTree = () => !matchMedia('(max-width:700px)').matches;
 const resizeSoon = () => setTimeout(() => { if (typeof viewer !== 'undefined') viewer.resize(); }, 220);
-function setChat(on) {
+/* G3 executor mode (display only): ?mode=executor keeps the AI panel and Work loop popup from opening themselves. */ const EXECUTOR_MODE = qs.get('mode') === 'executor'; if (EXECUTOR_MODE) document.body.classList.add('executor'); function setChat(on, user) {
+  if (EXECUTOR_MODE && on && !user) return;   /* G3: in executor mode only a click that asks for the chat opens it */
   if (!narrow()) { document.body.classList.toggle('hide-chat', !on); panelPrefs.chat = !!on; savePanels(); $('#cAi').classList.toggle('on', on); if (on) $('#edgeChat').classList.remove('unread'); resizeSoon(); return; }
   document.body.classList.toggle('chat-open', on); $('#cAi').classList.toggle('on', on); if (on && !wideTree()) setTree(false);   // only the phone tree is a flyout
 }
@@ -2309,16 +2310,16 @@ function setTree(on) {
 }
 const chatShown = () => (narrow() ? document.body.classList.contains('chat-open') : !document.body.classList.contains('hide-chat'));
 const treeShown = () => (wideTree() ? !document.body.classList.contains('hide-tree') : document.body.classList.contains('tree-open'));
-const openChatIfNarrow = () => { if (narrow()) setChat(true); };
-$('#cAi').onclick = () => setChat(!chatShown());
-$('#fab').onclick = () => setChat(true);
+const openChatIfNarrow = () => { if (!EXECUTOR_MODE && narrow()) setChat(true); };
+$('#cAi').onclick = () => setChat(!chatShown(), true);
+$('#fab').onclick = () => setChat(true, true);
 $('#chatClose').onclick = () => setChat(false);
 $('#cTree').onclick = () => setTree(!treeShown());
 $('#edgeTree').onclick = () => setTree(true);
-$('#edgeChat').onclick = () => setChat(true);
+$('#edgeChat').onclick = () => setChat(true, true);
 $('#treeClose').onclick = () => setTree(false);
 $('#scrim').onclick = () => setTree(false);
-if (narrow()) setChat(true); else setChat(panelPrefs.chat !== false);
+if (!EXECUTOR_MODE && narrow()) setChat(true); else setChat(!EXECUTOR_MODE && panelPrefs.chat !== false);
 if (wideTree()) setTree(panelPrefs.tree !== false);
 /* a new message while the chat is hidden puts a dot on its edge tab */
 new MutationObserver(() => { if (!narrow() && document.body.classList.contains('hide-chat')) $('#edgeChat').classList.add('unread'); }).observe($('#chat'), { childList: true });
@@ -2471,7 +2472,7 @@ function chips(list) {
   list.forEach((c) => box.append(h('button', { class: 'chip' + (c.primary ? ' primary' : ''), onclick: () => { c.fn ? (addUser(c.label), c.fn()) : handleText(c.text || c.label, { local: true }); } }, c.label)));
   return box;
 }
-function say(...blocks) { const b = aiMsg(); blocks.forEach((x) => { if (x == null || x === false) return; b.append(typeof x === 'string' ? para(x) : x); }); scrollDown(); return b; }
+/* G2 action log (display only): last 200 entries {t, action, result, detail}. */ const actionLog = []; function logAction(action, result, detail) { actionLog.push({ t: new Date().toISOString(), action, result, detail: String(detail == null ? '' : detail).slice(0, 200) }); if (actionLog.length > 200) actionLog.splice(0, actionLog.length - 200); } function logSay(b) { try { logAction('say', b.querySelector('.warnbox.bad') ? 'fail' : (b.querySelector('.warnbox') ? 'not_yet' : 'ok'), (b.textContent || '').trim().slice(0, 200)); } catch (e) {} } function setDoneWorking(n, N) { const d = document.querySelector('#doneMark'); if (d) d.textContent = 'working… ' + n + '/' + N; } function logRebuild(name, count, t0) { const secs = ((performance.now() - t0) / 1000).toFixed(1); logAction('rebuild', 'ok', name + ' · ' + count + ' part · ' + secs + ' s'); const d = document.querySelector('#doneMark'); if (d) d.textContent = 'Rebuild selesai · ' + name + ' · ' + secs + ' s'; } { const _ac = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.hasAttribute && this.hasAttribute('download')) logAction('download', 'ok', this.getAttribute('download') || ''); return _ac.call(this); }; const _bl = document.querySelector('#bLog'), _lp = document.querySelector('#logPanel'); const _txt = () => actionLog.map((e) => e.t + ' ' + e.action + ' ' + e.result + ' ' + e.detail).join(String.fromCharCode(10)); if (_bl && _lp) _bl.onclick = () => { _lp.hidden = !_lp.hidden; const l = document.querySelector('#logList'); if (l) l.textContent = _txt(); }; const _cp = document.querySelector('#logCopy'); if (_cp) _cp.onclick = () => { if (navigator.clipboard) navigator.clipboard.writeText(_txt()); }; } function say(...blocks) { const b = aiMsg(); blocks.forEach((x) => { if (x == null || x === false) return; b.append(typeof x === 'string' ? para(x) : x); }); scrollDown(); logSay(b); return b; }
 
 function thinking(steps) {
   const lis = steps.map((t) => h('li', { class: 'wait' }, h('span', { class: 'ic' }), t));
@@ -3193,7 +3194,7 @@ function clearViewport() {
   $('#vempty').classList.remove('hide'); setToolbar(false); $('#vlabel').textContent = '';
   ['#bWire', '#bSection'].forEach((s) => $(s).classList.remove('on')); $('#bSolid').classList.add('on');
 }
-function setToolbar(on) { document.querySelectorAll('.hud button').forEach((b) => { b.disabled = !on; }); }
+function setToolbar(on) { document.querySelectorAll('.hud button').forEach((b) => { if (b.id !== 'bLog') b.disabled = !on; }); }
 function setBusy(b) {
   sendBtn.disabled = b;
   const has = !!state.variants.length;
@@ -5849,7 +5850,7 @@ function renderSelBar() {
     act(L('Isolate', 'Isolasi'), () => viewer.parts.forEach((q, k) => viewer.setVisible(k, k === i)), L('Show only this part', 'Tampilkan part ini saja')),
     act(L('Hide', 'Sembunyikan'), () => { viewer.setVisible(i, false); state.hiPart = -1; viewer.setHighlight(-1); }),
     anyHidden ? act(L('Show all', 'Tampilkan semua'), () => viewer.parts.forEach((q, k) => viewer.setVisible(k, true))) : null,
-    h('button', { class: 'ai', onclick: () => { if (document.body.classList.contains('hide-chat') || narrow()) setChat(true); const inp = $('#inp'); inp.value = L(`About the ${p.name}: `, `Tentang ${p.name}: `); inp.focus(); } }, L('Ask IDRIS', 'Tanya IDRIS')),
+    h('button', { class: 'ai', onclick: () => { if (document.body.classList.contains('hide-chat') || narrow()) setChat(true, true); const inp = $('#inp'); inp.value = L(`About the ${p.name}: `, `Tentang ${p.name}: `); inp.focus(); } }, L('Ask IDRIS', 'Tanya IDRIS')),
     h('button', { class: 'x', 'aria-label': L('Clear selection', 'Batalkan pilihan'), onclick: () => { state.hiPart = -1; viewer.setHighlight(-1); renderTree(); } }, '✕'));
   $('#viewport').append(bar);
 }
@@ -5861,7 +5862,7 @@ function paletteItems() {
   if (pk) { const i = state.hiPart, kw = 'selected part ' + pk.name + ' ' + pk.kind;
     out.push(it(L(`Isolate ${pk.name}`, `Isolasi ${pk.name}`), L('show only the selected part', 'tampilkan part terpilih saja'), () => { viewer.parts.forEach((q, k) => viewer.setVisible(k, k === i)); renderCad(); }, true, kw + ' isolate isolasi'));
     out.push(it(L(`Hide ${pk.name}`, `Sembunyikan ${pk.name}`), '', () => { viewer.setVisible(i, false); state.hiPart = -1; viewer.setHighlight(-1); renderTree(); }, true, kw + ' hide sembunyikan'));
-    out.push(it(L(`Ask IDRIS about ${pk.name}`, `Tanya IDRIS tentang ${pk.name}`), L('opens the chat with the part named', 'membuka chat dengan nama part terisi'), () => { if (document.body.classList.contains('hide-chat') || narrow()) setChat(true); const inp = $('#inp'); inp.value = L(`About the ${pk.name}: `, `Tentang ${pk.name}: `); inp.focus(); }, true, kw + ' ask tanya'));
+    out.push(it(L(`Ask IDRIS about ${pk.name}`, `Tanya IDRIS tentang ${pk.name}`), L('opens the chat with the part named', 'membuka chat dengan nama part terisi'), () => { if (document.body.classList.contains('hide-chat') || narrow()) setChat(true, true); const inp = $('#inp'); inp.value = L(`About the ${pk.name}: `, `Tentang ${pk.name}: `); inp.focus(); }, true, kw + ' ask tanya'));
     out.forEach((x) => { x.sel = true; }); }
   state.variants.forEach((x, i) => out.push(it(L(`Open ${x.name}`, `Buka ${x.name}`), (x.tag || '') + (x.mass_kg && isFinite(x.mass_kg.total) ? ` · ${f(x.mass_kg.total, 2)} kg` : ''), () => selectVariant(i), true, 'variant varian open buka ' + vLetter(x))));
   const le = lastEdit();
@@ -5913,7 +5914,7 @@ function renderPalette() {
   if (q && !grp) { const gs = goalOf(q); gs.forEach(([g, t]) => { const acts = goalActions(g); if (!acts.length) return;
       box.append(h('div', { class: 'cp-h' }, L(`For your goal · ${t[0]}`, `Untuk tujuanmu · ${t[1]}`))); acts.forEach((a) => box.append(row('', a.t, a.sub, a.run, a.ok))); }); }
   const askText = cmd.value.trim();
-  if (q) box.append(row('ask', L(`Ask IDRIS: “${askText}”`, `Tanya IDRIS: “${askText}”`), L('IDRIS answers in the chat, with solver numbers', 'IDRIS menjawab di chat, dengan angka dari solver'), () => { if (document.body.classList.contains('hide-chat') || narrow()) setChat(true); handleText(askText); }, true));
+  if (q) box.append(row('ask', L(`Ask IDRIS: “${askText}”`, `Tanya IDRIS: “${askText}”`), L('IDRIS answers in the chat, with solver numbers', 'IDRIS menjawab di chat, dengan angka dari solver'), () => { if (document.body.classList.contains('hide-chat') || narrow()) setChat(true, true); handleText(askText); }, true));
   if (plan.length) { box.append(h('div', { class: 'cp-h' }, L('Part tools · OpenCascade in this browser', 'Alat part · OpenCascade di browser ini')));
     plan.forEach(([k, t, sub]) => box.append(row('', t, sub, () => partTool(k), !partBusy, { kw: 'tool ' + k, t }))); }
   if (q && !grp) { const cat = RIB_ALL.filter((t) => hit(t.n + ' ' + t.aka + ' ' + t.tabEn + ' ' + L(t.en, t.id))).slice(0, 10);
@@ -5959,7 +5960,7 @@ $('#cadCmd').addEventListener('keydown', (e) => {
   if (e.key !== 'Enter') return; e.preventDefault(); const t = e.target.value.trim();
   if ($('#cpal') && palRun()) { e.target.value = ''; return; }
   if (!t) return; e.target.value = ''; closePalette();
-  if (document.body.classList.contains('hide-chat') || narrow()) setChat(true); handleText(t); });
+  if (document.body.classList.contains('hide-chat') || narrow()) setChat(true, true); handleText(t); });
 document.addEventListener('pointerdown', (e) => { const b = $('#cpal'); if (b && !b.contains(e.target) && e.target !== $('#cadCmd') && !e.target.closest('#crail')) closePalette(); });
 /* select first: click a part in the CAD layout to pick it (click again or on empty space to clear) */
 $('#cv').addEventListener('pointerup', (e) => {
@@ -7413,7 +7414,7 @@ function recipeForm(type, p, onOk, okLabel, onCancel) {
     }
     box.append(h('p', { class: 'hint' }, L('A server builder step: these are the fields its own schema takes. A field it does not take is an error, not a silent drop.',
       'Langkah builder server: ini kolom yang dibaca skemanya sendiri. Kolom yang tidak dikenal menjadi error, bukan dibuang diam-diam.')));
-    box.append(h('div', { class: 'pact' }, h('button', { class: 'chip primary', disabled: partBusy, onclick: onOk }, okLabel),
+    box.append(h('div', { class: 'pact' }, h('button', { class: 'chip primary', 'data-idris-action': 'form-ok', disabled: partBusy, onclick: onOk }, okLabel),
       onCancel ? h('button', { class: 'chip', onclick: onCancel }, L('Cancel', 'Batal')) : null));
   };
   draw(null);
@@ -8591,7 +8592,7 @@ function meshToSTL(m) {
 const zUp = (m) => { const v = Float32Array.from(m.vertices); for (let i = 0; i < v.length; i += 3) { const y = v[i + 1]; v[i + 1] = v[i + 2]; v[i + 2] = -y; } return { vertices: v, triangles: m.triangles }; };
 let partShape = null;
 async function rebuildPart(fit) {
-  if (!state.part) return; partBusy = true; renderCad(); const seq = ++partSeq;
+  if (!state.part) return; partBusy = true; renderCad(); const seq = ++partSeq; const _t0 = performance.now(); setDoneWorking(0, (state.part.features || []).length || 1);
   try {
     const out = await buildPart(); if (seq !== partSeq || !state.part) return;
     partShape = out.body; const parts = [];
@@ -8618,7 +8619,7 @@ async function rebuildPart(fit) {
     partInfo = null; say(h('div', { class: 'warnbox bad' }, h('b', null, L('The CAD kernel could not load', 'Kernel CAD tidak bisa dimuat')),
       para(L(`The part tools need the kernel files in a kernel/ (or Kernel/) folder next to index.html (${String(e.message || e).slice(0, 120)}).`, `Alat part butuh file kernel di folder kernel/ (atau Kernel/) di samping index.html (${String(e.message || e).slice(0, 120)}).`))));
   } finally {
-    partBusy = false;
+    partBusy = false; logRebuild(state.part ? state.part.name : 'Part', 1, _t0);
     /* Bagian 4: an edit is a different tree than the one the job was built from. The first build of an opened
      * variant is the baseline; every later one is an edit, and it is sent to the server to be built, measured and
      * judged against the locked contract. */
@@ -8677,13 +8678,13 @@ function pform(type, p, onOk, okLabel, onCancel) {
   const draw = () => { box.innerHTML = '';
     FEAT[type].fields.forEach((x) => { if (x.show && !x.show(p)) return; if (x.first === false && !state.part.features.some((f) => f.type === 'shape' || f.type === 'push') && !partSel) return;
       const lab = h('label', null, h('span', null, L(x.en, x.id)));
-      if (x.t === 'num') lab.append(h('span', { class: 'pnum' }, h('input', { type: 'text', inputmode: 'decimal', value: p[x.k], step: x.step || 'any', 'data-k': x.k,
+      if (x.t === 'num') lab.append(h('span', { class: 'pnum' }, h('input', { type: 'text', inputmode: 'decimal', value: p[x.k], step: x.step || 'any', 'data-k': x.k, 'data-idris-field': x.k,
         title: L('A number, or a parameter name / expression (t, t*2, L-10)', 'Angka, atau nama parameter / ekspresi (t, t*2, L-10)'),
         oninput: (e) => { const v = e.target.value; p[x.k] = v === '' ? '' : (isFinite(+v) || !/[A-Za-z_]/.test(v) ? Number(v) : v); ghost(); } }), x.unit ? h('em', null, x.unit) : null));
-      else lab.append(h('select', { 'data-k': x.k, onchange: (e) => { p[x.k] = e.target.value; draw(); ghost(); } }, x.opts.map(([v, t]) => h('option', { value: v, selected: v === p[x.k] }, L(...t)))));
+      else lab.append(h('select', { 'data-k': x.k, 'data-idris-field': x.k, onchange: (e) => { p[x.k] = e.target.value; draw(); ghost(); } }, x.opts.map(([v, t]) => h('option', { value: v, selected: v === p[x.k] }, L(...t)))));
       box.append(lab); });
     box.append(h('div', { class: 'pact' }, h('span', { class: 'skp', id: 'skPrev', hidden: true }),
-      h('button', { class: 'chip primary', disabled: partBusy, onclick: onOk }, okLabel), onCancel ? h('button', { class: 'chip', onclick: onCancel }, L('Cancel', 'Batal')) : null)); };
+      h('button', { class: 'chip primary', 'data-idris-action': 'form-ok', disabled: partBusy, onclick: onOk }, okLabel), onCancel ? h('button', { class: 'chip', onclick: onCancel }, L('Cancel', 'Batal')) : null)); };
   draw(); box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); onOk(); } else if (e.key === 'Escape') { e.preventDefault(); if (onCancel) onCancel(); } }); return box;
 }
 
@@ -10502,9 +10503,15 @@ function renderPartCad() {
       /* a strength result keeps its provenance (when, where, which loads) and is never shown as a pass once the
          part or the load case has changed under it */
       const st2 = feaResultState(p), l = p.fea && p.fea.last;
-      if (st2.state === 'fresh' && l) return h('li', { title: L(`${l.src || 'POST /part-check'}${l.secs != null ? ` · solved in ${f(l.secs, 1)} s` : ''}${l.at ? ` · ${feaAgeText(l.at)} ago` : ''}`, `${l.src || 'POST /part-check'}${l.secs != null ? ` · dihitung ${f(l.secs, 1)} s` : ''}${l.at ? ` · ${feaAgeText(l.at)} lalu` : ''}`) },
-        h('span', { class: 'cdot ' + (l.sf != null && l.sf >= l.df ? 'ok' : 'bad'), 'aria-hidden': 'true' }), h('b', null, L('Strength', 'Kekuatan')),
-        h('span', null, L(`SF ${f(l.sf, 2)} vs ${l.df}${l.at ? ` · ${feaAgeText(l.at)} ago` : ''}`, `SF ${f(l.sf, 2)} vs ${l.df}${l.at ? ` · ${feaAgeText(l.at)} lalu` : ''}`)));
+      if (st2.state === 'fresh' && l) {
+        /* a screening number is never green here (P0-A): the bar says so in words, and the reason is in the title */
+        const ss = feaScreenState(l), age = l.at ? feaAgeText(l.at) : null;
+        const txt = ss.screening ? `SF ${f(l.sf, 2)} vs ${l.df} · ${L('screening (not converged)', 'screening (belum konvergen)')}`
+          : `SF ${f(l.sf, 2)} vs ${l.df}${age ? L(` · ${age} ago`, ` · ${age} lalu`) : ''}`;
+        return h('li', { title: L(`${l.src || 'POST /part-check'}${l.secs != null ? ` · solved in ${f(l.secs, 1)} s` : ''}${age ? ` · ${age} ago` : ''}${ss.screening && l.screeningReason ? ` · ${l.screeningReason}` : ''}`,
+          `${l.src || 'POST /part-check'}${l.secs != null ? ` · dihitung ${f(l.secs, 1)} s` : ''}${age ? ` · ${age} lalu` : ''}${ss.screening && l.screeningReason ? ` · ${l.screeningReason}` : ''}`) },
+          h('span', { class: 'cdot ' + ss.dot, 'aria-hidden': 'true' }), h('b', null, L('Strength', 'Kekuatan')), h('span', null, txt));
+      }
       if (st2.state === 'stale') return h('li', { title: L(`The part or its loads changed after the last solve${l && l.at ? ` (${feaAgeText(l.at)} ago)` : ''}; the old numbers are not used as a pass.`, `Part atau bebannya berubah setelah hitungan terakhir${l && l.at ? ` (${feaAgeText(l.at)} lalu)` : ''}; angka lama tidak dipakai sebagai lolos.`) },
         h('span', { class: 'cdot warn', 'aria-hidden': 'true' }), h('b', null, L('Strength — out of date', 'Kekuatan — basi')),
         h('span', null, L('run Part Stress again', 'jalankan Part Stress lagi')));
@@ -11026,7 +11033,7 @@ function showRibPop(t, btn) {
     t.why ? h('p', { class: 'rp-why', id: 'ribWhy' }, t.why) : null,
     h('div', { class: 'rp-act' },
       t.alt ? h('button', { class: 'chip primary', onclick: () => { closeRibPop(); if (t.alt[2]) ribAct(t.alt[2]); else { const i = document.querySelector('#cadProps input'); if (i) i.focus(); } } }, L(t.alt[0], t.alt[1])) : null,
-      h('button', { class: 'chip', onclick: () => { closeRibPop(); if (document.body.classList.contains('hide-chat') || narrow()) setChat(true); const inp = $('#inp'); inp.value = L(`I need ${t.n}: `, `Aku butuh ${t.n}: `); inp.focus(); } }, L('Ask IDRIS', 'Tanya IDRIS'))));
+      h('button', { class: 'chip', onclick: () => { closeRibPop(); if (document.body.classList.contains('hide-chat') || narrow()) setChat(true, true); const inp = $('#inp'); inp.value = L(`I need ${t.n}: `, `Aku butuh ${t.n}: `); inp.focus(); } }, L('Ask IDRIS', 'Tanya IDRIS'))));
   app.append(pop);
   /* S5: the solver's own words for why this tool is not built yet */
   if (SOLVER_PLANNED[t.ic]) pop.insertBefore(plannedReasonBox(SOLVER_PLANNED[t.ic]), pop.querySelector('.rp-act'));
@@ -11037,7 +11044,7 @@ function showRibPop(t, btn) {
 }
 document.addEventListener('pointerdown', (e) => { const p = $('#ribpop'); if (p && !p.contains(e.target) && !e.target.closest('#xrib')) closeRibPop(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeRibPop(); closeLibrary(); } });
-function renderRibbon() {
+function ribActId(t) { const a = t && t.act; if (typeof a === 'string') return a; if (a && typeof a === 'object') { const q = a.p && (a.p.prof || a.p.kind || a.p.op || a.p.mode); return (a.part || a.sk || 'tool') + (q ? ':' + q : ''); } return String((t && t.n) || 'tool').toLowerCase().replace(/[^a-z0-9]+/g, '-'); } function renderRibbon() {
   let rb = $('#xrib'); if (!rb) { rb = h('div', { class: 'xrib', id: 'xrib', role: 'toolbar', 'aria-label': L('CAD tools', 'Alat CAD') }); $('#cadbar').after(rb); }
   const sc = rb.querySelector('.xr-tools'), keep = sc ? sc.scrollLeft : 0; rb.innerHTML = '';
   const tabs = h('div', { class: 'xr-tabs', role: 'tablist' }, RIBBON.map(([k, en, id]) => h('button', { role: 'tab', class: k === ribTab ? 'on' : '', 'aria-selected': k === ribTab ? 'true' : 'false',
@@ -11045,7 +11052,7 @@ function renderRibbon() {
   const cur = RIBBON.find((r) => r[0] === ribTab), busy = typeof partBusy !== 'undefined' && partBusy;
   const tools = h('div', { class: 'xr-tools' }, cur[3].map(([g, list]) => h('div', { class: 'xr-g' + (g === 'IDRIS' ? ' idris' : '') },
     h('div', { class: 'xr-row' }, list.map((t) => { const run = ribRunnable(t), grey = ribGrey(t), why = grey ? ribWhy(t) : '', armed = typeof partArm !== 'undefined' && partArm && t.act && t.act.part === partArm.type && Object.entries(t.act.p || {}).every(([k, v]) => partArm.p[k] === v);
-      return h('button', { class: 'xr-t s-' + t.st + (run ? ' run' : '') + (grey ? ' na' : '') + (armed ? ' on' : '') + (t.ai ? ' ai' : ''), disabled: busy && t.st === 'on' && !!(t.act && t.act.part),
+      return h('button', { 'data-idris-action': ribActId(t), class: 'xr-t s-' + t.st + (run ? ' run' : '') + (grey ? ' na' : '') + (armed ? ' on' : '') + (t.ai ? ' ai' : ''), disabled: busy && t.st === 'on' && !!(t.act && t.act.part),
         'aria-disabled': grey ? 'true' : undefined,
         title: `${t.n}${why ? ' — ' + why : ''}${plannedToolTip(t.st, cur[0]) ? '\n' + plannedToolTip(t.st, cur[0]) : ''}\n${L(t.en, t.id)}`,
         'aria-label': `${t.n}, ${L(RIB_ST[t.st][0], RIB_ST[t.st][1])}${why ? ', ' + why : ''}`, onclick: (e) => ribClick(t, e.currentTarget) },
@@ -11087,9 +11094,9 @@ function openLibrary() {
       h('h3', null, L('Parts · editable feature tree', 'Part · pohon fitur bisa diubah')),
       h('div', { class: 'lib-g' }, LIB_PARTS.map(([en, id, sub], i) => card(L(en, id), sub, 'OpenCascade', () => openLibraryPart(i)))),
       h('h3', null, L('Generated from parameters · ask for your sizes', 'Generate dari parameter · menanyakan ukuranmu')),
-      h('div', { class: 'lib-g' }, Object.entries(GEN_RECIPES).map(([k, r]) => card(L(r.en, r.id), L(GEN_KIND[r.kind][2], GEN_KIND[r.kind][3]).split('.')[0], L(GEN_KIND[r.kind][0], GEN_KIND[r.kind][1]), () => { closeLibrary(); goWorkspace(() => { if (narrow()) setChat(true); addUser(L(r.en, r.id)); genAsk(k, {}); }); }))),
+      h('div', { class: 'lib-g' }, Object.entries(GEN_RECIPES).map(([k, r]) => card(L(r.en, r.id), L(GEN_KIND[r.kind][2], GEN_KIND[r.kind][3]).split('.')[0], L(GEN_KIND[r.kind][0], GEN_KIND[r.kind][1]), () => { closeLibrary(); goWorkspace(() => { if (narrow()) setChat(true, true); addUser(L(r.en, r.id)); genAsk(k, {}); }); }))),
       h('h3', null, L('Gearbox demos · solver', 'Demo gearbox · solver')),
-      h('div', { class: 'lib-g' }, STARTERS.map(([t, sub, txt]) => card(t, sub, L('solver · variants and checks', 'solver · varian dan cek'), () => { closeLibrary(); goWorkspace(() => { if (narrow()) setChat(true); handleText(txt); }); })))));
+      h('div', { class: 'lib-g' }, STARTERS.map(([t, sub, txt]) => card(t, sub, L('solver · variants and checks', 'solver · varian dan cek'), () => { closeLibrary(); goWorkspace(() => { if (narrow()) setChat(true, true); handleText(txt); }); })))));
   document.body.append(d); const b = d.querySelector('.lib-c'); if (b) b.focus();
 }
 /* Library in the design tree (empty design) */
@@ -11714,14 +11721,14 @@ function assyStart() {
   const first = state.part && (state.part.features.length || state.part.gen) ? JSON.parse(JSON.stringify(state.part)) : null;
   state.part = null; genRes = null;
   state.assy2 = { id: Date.now().toString(36) + 'a', name: L('Assembly', 'Assembly') + ' ' + (loadAssys().length + 1), comps: [], mates: [], findings: [], log: [] };
-  if (first) state.assy2.comps.push({ cid: 'c1', src: 'part', part: first, name: first.name, t: [0, 0, 0], rz: 0 });
+  if (first) state.assy2.comps.push({ cid: 'c1', src: 'part', part: first, name: first.name, t: [0, 0, 0], rz: 0, ...(first.id ? { link: first.id } : {}) });
   say(para(L('Assembly started. Insert parts (saved parts or the Library), then press Auto Assembly: IDRIS stacks them, lines up the holes, adds ISO bolts from the solver catalog, checks every bolt and looks for clashes. Every change it wants is asked first.',
     'Assembly dimulai. Masukkan part (part tersimpan atau Library), lalu tekan Auto Assembly: IDRIS menumpuknya, menyejajarkan lubang, menambah baut ISO dari katalog solver, mengecek setiap baut, dan mencari tabrakan. Setiap perubahan yang diusulkan ditanyakan dulu.')));
   assyRebuild(true);
 }
 function assyLeave() { saveAssy(); state.assy2 = null; assySel = null; assyMesh = null; viewer.clear(); $('#vempty').classList.remove('hide'); renderCad(); renderTree(); }
 function assyNextId() { const a = state.assy2; let i = a.comps.length + 1; while (a.comps.some((c) => c.cid === 'c' + i)) i++; return 'c' + i; }
-function assyInsertPart(part) { const a = state.assy2; const c = { cid: assyNextId(), src: 'part', part: JSON.parse(JSON.stringify(part)), name: part.name, t: [0, 0, 0], rz: 0 };
+function assyInsertPart(part) { const a = state.assy2; const c = { cid: assyNextId(), src: 'part', part: JSON.parse(JSON.stringify(part)), name: part.name, t: [0, 0, 0], rz: 0, ...(part.id && loadParts().some((x) => x.id === part.id) ? { link: part.id } : {}) };
   const top = a.info ? Math.max(0, ...a.info.filter((x) => x.ok).map((x) => x.bounds[1][2])) : 0; c.t[2] = top; a.comps.push(c); assySel = c.cid; assyRebuild(true); }
 async function assyInsertBolt(M, len, at) { const a = state.assy2;
   try { const dm = await catBoltDims(M); const Ls = len || dm.lengths[Math.floor(dm.lengths.length / 3)];
@@ -11752,13 +11759,26 @@ function assyBuildCaption(i, n, c, done) {
     h('div', { class: 'lb-btns' }, h('button', { class: 'chip', 'data-assy-skip': '1', onclick: () => { assyLiveSkip = true; assyBuildCaption(0, 0, {}, true); } }, L('Skip to the end', 'Lewati ke akhir'))));
 }
 async function assyRebuild(fit) {
-  const a = state.assy2; if (!a) return; assyBusy = true; renderCad();
+  const a = state.assy2; if (!a) return; assyBusy = true; renderCad(); const _t0 = performance.now(); setDoneWorking(0, a.comps.length);
   const parts = [], info = [];
-  assyLiveSkip = liveReduced();
+  assyLiveSkip = liveReduced() || document.body.classList.contains('executor');
+  /* E2 (13 Dec 2026): the caption used to hold every component for 350 ms, so 164 components waited 57 s for the
+     animation alone (Muse's V8 test: rebuild > 60 s from ~164 components). The caption now shares a 3 s budget. */
+  const t0 = performance.now(), hold = a.comps.length ? Math.min(350, 3000 / a.comps.length) : 0;
+  /* E2: a component inserted from a saved part is linked to it by id: the rebuild uses the part as it is saved now,
+     so changing the source changes every copy. Each distinct source is built once and cloned for its copies. */
+  const saved = new Map(loadParts().map((x) => [x.id, x])), built = new Map(); let unique = 0;
+  const srcOf = (c) => { if (c.link && saved.has(c.link)) c.part = JSON.parse(JSON.stringify(saved.get(c.link))); return c.part; };
+  const keyOf = (c) => c.src === 'part' ? 'part:' + JSON.stringify([c.part.features, c.part.gen && c.part.gen.code, c.part.gen && c.part.gen.params, c.part.params, c.part.config])
+    : c.src + ':' + JSON.stringify(c[c.src]);
+  const shapeFor = async (R, c) => { const k = keyOf(c); if (!built.has(k)) { unique++;
+      built.set(k, await (c.src === 'bolt' ? boltShape(R, c.bolt) : c.src === 'nut' ? nutShape(R, c.nut) : c.src === 'washer' ? washerShape(R, c.washer) : shapeOfPart(c.part)).catch((e) => ({ err: e }))); }
+    const got = built.get(k); if (got && got.err) throw got.err; return got.clone(); };
   try { const R = await kernel();
     for (const [i, c] of a.comps.entries()) {
-      if (!assyLiveSkip) { assyBuildCaption(i + 1, a.comps.length, c, false); await liveSleep(350); }
-      try { let sh = c.src === 'bolt' ? await boltShape(R, c.bolt) : c.src === 'nut' ? nutShape(R, c.nut) : c.src === 'washer' ? washerShape(R, c.washer) : await shapeOfPart(c.part);
+      setDoneWorking(i + 1, a.comps.length); if (!assyLiveSkip) { assyBuildCaption(i + 1, a.comps.length, c, false); await liveSleep(hold); }
+      if (c.src === 'part') srcOf(c);
+      try { let sh = await shapeFor(R, c);
         if (c.rz) sh = sh.rotate(c.rz, [0, 0, 0], [0, 0, 1]); sh = sh.translate(c.t);
         /* S19: a mirrored component is the mirror of its source where the source already is */
         if (c.mir) sh = sh.mirror(c.mir);
@@ -11768,10 +11788,11 @@ async function assyRebuild(fit) {
       catch (e) { info.push({ cid: c.cid, ok: false, err: String((e && e.message) || e).slice(0, 200) }); }
     }
     a.info = info;
+    a.lastRebuild = { s: +((performance.now() - t0) / 1000).toFixed(2), comps: a.comps.length, unique };
     if (parts.length) { const cam = fit ? null : [viewer.yaw, viewer.pitch, viewer.dist, viewer.target]; viewer.setParts(parts); if (cam) { [viewer.yaw, viewer.pitch, viewer.dist, viewer.target] = cam; viewer.dirty = true; } $('#vempty').classList.add('hide'); }
     else { viewer.clear(); $('#vempty').classList.remove('hide'); }
   } catch (e) { say(para(L(`The CAD kernel could not build the assembly: ${e.message}`, `Kernel CAD tidak bisa membangun assembly: ${e.message}`), 'm')); }
-  finally { assyBuildCaption(0, 0, {}, true); assyBusy = false; saveAssy(); renderCad(); renderTree(); }
+  finally { assyBuildCaption(0, 0, {}, true); assyBusy = false; logRebuild(a.name, a.comps.length, _t0); saveAssy(); renderCad(); renderTree(); }
 }
 const assyInfo = (cid) => (state.assy2.info || []).find((x) => x.cid === cid);
 /* clash check: OpenCascade common volume between every pair (a bolt inside its own tapped hole is expected: thread not modelled) */
@@ -12292,6 +12313,10 @@ function renderAssyCad() {
     const num = (k, lab) => h('label', null, h('span', null, lab), h('span', { class: 'pnum' }, h('input', { type: 'number', value: +(+ed[k]).toFixed(3), step: 'any', oninput: (e) => { ed[k] = +e.target.value; } }), h('em', null, k === 'rz' ? '°' : 'mm')));
     pr.append(...[h('h2', null, h('span', null, c.name), h('span', { class: 'phd' }, h('small', null, c.src === 'bolt' ? 'ISO 4762' : L('Component', 'Komponen')))),
       inf && !inf.ok ? h('div', { class: 'warnbox bad' }, inf.err) : null,
+      /* E2: a linked component follows its saved source part; Unlink keeps this copy as it is now */
+      c.src === 'part' ? (c.link ? h('p', { class: 'm', 'data-idris-field': 'assy.link' }, L(`Linked to the saved part “${c.part.name}”: change and save that part and every linked copy follows on the next rebuild. `, `Terhubung ke part tersimpan “${c.part.name}”: ubah dan simpan part itu, maka semua salinan yang terhubung ikut berubah saat rebuild berikutnya. `),
+          h('button', { class: 'linkbtn', 'data-idris-action': 'assy.unlink', onclick: () => { delete c.link; saveAssy(); renderCad(); say(para(L(`“${c.name}” is unlinked: it keeps its current shape.`, `“${c.name}” dilepas: bentuknya tetap seperti sekarang.`), 'm')); } }, L('Unlink', 'Lepas tautan')))
+        : h('p', { class: 'm' }, L('Not linked: this copy keeps its own feature tree.', 'Tidak terhubung: salinan ini memakai pohon fiturnya sendiri.'))) : null,
       h('div', { class: 'pform' }, num('x', L('Position X', 'Posisi X')), num('y', L('Position Y', 'Posisi Y')), num('z', L('Position Z', 'Posisi Z')), num('rz', L('Rotation about Z', 'Putaran sumbu Z')),
         h('div', { class: 'pact' }, h('button', { class: 'chip primary', disabled: assyBusy, onclick: () => { c.t = [+ed.x || 0, +ed.y || 0, +ed.z || 0]; c.rz = +ed.rz || 0; c.manual = c.src === 'bolt' ? true : c.manual; a.clashDone = false; assyRebuild(false); } }, L('Move', 'Pindahkan')),
           h('button', { class: 'chip', disabled: assyBusy, onclick: () => { a.comps = a.comps.filter((x) => x.cid !== c.cid); a.mates = a.mates.filter((m) => m.upper !== c.cid && m.lower !== c.cid && m.bolt !== c.cid); assySel = null; a.clashDone = false; assyRebuild(false); } }, L('Remove', 'Hapus')))),
@@ -12299,6 +12324,7 @@ function renderAssyCad() {
       c.src === 'bolt' ? para(L('Socket head cap screw from the solver catalog (ISO 4762 head and length). The thread is not modelled.', 'Baut kepala silinder dari katalog solver (kepala dan panjang ISO 4762). Ulir tidak dimodelkan.'), 'm') : null].filter(Boolean)); }
   /* S11-B6: the assembly (components) panel comes first; bolt checks follow it. */
   pr.append(h('h3', { class: 'gen-h' }, L('Assembly components', 'Komponen assembly')));
+  if (a.lastRebuild) pr.append(h('p', { class: 'm', id: 'assyRebuildTime' }, L(`Last rebuild: ${a.lastRebuild.comps} component(s), ${a.lastRebuild.unique} distinct shape(s) built, ${f(a.lastRebuild.s, 2)} s.`, `Rebuild terakhir: ${a.lastRebuild.comps} komponen, ${a.lastRebuild.unique} bentuk berbeda dibangun, ${f(a.lastRebuild.s, 2)} s.`)));
   pr.append(info.length ? h('ul', { class: 'gen-checks' }, info.map((x) => { const c = a.comps.find((q) => q.cid === x.cid) || {};
     return h('li', null, h('span', { class: 'cdot ' + (x.ok ? 'ok' : 'bad'), 'aria-hidden': 'true' }), h('div', null, h('b', null, c.name || x.cid), h('span', null, x.ok ? `${L('position', 'posisi')} x ${f(c.t[0], 1)} · y ${f(c.t[1], 1)} · z ${f(c.t[2], 1)} mm` : x.err))); }))
     : para(L('No components yet. Insert Component brings in saved parts, Library parts or ISO bolts.', 'Belum ada komponen. Insert Component memasukkan part tersimpan, part Library, atau baut ISO.'), 'm'));
@@ -12462,6 +12488,36 @@ function feaResultState(p) {
   return { state: 'fresh', reason: null, at, secs };
 }
 const feaAgeText = (t, now) => { if (!t) return null; const s2 = Math.max(0, Math.round((((now == null ? Date.now() : now)) - t) / 1000)); return s2 < 90 ? `${s2} s` : s2 < 5400 ? `${Math.round(s2 / 60)} min` : `${(s2 / 3600).toFixed(1)} h`; };
+/* ---- screening, legend top and provenance: the three rules the bottom bar, the Part Stress panel and the contour
+ * share. Pure functions, so tests/s37 judges the same code the browser runs.
+ * A result without a `screening` flag is an old result: nothing checked it against a second mesh, so it is screening.
+ * A screening number is never green, whatever its safety factor says. ---- */
+function feaScreenState(l) {
+  const has = !!l && l.sf != null, screening = !l || l.screening !== false;
+  const key = !has ? 'none' : screening ? 'screening' : (l.sf >= l.df ? 'pass' : 'fail');
+  return { screening, key, dot: key === 'pass' ? 'ok' : key === 'fail' ? 'bad' : 'warn' };
+}
+/* The top of the contour scale is the 99.5th percentile only when one was computed; without it the top is the max,
+ * and no tick may say "≥" and no note may name a percentile. */
+function feaLegendModel(out) {
+  const percentile = !!(out && out.p995 != null && out.p995 > 0);
+  return { top: (out && (out.p995 || out.vmax)) || 1, percentile, prefix: percentile ? '≥ ' : '' };
+}
+/* What the answer says it was solved with: the solver, the element type and count, and the material with its source.
+ * Read from the answer, never filled in here. */
+function feaProvenance(R, mat) {
+  const m = mat || {}, mesh = (R && R.mesh) || {}, sol = (R && R.solver) || {}, fmt = (x) => (isFinite(x) ? (+x).toLocaleString('en-US') : x);
+  const parts = [];
+  if (R && R.solver_name) parts.push(String(R.solver_name));
+  else if (typeof (R && R.solver) === 'string') parts.push(R.solver);
+  else if (sol.ccx || sol.gmsh) parts.push(`CalculiX ${sol.ccx || '?'} · gmsh ${sol.gmsh || '?'}`);
+  if (mesh.element_type) parts.push(mesh.element_type);
+  if (mesh.elements != null) parts.push(`${fmt(mesh.elements)} ${L('elements', 'elemen')}`);
+  if (mesh.nodes != null) parts.push(`${fmt(mesh.nodes)} ${L('nodes', 'node')}`);
+  const eff = [m.E_mpa != null ? `E ${fmt(m.E_mpa)} MPa` : null, m.nu != null ? `ν ${m.nu}` : null,
+    m.yield_mpa != null ? `yield ${fmt(m.yield_mpa)} MPa` : null].filter(Boolean);
+  return { solver: parts.join(' · '), material: eff.join(' · '), name: m.name || null, source: m.source || null };
+}
 function feaMeshNow() {
   const p = state.part; if (!p) return null;
   if (p.gen) { const m = genRes && genRes.mesh; if (!m) return null; return { v: m.v, t: m.t, fg: m.fg || [] }; }
@@ -12484,7 +12540,11 @@ function feaFaceDesc(m, map, id) {
 }
 const feaFaceName = (d) => { const ax = ['X', 'Y', 'Z'], i = [0, 1, 2].reduce((b, k) => Math.abs(d.n[k]) > Math.abs(d.n[b]) ? k : b, 0);
   return d.planar ? L(`flat face ${d.n[i] > 0 ? '+' : '−'}${ax[i]} · ${f(d.area / 100, 1)} cm²`, `muka datar ${d.n[i] > 0 ? '+' : '−'}${ax[i]} · ${f(d.area / 100, 1)} cm²`) : L(`curved face · ${f(d.area / 100, 1)} cm²`, `muka lengkung · ${f(d.area / 100, 1)} cm²`); };
-function feaSetup(p) { if (!p.fea) p.fea = { supports: [], loads: [], mesh: 'coarse', sf: 2, key: feaKey(p) }; return p.fea; } let feaLost = null; /* {supports,loads} face picks cleared after the part changed, until the user picks again or resets */ function feaLostText() { if (!feaLost || (!feaLost.supports && !feaLost.loads)) return null; const s = feaLost.supports, l = feaLost.loads; return L(`The part changed: ${s} support${s === 1 ? '' : 's'} and ${l} load${l === 1 ? '' : 's'} were lost — pick again.`, `Part berubah: ${s} tumpuan dan ${l} beban hilang — pilih lagi.`); } function feaMatLine(p) { const e = MAT_E[p.material], na = L('not available', 'tidak tersedia'); return L(`Material E = ${e ? e[0].toLocaleString('en-US') + ' MPa' : na} · ν = ${na} · yield = ${na}${e ? ' · source: ' + e[1] : ''}`, `Material E = ${e ? e[0].toLocaleString('en-US') + ' MPa' : na} · ν = ${na} · luluh = ${na}${e ? ' · sumber: ' + e[1] : ''}`); } function feaLostGuard() { feaShowSetup(); const lost = feaLostText(); if (lost) return lost; /* keep feaLost so the panel warnbox shows it until the user picks again or resets */ const p = state.part, s = feaSetup(p); if (s.key !== feaKey(p) && (s.supports.length || s.loads.length)) return L('A picked face is not connected to the current part — pick again before running.', 'Muka pilihan tidak terhubung ke part saat ini — pilih lagi sebelum menjalankan.'); return null; }
+function feaSetup(p) { if (!p.fea) p.fea = { supports: [], loads: [], mesh: 'coarse', sf: 2, key: feaKey(p) }; return p.fea; } /* face picks cleared after the part changed live with the part (p.fea.lost), so a notice from one part never shows on another */ function feaLostText(p) { const x = p && p.fea && p.fea.lost; if (!x || (!x.supports && !x.loads)) return null; const s = x.supports, l = x.loads; return L(`The part changed: ${s} support${s === 1 ? '' : 's'} and ${l} load${l === 1 ? '' : 's'} were lost — pick again.`, `Part berubah: ${s} tumpuan dan ${l} beban hilang — pilih lagi.`); } function feaMatLine(p) { const e = MAT_E[p.material], na = L('not available', 'tidak tersedia'); return L(`Material E = ${e ? e[0].toLocaleString('en-US') + ' MPa' : na} · ν = ${na} · yield = ${na}${e ? ' · source: ' + e[1] : ''}`, `Material E = ${e ? e[0].toLocaleString('en-US') + ' MPa' : na} · ν = ${na} · luluh = ${na}${e ? ' · sumber: ' + e[1] : ''}`); } function feaLostGuard() { feaShowSetup(); const p = state.part, s = feaSetup(p); const lost = feaLostText(p); if (lost) return lost; /* keep p.fea.lost so the panel warnbox shows it until the user picks again or resets */ if (s.key !== feaKey(p) && (s.supports.length || s.loads.length)) return L('A picked face is not connected to the current part — pick again before running.', 'Muka pilihan tidak terhubung ke part saat ini — pilih lagi sebelum menjalankan.');
+  /* a pick whose face gives nothing back (an empty point list, hence a box of Infinity that JSON turns into null) is lost too: it is named and cleared here instead of being sent to the server as null */
+  const map = (feaMesh && feaMesh.map) || feaTriFace(feaMesh), deadS = s.supports.filter((x) => !feaWhere(feaMesh, map, x.face)).length, deadL = s.loads.filter((x) => !feaWhere(feaMesh, map, x.face)).length;
+  if (deadS || deadL) { s.supports = s.supports.filter((x) => feaWhere(feaMesh, map, x.face)); s.loads = s.loads.filter((x) => feaWhere(feaMesh, map, x.face)); s.lost = { supports: deadS, loads: deadL }; savePart(); feaShowSetup(); return feaLostText(p); }
+  return null; }
 function feaShowSetup() {
   const p = state.part; if (!p) return; feaMesh = feaMeshNow(); if (!feaMesh) return;
   const s = feaSetup(p), map = feaTriFace(feaMesh), tri = (ids) => { const out = []; for (let i = 0; i < map.length; i++) if (ids.includes(map[i])) out.push(i); return out; };
@@ -12495,14 +12555,14 @@ function feaShowSetup() {
   if (lT.length) parts.push({ buf: meshToSTL(zUp(sub(lT))), kind: 'seal', name: L('Loads', 'Beban') });
   const cam = [viewer.yaw, viewer.pitch, viewer.dist, viewer.target]; viewer.setParts(parts); [viewer.yaw, viewer.pitch, viewer.dist, viewer.target] = cam; viewer.dirty = true;
   feaMesh.map = map;
-  /* after a change, find each picked face again by its normal and centre; picks that are not found are cleared and counted in feaLost */
+  /* after a change, find each picked face again by its normal and centre; picks that are not found are cleared and counted in p.fea.lost */
   if (s.key !== feaKey(p) && (s.supports.length || s.loads.length)) {
     const ids = [...new Set(Array.from(map))].filter((x) => x >= 0), descs = ids.map((id) => ({ id, d: feaFaceDesc(feaMesh, map, id) }));
     let bb = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]]; for (let i = 0; i < feaMesh.v.length; i += 3) for (let k = 0; k < 3; k++) { bb[0][k] = Math.min(bb[0][k], feaMesh.v[i + k]); bb[1][k] = Math.max(bb[1][k], feaMesh.v[i + k]); }
     const diag = Math.hypot(...[0, 1, 2].map((k) => bb[1][k] - bb[0][k]));
     const match = (d0) => { let best = null, bd = Infinity; for (const c of descs) { if (c.d.n[0] * d0.n[0] + c.d.n[1] * d0.n[1] + c.d.n[2] * d0.n[2] < 0.95) continue; const dist = Math.hypot(...[0, 1, 2].map((k) => c.d.c[k] - d0.c[k])); if (dist < bd) { bd = dist; best = c; } } return best && bd < 0.25 * diag ? best : null; };
     const all = [...s.supports, ...s.loads], found = all.map((x) => match(x.desc));
-    const ns = s.supports.length, lostS = s.supports.filter((x, i) => !found[i]).length, lostL = s.loads.filter((x, i) => !found[ns + i]).length; all.forEach((x, i) => { if (found[i]) { x.face = found[i].id; x.desc = found[i].d; } }); s.supports = s.supports.filter((x, i) => found[i]); s.loads = s.loads.filter((x, i) => found[ns + i]); if (lostS || lostL) feaLost = { supports: lostS, loads: lostL }; s.key = feaKey(p); savePart(); return feaShowSetup();
+    const ns = s.supports.length, lostS = s.supports.filter((x, i) => !found[i]).length, lostL = s.loads.filter((x, i) => !found[ns + i]).length; all.forEach((x, i) => { if (found[i]) { x.face = found[i].id; x.desc = found[i].d; } }); s.supports = s.supports.filter((x, i) => found[i]); s.loads = s.loads.filter((x, i) => found[ns + i]); if (lostS || lostL) s.lost = { supports: lostS, loads: lostL }; s.key = feaKey(p); savePart(); return feaShowSetup();
   }
 }
 /* clicking the model while a pick mode is on adds/removes that face */
@@ -12511,7 +12571,7 @@ $('#viewport').addEventListener('click', (e) => {
   const r = viewer.host.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top, ti = viewer.pickTri(0, px, py); if (ti < 0) return;
   const id = feaMesh.map[ti]; if (id < 0) return; const s = feaSetup(state.part), list = feaPick === 'support' ? s.supports : s.loads, at = list.findIndex((x) => x.face === id);
   if (at >= 0) list.splice(at, 1); else { const d = feaFaceDesc(feaMesh, feaMesh.map, id); list.push(feaPick === 'support' ? { face: id, desc: d } : { face: id, desc: d, fx: '', fy: '', fz: '' }); }
-  s.key = feaKey(state.part); feaRun = null; feaLost = null; savePart(); feaShowSetup(); renderCad(); });
+  s.key = feaKey(state.part); feaRun = null; s.lost = null; savePart(); feaShowSetup(); renderCad(); });
 Viewer.prototype.pickTri = function (pi, px, py) {
   const p = this.parts && this.parts[pi]; if (!this._mvp || !p || !p.tris) return -1;
   const W = this.host.clientWidth, H = this.host.clientHeight, m = this._mvp, t = p.tris; let best = -1, bd = Infinity;
@@ -12534,6 +12594,7 @@ function feaWhere(mesh, map, id) {
   const desc = feaFaceDesc(mesh, map, id);
   if (!desc.planar && vert && pts.length) { const cx = (mn[0] + mx[0]) / 2, cy = (mn[1] + mx[1]) / 2, rs = pts.map((q) => Math.hypot(q[0] - cx, q[1] - cy)), r = rs.reduce((x, y) => x + y, 0) / rs.length;
     if (rs.every((x) => Math.abs(x - r) < Math.max(0.05 * r, 0.05))) return { cylinder: { center: [+cx.toFixed(4), +cy.toFixed(4), +mn[2].toFixed(4)], axis: 'z', radius: +r.toFixed(4), length: +(mx[2] - mn[2]).toFixed(4) } }; }
+  if (!pts.length) return null; /* no triangles on this face: nothing to send, and a box of Infinity is null in JSON */
   const e = 0.02; return { box: [mn.map((x) => +(x - e).toFixed(4)), mx.map((x) => +(x + e).toFixed(4))] };
 }
 /* request in the solver's v0.30 contract: kernel triangles + selectors; the face picked is sent as its box or cylinder */
@@ -12582,18 +12643,24 @@ async function feaSolve(p, mesh, s, onStage) {
   const sf = num(sm, ['min_safety_factor', 'min_sf']) ?? (ys ? ys / Math.max(p995 || vmax, 1e-9) : null);
   /* S8: principal stresses decide whether the part is in compression, and the extent along the load axis gives the
    * member length to offer the buckling check. Both come from the solver/mesh; nothing is guessed. */
-  return { res, surf, vm, dm, vmax, p995, dmax, sf, yield: ys, mass: num(sm, ['mass_kg']), mos: num(sm, ['margin_of_safety']), ...feaCompression(sm, s.loads, mesh.bounds) };
+  /* P0-A/P0-C of 12 Dec 2026, read here on 13 Dec: a result without the flag is an old result, and an old result was
+   * never checked against a second mesh, so it is screening. The reason travels with it for the panel. */
+  const screening = sm.screening != null ? !!sm.screening : (res.screening != null ? !!res.screening : true);
+  const screeningReason = sm.screening_reason || res.screening_reason || ((res.convergence || {}).reason) || null;
+  return { res, surf, vm, dm, vmax, p995, dmax, sf, yield: ys, mass: num(sm, ['mass_kg']), mos: num(sm, ['margin_of_safety']),
+    screening, screeningReason, engine: res.engine || null, ...feaCompression(sm, s.loads, mesh.bounds) };
 }
 function feaContour(out) {
   /* solver frame = part frame (Z up); the viewer is Y up */
   const P = Float32Array.from(out.surf.positions), D = out.surf.displacement ? Float32Array.from(out.surf.displacement) : null;
   const sw = (A) => { if (!A) return; for (let i = 0; i < A.length; i += 3) { const y = A[i + 1]; A[i + 1] = A[i + 2]; A[i + 2] = -y; } }; sw(P); sw(D);
-  viewer.setField({ positions: P, indices: Uint32Array.from(out.surf.indices), displacement: D }); const hi = out.p995 || out.vmax || 1; viewer.setFieldScalar(out.vm, 0, hi, false); viewer.showField(true);
+  const lm = feaLegendModel(out);
+  viewer.setField({ positions: P, indices: Uint32Array.from(out.surf.indices), displacement: D }); viewer.setFieldScalar(out.vm, 0, lm.top, false); viewer.showField(true);
   const lg = $('#legend'); lg.hidden = false; lg.innerHTML = '';
-  const stops = Array.from({ length: 11 }, (_, i) => turboJS(i / 10)).reverse(), ticks = Array.from({ length: 6 }, (_, i) => hi - hi * i / 5);
-  lg.append(h('div', { class: 'lg-t' }, 'von Mises (MPa)'), h('div', { class: 'lg-b' }, h('div', { class: 'lg-bar', style: `background:linear-gradient(${stops.join(',')})` }), h('div', { class: 'lg-ticks' }, ticks.map((t, i) => h('span', null, (i === 0 && out.p995 ? '≥ ' : '') + f(t, 1))))));
+  const stops = Array.from({ length: 11 }, (_, i) => turboJS(i / 10)).reverse(), ticks = Array.from({ length: 6 }, (_, i) => lm.top - lm.top * i / 5);
+  lg.append(h('div', { class: 'lg-t' }, 'von Mises (MPa)'), h('div', { class: 'lg-b' }, h('div', { class: 'lg-bar', style: `background:linear-gradient(${stops.join(',')})` }), h('div', { class: 'lg-ticks' }, ticks.map((t, i) => h('span', null, (i === 0 && lm.percentile ? lm.prefix : '') + f(t, 1))))));
   /* append(null) would print the word "null" under the bar, so the optional note is appended only when it exists */
-  if (out.p995) lg.append(h('div', { class: 'lg-s' }, L('Scale top = 99.5th percentile', 'Puncak skala = persentil 99,5')));
+  if (lm.percentile) lg.append(h('div', { class: 'lg-s' }, L('Scale top = 99.5th percentile', 'Puncak skala = persentil 99,5')));
 }
 function feaHideContour() { viewer.showField(false); const lg = $('#legend'); if (lg) lg.hidden = true; }
 async function feaGo() {
@@ -12606,6 +12673,7 @@ async function feaGo() {
     const secs = (performance.now() - feaRun.t0) / 1000;
     feaRun = { status: 'done', out, secs }; feaShow = true; feaContour(out);
     s.last = { sf: out.sf, p995: out.p995, vmax: out.vmax, dmax: out.dmax, df: +s.sf || 2, key: feaKey(p), label: out.res.label || 'screening',
+      screening: out.screening, screeningReason: out.screeningReason, engine: out.engine,
       at: Date.now(), secs, src: 'POST /part-check', loads: feaLoadKey(s) }; savePart(); }
   catch (e) { feaRun = { status: e.notReady ? 'notready' : 'error', err: e.message }; }
   renderCad();
@@ -12616,7 +12684,7 @@ function feaPanel() {
   const pickBtn = (k, lab) => h('button', { class: 'chip' + (feaPick === k ? ' primary' : ''), onclick: () => { feaPick = feaPick === k ? null : k; feaHideContour(); feaShow = false; if (!feaMesh) feaShowSetup(); renderCad(); } }, lab);
   pr.append(h('h2', null, h('span', null, L('Static stress (FEA)', 'Tegangan statik (FEA)')), h('span', { class: 'phd' }, h('small', null, L('solver', 'solver')))),
     h('p', { class: 'hint' }, L('Click faces on the model. Blue = fixed support, orange = load. Every load needs a force you type; nothing is assumed.', 'Klik muka di model. Biru = tumpuan tetap, oranye = beban. Setiap beban butuh gaya yang kamu ketik; tidak ada yang diasumsikan.')),
-    ...(feaLostText() ? [h('div', { class: 'warnbox' }, feaLostText())] : stale ? [h('div', { class: 'warnbox' }, L('The part changed and some picked faces could not be found again. Check them.', 'Part berubah dan sebagian muka yang dipilih tidak ditemukan lagi. Cek ulang.'))] : []), h('p', { class: 'hint' }, feaMatLine(p)), h('div', { class: 'gen-var' }, h('button', { class: 'chip', onclick: () => { s.supports = []; s.loads = []; s.key = feaKey(p); feaLost = null; feaPick = null; feaRun = null; savePart(); feaShowSetup(); renderCad(); } }, L('Reset FEA setup', 'Reset setup FEA'))),
+    ...(feaLostText(p) ? [h('div', { class: 'warnbox' }, feaLostText(p))] : stale ? [h('div', { class: 'warnbox' }, L('The part changed and some picked faces could not be found again. Check them.', 'Part berubah dan sebagian muka yang dipilih tidak ditemukan lagi. Cek ulang.'))] : []), h('p', { class: 'hint' }, feaMatLine(p)), h('div', { class: 'gen-var' }, h('button', { class: 'chip', onclick: () => { s.supports = []; s.loads = []; s.key = feaKey(p); s.lost = null; feaPick = null; feaRun = null; savePart(); feaShowSetup(); renderCad(); } }, L('Reset FEA setup', 'Reset setup FEA'))),
     h('h3', { class: 'gen-h' }, L('Supports', 'Tumpuan')), h('div', { class: 'gen-var' }, pickBtn('support', feaPick === 'support' ? L('Picking supports — click faces', 'Memilih tumpuan — klik muka') : L('Pick support faces', 'Pilih muka tumpuan'))),
     h('ul', { class: 'gen-checks' }, s.supports.map((x, i) => h('li', null, h('span', { class: 'cdot', style: 'background:#3f80f2', 'aria-hidden': 'true' }), h('div', null, h('b', null, `S${i + 1} · ${L('fixed', 'tetap')}`), h('span', null, feaFaceName(x.desc)))))),
     h('h3', { class: 'gen-h' }, L('Loads', 'Beban')), h('div', { class: 'gen-var' }, pickBtn('load', feaPick === 'load' ? L('Picking loads — click faces', 'Memilih beban — klik muka') : L('Pick load faces', 'Pilih muka beban'))),
@@ -12634,11 +12702,15 @@ function feaPanel() {
     if (r.status === 'running') pr.append(para(L('Solving: ', 'Menghitung: ') + (r.stage || ''), 'm'));
     else if (r.status === 'notready') pr.append(h('div', { class: 'warnbox' }, L('The solver does not have part FEA yet (POST /part-check). The setup is saved with the part and will run as soon as the solver ships it.', 'Solver belum punya FEA part (POST /part-check). Setup tersimpan bersama part dan akan jalan begitu solver merilisnya.')));
     else if (r.status === 'error') pr.append(h('div', { class: 'warnbox bad' }, L('FEA failed: ', 'FEA gagal: ') + r.err));
-    else { const o = r.out, R = o.res, ok = o.sf != null && o.sf >= (+s.sf || 2), cv = R.mesh_convergence || R.convergence, vol = R.volume || {}, mat = R.material || {};
+    else { const o = r.out, R = o.res, ss = feaScreenState({ sf: o.sf, df: +s.sf || 2, screening: o.screening }), ok = ss.key === 'pass', cv = R.mesh_convergence || R.convergence, vol = R.volume || {}, mat = R.material || {}, prov = feaProvenance(R, mat);
       const chk = Array.isArray(R.checks) ? R.checks : R.checks && typeof R.checks === 'object' ? Object.entries(R.checks).map(([k, v]) => (typeof v === 'object' ? { name: k, ...v } : { name: k, ok: !!v })) : [];
       const li = (st, b, sub) => h('li', null, h('span', { class: 'cdot ' + st, 'aria-hidden': 'true' }), h('div', null, h('b', null, b), sub ? h('span', null, sub) : null));
       pr.append(h('ul', { class: 'gen-checks' },
-        li(o.sf == null ? 'warn' : ok ? 'ok' : 'bad', L('Safety factor', 'Safety factor') + ` ${o.sf != null ? f(o.sf, 2) : '—'}`, R.criterion && R.criterion.label ? `${R.criterion.label} · ${R.criterion.strength_symbol || ''} ${f(R.strength_MPa ?? o.yield, 0)} MPa${mat.name ? ` · ${mat.name}` : ''} · design factor ${s.sf}` : L(`design factor ${s.sf}${o.yield ? ` · yield ${f(o.yield, 0)} MPa` : ''}${mat.name ? ` · ${mat.name}` : ''}`, `design factor ${s.sf}${o.yield ? ` · luluh ${f(o.yield, 0)} MPa` : ''}${mat.name ? ` · ${mat.name}` : ''}`)),
+        li(o.sf == null ? 'warn' : ss.dot, L('Safety factor', 'Safety factor') + ` ${o.sf != null ? f(o.sf, 2) : '—'}`
+          + (ss.screening ? L(' · SCREENING — not converged, not a decision number', ' · SCREENING — belum konvergen, bukan angka keputusan') : ''),
+          [R.criterion && R.criterion.label ? `${R.criterion.label} · ${R.criterion.strength_symbol || ''} ${f(R.strength_MPa ?? o.yield, 0)} MPa${mat.name ? ` · ${mat.name}` : ''}` : L(`design factor ${s.sf}${o.yield ? ` · yield ${f(o.yield, 0)} MPa` : ''}${mat.name ? ` · ${mat.name}` : ''}`, `design factor ${s.sf}${o.yield ? ` · luluh ${f(o.yield, 0)} MPa` : ''}${mat.name ? ` · ${mat.name}` : ''}`),
+            L(`design factor ${s.sf}`, `design factor ${s.sf}`), ss.screening && o.screeningReason ? L(`reason: ${o.screeningReason}`, `alasan: ${o.screeningReason}`) : null].filter(Boolean).join(' · ')),
+        prov.solver || prov.material ? li('ok', L('Solved with', 'Dihitung dengan'), [prov.solver, prov.material, prov.name ? L(`material ${prov.name}`, `material ${prov.name}`) : null, prov.source ? L(`source: ${prov.source}`, `sumber: ${prov.source}`) : null].filter(Boolean).join(' · ')) : null,
         li('ok', `von Mises ${o.p995 != null ? `p99.5 ${f(o.p995, 1)} · ` : ''}max ${f(o.vmax, 1)} MPa`, o.p995 != null && o.vmax > 1.3 * o.p995 ? L('The max is a local peak (sharp corner or support) and depends on the mesh; p99.5 is the steadier value.', 'Nilai maks adalah puncak lokal (sudut tajam atau tumpuan) dan bergantung mesh; p99,5 lebih stabil.') : null),
         li(+s.defl > 0 && o.dmax > +s.defl ? 'bad' : 'ok', L(`Displacement max ${f(o.dmax, 3)} mm`, `Defleksi maks ${f(o.dmax, 3)} mm`), +s.defl > 0 ? L(`limit ${s.defl} mm`, `batas ${s.defl} mm`) : null),
         o.mass != null ? li('ok', L(`Mass ${f(o.mass * 1000, 1)} g`, `Massa ${f(o.mass * 1000, 1)} g`), null) : null,
@@ -14049,7 +14121,7 @@ function jobDfmBadge(c) {
   const dfmEn = dfmNames(0);
   const dfmId = dfmNames(1);
   return h('span', { class: 'jv-badge' + (d.failed ? ' bad' : '') },
-    d.failed ? L(`DFM: ${d.failed} fail${dfmEn ? ` (${dfmEn})` : ''}`, `DFM: ${d.failed} gagal${dfmId ? ` (${dfmId})` : ''}`) : L(`DFM: ${n} checks${dfmEn ? ` (${dfmEn})` : ''}`, `DFM: ${n} cek${dfmId ? ` (${dfmId})` : ''}`));
+    d.failed ? L(`DFM: ${d.failed} ${d.failed === 1 ? 'fail' : 'fails'}${dfmEn ? ` (${dfmEn})` : ''}`, `DFM: ${d.failed} gagal${dfmId ? ` (${dfmId})` : ''}`) : L(`DFM: ${n} ${n === 1 ? 'check' : 'checks'}${dfmEn ? ` (${dfmEn})` : ''}`, `DFM: ${n} cek${dfmId ? ` (${dfmId})` : ''}`));
 }
 /** the design basis of stages 1-4: the labelled numbers, the references and the process limits every variant was
  * written from. Read from the job result, never recomputed here. */
@@ -18385,7 +18457,7 @@ async function asmExplode() {
 { const ra = ribAct; ribAct = function (a, name) {
     if (a === 'sketchExit') return exitSketch();
     if (a === 'measureAny') { if (!state.part) { if (state.variants.length || (typeof genRes !== 'undefined' && genRes)) { cadTab = 'check'; return renderCad(); } return say(para(L('Build or open a part first.', 'Bangun atau buka part dulu.'), 'm')); } return partTool('measure'); }
-    if (a === 'mass') { if (!state.part || !partInfo) return say(para(L('Build or open a part first.', 'Bangun atau buka part dulu.'), 'm')); partArm = null; partSel = 'mass'; cadTab = 'design'; return renderCad(); }
+    if (a === 'mass') { if (!state.part || !partInfo) return say(para(L('Build or open a part first.', 'Bangun atau buka part dulu.'), 'm')); partArm = null; partSel = 'mass'; cadTab = 'design'; try { logAction('mass', 'ok', (state.part && state.part.name) || 'part'); } catch (e) {} return renderCad(); }
     if (a === 'sectionAny') { if (state.part) return partSection(); const g = gbRunner('gbSection'); return g ? g() : say(para(L('Build a part first, then cut a section through it.', 'Bangun part dulu, lalu potong section melaluinya.'), 'm')); }
     if (a === 'stressAny') { if (state.part) return ribAct('partFea'); const g = gbRunner('gbCheck'); return g ? g() : say(para(L('Open a part or a gearbox design first.', 'Buka part atau desain gearbox dulu.'), 'm')); }
     if (a === 'modalAny') { if (state.part) return modalPart(); const g = gbRunner('gbCheck'); return g ? g() : say(para(L('Open a part or a gearbox design first.', 'Buka part atau desain gearbox dulu.'), 'm')); }
@@ -19475,7 +19547,86 @@ function renderFea3d() {
     h('div', { class: 'f3note' }, 'Everything above is what the worker measured: equilibrium or energy balance, convergence at two element sizes, and the list of physics it does not model. A greyed button means the worker cannot do it yet, and the tooltip says why.')));
 }
 
-window.__idris = { state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo,
+/* ---- F1 (13 Dec 2026): no silent failures. Muse's V8 test: with an assembly open, Export STEP / STL / AP242, Mass
+   Properties, Section View and the drawing exports "did nothing". Each answered "build a part first" into the chat,
+   which is closed in the manual CAD layout. Two fixes: an assembly is now exported and weighed as an assembly, and
+   any answer that lands in a hidden chat is also shown on the viewport. ------------------------------------------- */
+/* chatShown() (top of the script) reads the layout's own open/closed class */
+let sayToastT = null;
+function sayToast(text, bad) {
+  const vp = $('#viewport') || document.body; let t = $('#sayToast');
+  if (!t) { t = h('div', { id: 'sayToast', role: 'status', 'aria-live': 'polite' }); vp.append(t); }
+  t.className = bad ? 'bad' : ''; t.innerHTML = '';
+  t.append(h('span', null, text), h('button', { class: 'linkbtn', onclick: () => { t.remove(); setChat(true, true); } }, L('Details', 'Detail')),
+    h('button', { class: 'x', 'aria-label': L('Close', 'Tutup'), onclick: () => t.remove() }, '✕'));
+  clearTimeout(sayToastT); sayToastT = setTimeout(() => { const x = $('#sayToast'); if (x) x.remove(); }, 9000);
+}
+{ const s0 = say; say = function (...blocks) { const b = s0.apply(this, blocks);
+    if (!chatShown()) { const txt = (b && b.innerText || '').replace(/\s+/g, ' ').trim(); if (txt) sayToast(txt.length > 220 ? txt.slice(0, 217) + '…' : txt, !!(b && b.querySelector('.warnbox.bad'))); }
+    return b; }; }
+document.head.append(h('style', null, '#sayToast{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);z-index:60;max-width:min(560px,92%);display:flex;gap:10px;align-items:center;padding:9px 12px;border-radius:10px;background:var(--panel,#fff);color:var(--ink,#111);border:1px solid var(--line,#ccc);box-shadow:0 6px 24px rgba(0,0,0,.18);font-size:13px}#sayToast.bad{border-color:#d33}#sayToast .x{border:0;background:none;cursor:pointer;font-size:14px}'));
+
+/* the components of the open assembly that the kernel built, already placed (rotation, translation, mirror) */
+function assyBuilt() { const a = state.assy2; if (!a || !a.info) return { a, ok: [], bad: [] };
+  const ok = [], bad = [];
+  for (const x of a.info) { const c = a.comps.find((q) => q.cid === x.cid) || {}; (x.ok && x.shape ? ok : bad).push({ ...x, comp: c, name: c.name || x.cid }); }
+  return { a, ok, bad }; }
+const assyFile = (a) => String((a && a.name) || 'assembly').replace(/[^\w.-]+/g, '_');
+const assyRho = (c) => (['bolt', 'nut', 'washer'].includes(c.src) ? 7.85 : (c.part && pmatKey(c.part.material) ? pmatRho(c.part.material) : null));
+function assySkipped(bad) { return bad.length ? L(` ${bad.length} component(s) did not build and are not in it: ${bad.map((x) => x.name).join(', ')}.`, ` ${bad.length} komponen gagal dibangun dan tidak ikut: ${bad.map((x) => x.name).join(', ')}.`) : ''; }
+function assyNotReady() { const a = state.assy2;
+  if (!a.comps.length) return L('The assembly has no components yet: Insert Component first.', 'Assembly belum punya komponen: Insert Component dulu.');
+  if (assyBusy || !a.info) return L('The assembly is still rebuilding: try again when the components are on screen.', 'Assembly masih dibangun ulang: coba lagi setelah komponennya tampil.');
+  return L('No component of this assembly built, so there is nothing to export or weigh.', 'Tidak ada komponen assembly ini yang berhasil dibangun, jadi tidak ada yang bisa diekspor atau ditimbang.'); }
+
+async function assyExport(kind) {
+  const { a, ok, bad } = assyBuilt(); if (!ok.length) return say(h('div', { class: 'warnbox bad' }, assyNotReady()));
+  const R = await kernel(); let blob;
+  try {
+    if (kind === 'step') blob = R.exportSTEP(ok.map((x, i) => ({ shape: x.shape.clone(), name: String(x.name).slice(0, 60), color: '#' + COLOURS[i % COLOURS.length].map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('') })));
+    else blob = R.makeCompound(ok.map((x) => x.shape.clone())).blobSTL({ tolerance: 0.02, angularTolerance: 0.1, binary: true });
+  } catch (e) { return say(h('div', { class: 'warnbox bad' }, L(`The ${kind.toUpperCase()} export failed in the kernel: `, `Ekspor ${kind.toUpperCase()} gagal di kernel: `) + String((e && e.message) || e).slice(0, 160))); }
+  const name = `${assyFile(a)}.${kind}`, url = URL.createObjectURL(blob), el = h('a', { href: url, download: name }); document.body.append(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+  say(h('div', { class: bad.length ? 'warnbox' : 'metabox' }, para(kind === 'step'
+    ? L(`STEP downloaded: ${name}, ${ok.length} component(s) as exact B-rep solids in their assembly positions, one named product each.`, `STEP terunduh: ${name}, ${ok.length} komponen sebagai solid B-rep eksak di posisi assembly-nya, satu produk bernama per komponen.`)
+    : L(`STL downloaded: ${name}, ${ok.length} component(s) in one mesh, in their assembly positions.`, `STL terunduh: ${name}, ${ok.length} komponen dalam satu mesh, di posisi assembly-nya.`)) , bad.length ? para(assySkipped(bad)) : null));
+  learnMark('shop');
+}
+async function assyAP242() {
+  const { a, ok, bad } = assyBuilt(); if (!ok.length) return say(h('div', { class: 'warnbox bad' }, assyNotReady()));
+  const parts = ok.map((x, i) => { const m = x.shape.mesh({ tolerance: 0.05, angularTolerance: 0.2 }); return meshPart(x.name, m.vertices, m.triangles, i); });
+  const title = String(a.name || 'Idris assembly').slice(0, 50);
+  const res = await apiJSON('/exchange/step-ap242', { title, parts }, 120000).catch((e) => ({ status: 0, d: { error: e.message } }));
+  const d = res.d || {};
+  if (!res.ok || !d.success || !d.step) return say(h('div', { class: 'warnbox bad' }, solverErr(res, 'POST /exchange/step-ap242'), para(L('The exact STEP (Manage → Export STEP) works without the solver.', 'STEP eksak (Manage → Export STEP) jalan tanpa solver.'), 'm')));
+  dlText(d.step, d.filename || title.replace(/\W+/g, '_') + '_AP242.step', 'application/step');
+  const fails = (d.checks || []).filter((c) => !c.ok);
+  say(h('div', { class: fails.length || bad.length ? 'warnbox' : 'metabox' }, para(L(`STEP AP242 downloaded: ${ok.length} component(s) at their assembly positions, ${(d.stats || {}).faces ?? '?'} faces (facets of the kernel mesh), names, colours, mm.`, `STEP AP242 terunduh: ${ok.length} komponen di posisi assembly-nya, ${(d.stats || {}).faces ?? '?'} muka (facet dari mesh kernel), nama, warna, mm.`)),
+    fails.length ? para(L(`Self-checks failed: ${fails.map((c) => c.id).join(', ')}. Open it in your CAD before using it.`, `Self-check gagal: ${fails.map((c) => c.id).join(', ')}. Buka di CAD-mu sebelum dipakai.`)) : null, bad.length ? para(assySkipped(bad)) : null));
+}
+function assyMass() {
+  const { a, ok, bad } = assyBuilt(); if (!ok.length) return say(h('div', { class: 'warnbox bad' }, assyNotReady()));
+  let vol = 0, mass = 0; const noRho = [];
+  const rows = ok.map((x) => { const rho = assyRho(x.comp); vol += x.vol; if (rho == null) noRho.push(x.name); else mass += x.vol / 1000 * rho;
+    return [x.name, `${f(x.vol / 1000, 2)} cm³` + (rho == null ? L(' · no material', ' · tanpa material') : ` · ${f(x.vol / 1000 * rho, 1)} g`)]; });
+  const lo = [0, 1, 2].map((k) => Math.min(...ok.map((x) => x.bounds[0][k]))), hi = [0, 1, 2].map((k) => Math.max(...ok.map((x) => x.bounds[1][k])));
+  say(h('div', { class: noRho.length || bad.length ? 'warnbox' : 'metabox' },
+    para(L(`Assembly mass properties (OpenCascade volumes): ${ok.length} component(s), total volume ${f(vol / 1000, 2)} cm³, `, `Properti massa assembly (volume OpenCascade): ${ok.length} komponen, volume total ${f(vol / 1000, 2)} cm³, `)
+      + (noRho.length ? L(`mass not totalled: no material on ${noRho.join(', ')}.`, `massa tidak dijumlah: belum ada material di ${noRho.join(', ')}.`) : L(`mass ${f(mass / 1000, 3)} kg (volume × each part's density).`, `massa ${f(mass / 1000, 3)} kg (volume × densitas tiap part).`))
+      + L(` Envelope ${hi.map((v, k) => f(v - lo[k], 1)).join(' × ')} mm.`, ` Selubung ${hi.map((v, k) => f(v - lo[k], 1)).join(' × ')} mm.`)),
+    kvs(rows.slice(0, 40)), rows.length > 40 ? para(L(`… and ${rows.length - 40} more.`, `… dan ${rows.length - 40} lagi.`), 'm') : null, bad.length ? para(assySkipped(bad)) : null));
+}
+{ const ep = exportPart; exportPart = function (kind) { if (state.assy2 && !state.part) return assyExport(kind === 'step' ? 'step' : 'stl'); return ep.apply(this, arguments); };
+  const ea = exportAP242; exportAP242 = function (assembly) { if (state.assy2 && !state.part) return assyAP242(); return ea.apply(this, arguments); };
+  const rf = ribAct; ribAct = function (act) {
+    if (state.assy2 && !state.part) {
+      if (act === 'mass') return assyMass();
+      if (act === 'sectionAny' || act === 'dwgSection') return say(h('div', { class: 'warnbox' }, L('Section View cuts one part, not an assembly yet. Open the part from the Library (or Close assembly) to cut it; for the assembly use Interference Detection or Exploded View.', 'Section View memotong satu part, belum assembly. Buka part-nya dari Library (atau Tutup assembly) untuk memotongnya; untuk assembly pakai Interference Detection atau Exploded View.')));
+      if (act === 'expPdf' || act === 'drawingAny' || act === 'drawing') return say(h('div', { class: 'warnbox' }, L('Drawings (A3 sheet, PDF / DXF) are made for one part, not an assembly yet. Open the part from the Library to draw it; the assembly exports as STEP or STL (Manage).', 'Gambar kerja (lembar A3, PDF / DXF) dibuat untuk satu part, belum assembly. Buka part-nya dari Library untuk digambar; assembly bisa diekspor sebagai STEP atau STL (Manage).')));
+      if (act === 'rename') { const a = state.assy2, n = prompt(L('Assembly name', 'Nama assembly'), a.name); if (n && n.trim()) { a.name = n.trim().slice(0, 60); saveAssy(); renderCad(); renderTree(); say(para(L(`Assembly renamed to ${a.name}.`, `Assembly diganti nama menjadi ${a.name}.`), 'm')); } return; }
+    }
+    return rf.apply(this, arguments); }; }
+window.__idris = { actionLog: () => actionLog.slice(), state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo,
   /* read-only: the design-flow bar, so a spec checks the stages the job really sent */
   proc: () => ({ kind: procState.kind, rule: procState.rule, open: procState.open,
     rows: procRows().map((r) => `${r.stage}:${r.state}`) }),
@@ -19699,7 +19850,7 @@ tr.ck-broken td{background:rgba(255,90,90,.12)}
 
   // the chip appears for a part built by hand; a variant a job built was already checked by its own build
   const ready = () => {
-    const manual = !!(state.part && stepsOf().length && !state.part.fromJob);
+    const manual = !document.body.classList.contains('executor') && !!(state.part && stepsOf().length && !state.part.fromJob);
     const chip = document.getElementById('wlChip'), el = document.getElementById('wlPanel');
     if (chip) chip.style.display = manual ? '' : 'none';
     if (!manual && el) el.classList.add('hide');

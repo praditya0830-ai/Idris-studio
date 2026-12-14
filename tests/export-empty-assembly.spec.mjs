@@ -1,6 +1,6 @@
 /* An assembly opened over a built part: no part is open, but the shape of the part built before it is
- * still in memory. Manage → Export STEP / Export STL must answer with a message, not throw
- * "Cannot read properties of null (reading 'name')" in exportPart.
+ * still in memory. Manage → Export STEP / Export STL must not throw "Cannot read properties of null (reading 'name')" in
+ * exportPart; since F1 they export the assembly.
  *
  *   BASE_URL=http://127.0.0.1:3000 node tests/export-empty-assembly.spec.mjs
  *
@@ -70,10 +70,12 @@ for (const name of ['Export STEP', 'Export STL']) {
   await tool(name);
   await page.waitForTimeout(900);
   const after = await snap();
-  check(`${name} in an empty assembly answers with a message and throws nothing`, () => {
+  /* F1 (13 Dec 2026): the assembly holds the part it was started from, so it is exported as an assembly; before F1
+     it answered "Build or open a part first", which Muse's V8 test read as the button doing nothing. */
+  check(`${name} with an assembly open exports the assembly and throws nothing`, () => {
     ok(errors.length === errs0, 'page errors: ' + errors.slice(errs0).join(' | '));
     ok(after.msgs > before.msgs, 'a chat message was added');
-    ok(/Build or open a part first/.test(after.chat), 'message: ' + after.chat.split('\n').slice(-3).join(' / '));
+    ok(/(STEP|STL) downloaded|(STEP|STL) terunduh/.test(after.chat), 'message: ' + after.chat.split('\n').slice(-3).join(' / '));
   });
 }
 
