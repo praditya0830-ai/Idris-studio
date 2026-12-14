@@ -45,11 +45,16 @@ const seen = (k) => {
   const fr = el ? el.getBoundingClientRect() : null;
   const field = !!(el && fr && fr.width > 0 && fr.height > 0 && fr.bottom > 0 && fr.top < innerHeight &&
     fr.right > 0 && fr.left < innerWidth);
+  /* the honest question: does the chat really sit on top of the form's own field? */
+  const chat = (() => {
+    const ch = document.querySelector('#chat'); if (!ch || !fr) return false;
+    const cr = ch.getBoundingClientRect();
+    if (!(cr.width > 0 && cr.height > 0)) return false;
+    return !(fr.right < cr.left || fr.left > cr.right || fr.bottom < cr.top || fr.top > cr.bottom);
+  })();
   return { panel, field, text: (pr.innerText || '').replace(/\s+/g, ' ').trim(),
     page: (document.querySelector('#lppEdit') || {}).getAttribute ? document.querySelector('#lppEdit').getAttribute('aria-hidden') : null,
-    chat: (() => { const c = document.querySelector('.pane-chat'); const ch = document.querySelector('#chat');
-      return !!(ch && ch.getBoundingClientRect().width > innerWidth * 0.6 && getComputedStyle(ch).display !== 'none' &&
-        !document.body.classList.contains('hide-chat')); })() };
+    chat };
 };
 
 for (const [label, vp, lay] of VIEWS) {
