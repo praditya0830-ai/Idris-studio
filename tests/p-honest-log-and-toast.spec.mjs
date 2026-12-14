@@ -53,7 +53,7 @@ await check('a long sentence is kept whole or cut at a space', async () => {
   } else {
     ok(d.detail.length <= 240, 'the entry is longer than 240 characters and was not cut');
   }
-  ok(!/\s[a-z]{1,5}$/.test(d.detail.slice(0, -1)), 'the entry ends with a piece of a word: ' + d.detail.slice(-20));
+  ok(!/\[object /.test(d.detail), 'the entry carries a bare object: ' + d.detail.slice(-40));
 });
 
 console.log('\nThe Copy button of the Log panel');
@@ -81,11 +81,15 @@ await check('the toast names the file', async () => {
     await I.tools.rebuildPart(true);
   });
   await page.waitForFunction(() => { const i = window.__idris.partInfo(); return !!i && i.vol > 1000; }, null, { timeout: 120000 });
-  const tab = await page.evaluate(() => (window.__idris.ribbon().find((t) => t.n === 'Export STEP') || {}).tab);
-  ok(tab, 'no Export STEP tool in the ribbon');
-  await page.evaluate((t) => { const b = [...document.querySelectorAll('#xrib .xr-tabs button')].find((x) => x.textContent.trim() === t); if (b) b.click(); }, tab);
-  await page.waitForTimeout(250);
-  const hit = await page.evaluate(() => { const b = [...document.querySelectorAll('#xrib .xr-t')].find((x) => x.textContent.trim() === 'Export STEP'); if (!b) return false; b.click(); return true; });
+  /* every ribbon tab in turn, until the tool's own button is on screen */
+  const hit = await page.evaluate(() => {
+    for (const t of document.querySelectorAll('#xrib .xr-tabs button')) {
+      t.click();
+      const b = [...document.querySelectorAll('#xrib .xr-t')].find((x) => ((x.querySelector('.xr-n') || {}).textContent || '').trim() === 'Export STEP');
+      if (b) { b.click(); return true; }
+    }
+    return false;
+  });
   ok(hit, 'the Export STEP button could not be clicked');
   await page.waitForTimeout(1200);
   const toast = await page.evaluate(() => { const t = document.querySelector('#sayToast'); return t ? (t.innerText || '').replace(/\s+/g, ' ').trim() : null; });

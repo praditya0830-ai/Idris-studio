@@ -19642,6 +19642,11 @@ const sayLogText = (t) => {
   const cut = s.slice(0, 240), at = cut.lastIndexOf(' ');
   return (at > 120 ? cut.slice(0, at) : cut).replace(/[,;:.\-–—]+$/, '') + '…';
 };
+/* the entry itself is cut at a word, not at 200 characters: every caller of logAction gets the same rule */
+{ logAction = function (action, result, detail) {
+    actionLog.push({ t: new Date().toISOString(), action, result, detail: sayLogText(detail).slice(0, 240) });
+    if (actionLog.length > 200) actionLog.splice(0, actionLog.length - 200);
+  }; }
 { const ls = logSay; logSay = function (b) {
     try { logAction('say', b.querySelector('.warnbox.bad') ? 'fail' : (b.querySelector('.warnbox') ? 'not_yet' : 'ok'),
       sayLogText(b.textContent)); } catch (e) { return ls.apply(this, arguments); }
@@ -19667,7 +19672,7 @@ const sayLogText = (t) => {
     if (want) { try { sayToast(L(word + ' downloaded: ' + name, word + ' terunduh: ' + name)); } catch (e) { /* the file is still there */ } }
     return r; }; }
 { const dm = document.querySelector('#doneMark'), vp = document.querySelector('#viewport');
-  if (dm && vp && dm.parentElement !== vp) { vp.append(dm);
+  if (dm && vp) { if (dm.parentElement !== vp) vp.append(dm);
     dm.style.cssText = 'position:absolute;left:12px;bottom:12px;z-index:5;background:rgba(20,24,32,.85);color:#fff;padding:4px 10px;border-radius:6px;font-size:12px;pointer-events:none;max-width:calc(100% - 24px)'; } }
 
 window.__idris = { actionLog: () => actionLog.slice(), state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo,
