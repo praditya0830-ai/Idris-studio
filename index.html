@@ -6191,9 +6191,44 @@ function toggleDocMenu() {
   setTimeout(() => document.addEventListener('pointerdown', (e) => { if (!m.contains(e.target) && !b.contains(e.target)) { m.remove(); b.setAttribute('aria-expanded', 'false'); } }, { once: true }), 0);
 }
 const lpRow = (label, value, src) => h('div', { class: 'lprow' }, h('b', null, label), h('span', null, String(value)), src ? h('em', null, src) : null);
+/* P10 of 14 Dec 2026 (Tim solver): where the material on screen comes from.
+ *
+ * The Properties row labelled every material `standard`, including the one the Studio picks when the brief names no
+ * material at all. `standard:` belongs to a real standard's table (an M8 hole is Ø9 by ISO 273); a default is
+ * `assumed` and says why. When the solver sends the material it resolved (with its provenance), that word wins.
+ * A material the engineer picked from the Studio's own list is `given` by them. */
+function matProv(p) {
+  const res = (p && p.materialResolved) || null;
+  const prov = res && res.provenance ? String(res.provenance) : '';
+  if (prov) return { kind: prov, why: res.assumed_why || res.source || null };
+  if (p && p.materialPicked) return { kind: 'given', why: null };
+  return { kind: 'assumed', why: (p && p.materialDefaultWhy)
+    || L(`the brief names no material; ${pmatName(p && p.material) || 'the default'} is this workspace's default`,
+         `brief tidak menyebut material; ${pmatName(p && p.material) || 'default'} adalah default ruang kerja ini`) };
+}
+function matProvLabel(p) {
+  const v = matProv(p);
+  if (v.kind === 'assumed') return L('assumed — ', 'asumsi — ') + (v.why || L('reason not given', 'alasan tidak disebut'));
+  if (v.kind === 'given') return L('given in the brief', 'dari brief');
+  if (String(v.kind).startsWith('standard:')) return 'standard: ' + String(v.kind).slice(9).trim();
+  if (String(v.kind).startsWith('catalog:')) return String(v.kind);
+  return String(v.kind);
+}
+try { window.__matProvLabel = matProvLabel; } catch (e) { /* a page without a window (a test harness) */ }
+/* the payload the solver sends carries the material it resolved; a part the Studio creates keeps no claim about it */
+{ const jt = jobOpenTree; if (typeof jt === 'function') jobOpenTree = function (cad) {
+    const r = jt.apply(this, arguments); const p = state.part;
+    if (r && p) {
+      const res = cad && cad.material_resolved;
+      if (res && typeof res === 'object') p.materialResolved = res;
+      else if (!(cad && cad.material)) p.materialDefaultWhy = L(
+        'the brief names no material; aluminium 6061-T6 is this workspace\u2019s default',
+        'brief tidak menyebut material; aluminium 6061-T6 adalah default ruang kerja ini');
+    }
+    return r; }; }
 /** Properties for whatever is selected: a feature step, the part, or the open variant. Numbers keep their source. */
 function lpProperties() {
-  const wrap = h('div', { class: 'lpprops' }, h('div', { class: 'lphd2' }, L('Properties', 'Properti')));
+  const wrap = h('div', { class: 'lpprops', 'data-props': 'p10' }, h('div', { class: 'lphd2' }, L('Properties', 'Properti')));
   const p = state.part;
   if (p) {
     const sel = typeof partSel === 'number' ? p.features[partSel] : null;
@@ -6207,7 +6242,7 @@ function lpProperties() {
       });
       if (sel.note) wrap.append(h('p', { class: 'lphint' }, sel.note));
     } else {
-      wrap.append(lpRow(L('Part', 'Part'), p.name), lpRow(L('Material', 'Material'), pmatName(p.material), L('standard', 'standar')),
+      wrap.append(lpRow(L('Part', 'Part'), p.name), lpRow(L('Material', 'Material'), pmatName(p.material), matProvLabel(p)),
         lpRow(L('Feature steps', 'Langkah fitur'), p.features.length));
       if (partInfo && partInfo.surface) { wrap.append(lpRow(L('Surface area', 'Luas permukaan'), f(partInfo.area / 100, 2) + ' cm²'), lpRow(L('Size', 'Ukuran'), partInfo.size.map((x) => f(x, 1)).join(' × ') + ' mm'));
         wrap.append(h('p', { class: 'lphint' }, L('A surface body has no volume or mass until you Thicken it (Surface → Thicken).', 'Body surface belum punya volume atau massa sampai ditebalkan (Surface → Thicken).'))); }
