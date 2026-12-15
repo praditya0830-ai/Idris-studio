@@ -7234,6 +7234,14 @@ function resolveParams(p, scope, type) {
   return out;
 }
 const FEAT = {
+  gear: { en: 'Spur Gear', id: 'Gear lurus', fields: [
+      N('m', 'Module', 'Modul', 'mm', 2, { min: 0.1 }),
+      N('z', 'Teeth', 'Jumlah gigi', '', 20, { step: 1, min: 3 }),
+      N('b', 'Face width', 'Lebar muka', 'mm', 10, { min: 0.1 }),
+      N('bore', 'Bore', 'Bore', 'mm', 8, { min: 0 }),
+      N('x', 'Centre X', 'Pusat X', 'mm', 0), N('y', 'Centre Y', 'Pusat Y', 'mm', 0),
+      S('op', 'With the body', 'Terhadap body', OPS, 'add', { first: false })],
+    label: (p) => `Gear m${p.m} z${p.z} · Ø${+(p.m * p.z).toFixed(4)} / Ø${+(p.m * (p.z + 2)).toFixed(4)}` },
   shape: { en: 'Shape', id: 'Shape', fields: [S('kind', 'Shape', 'Bentuk', [['box', ['Box', 'Balok']], ['cyl', ['Cylinder', 'Silinder']], ['tube', ['Tube', 'Tabung']], ['sphere', ['Sphere', 'Bola']]], 'box'),
       N('L', 'Length X', 'Panjang X', 'mm', 100, { show: (p) => p.kind === 'box' }), N('W', 'Width Y', 'Lebar Y', 'mm', 60, { show: (p) => p.kind === 'box' }),
       N('D', 'Diameter', 'Diameter', 'mm', 40, { show: (p) => p.kind !== 'box' }), N('Di', 'Inner diameter', 'Diameter dalam', 'mm', 20, { show: (p) => p.kind === 'tube' }),
@@ -7883,6 +7891,32 @@ async function buildPart(pArg) {
           t = R.makeCylinder(pos(q.D) / 2, pos(q.H), [+q.x, +q.y, +q.z], [0, 0, 1]).cut(R.makeCylinder(pos(q.Di) / 2, +q.H + 2, [+q.x, +q.y, +q.z - 1], [0, 0, 1])); }
         else t = R.makeSphere(pos(q.D) / 2).translate([+q.x, +q.y, +q.z + +q.D / 2]);
         apply(t, body ? (q.op || 'add') : 'add');
+      } else if (ft.type === 'gear') {
+        /* S2-3 stage 2: spur gear action. Module and teeth set pitch Ø = m·z and tip Ø = m·(z+2);
+           the kernel builds the teeth outline and measures the body. */
+        const m = +q.m, z = Math.round(+q.z), bw = pos(q.b), bore = Math.max(0, +q.bore || 0);
+        if (!(m > 0)) throw new Error(L('Module must be above 0 mm.', 'Modul harus di atas 0 mm.'));
+        if (!(z >= 3)) throw new Error(L('Teeth must be a whole number, 3 or more.', 'Jumlah gigi harus bilangan bulat, 3 atau lebih.'));
+        const pitch = m * z, tip = m * (z + 2), root = m * Math.max(1, z - 2.5);
+        const tipR = tip / 2, rootR = root / 2;
+        if (bore >= 2 * rootR) throw new Error(L('Bore must fit inside the root diameter.', 'Bore harus muat di dalam diameter akar gigi.'));
+        const pts = [];
+        for (let i = 0; i < z; i++) {
+          const step = 2 * Math.PI / z, a0 = i * step;
+          [[-0.42, rootR], [0, tipR], [0.42, rootR]].forEach(([f, r]) => {
+            const a = a0 + f * step; pts.push([r * Math.cos(a), r * Math.sin(a)]);
+          });
+        }
+        let pen = R.draw().movePointerTo(pts[0]);
+        for (let i = 1; i < pts.length; i++) pen = pen.lineTo(pts[i]);
+        let t = pen.close().sketchOnPlane('XY', 0).extrude(bw);
+        if (bore > 0) t = t.cut(R.makeCylinder(bore / 2, bw + 2, [0, 0, -1], [0, 0, 1]));
+        t = t.translate(+q.x || 0, +q.y || 0, 0);
+        apply(t, body ? (q.op || 'add') : 'add');
+        ft.gear = { module_mm: m, teeth: z, face_width_mm: bw, bore_mm: bore,
+          pitch_diameter_mm: +pitch.toFixed(6), tip_diameter_mm: +tip.toFixed(6), outline_points: pts.length };
+        ft.note = L(`Gear m${m} z${z}: pitch Ø ${dimFmt(pitch)} mm (m·z), tip Ø ${dimFmt(tip)} mm (m·(z+2)), face ${dimFmt(bw)} mm, bore Ø ${dimFmt(bore)} mm. Outline from ${pts.length} points, measured by the kernel.`,
+          `Gear m${m} z${z}: pitch Ø ${dimFmt(pitch)} mm (m·z), kepala Ø ${dimFmt(tip)} mm (m·(z+2)), lebar muka ${dimFmt(bw)} mm, bore Ø ${dimFmt(bore)} mm. Profil dari ${pts.length} titik, diukur kernel.`);
       } else if (ft.type === 'sketch') {
         const driven = { ...q, ...(dims[ft.id] || {}) };
         /* S21: an ellipse or spline profile is checked here, so the tree marks the sketch step that is wrong, not
@@ -8881,7 +8915,7 @@ function partTool(k, preset, label) {
   if (k === 'measure') { partArm = null; partSel = 'measure'; cadTab = 'design'; renderCad(); return; }
   const first = !state.part.features.some((f) => f.type === 'shape' || f.type === 'push');
   /* Push/Pull, Revolve and Smart Dimension all work on a sketch before there is a body */
-  if (first && !['shape', 'sketch', 'text', 'push', 'revolve', 'refplane', 'refaxis', 'csys', 'sweep', 'loft', 'rib', 'dim', 'surfext', 'surfrev', 'surfloft', 'surfsweep', 'surfplane', 'surfoffset', 'surfknit', 'surfthick', 'member', 'gusset', 'weld',
+  if (first && !['shape', 'gear', 'sketch', 'text', 'push', 'revolve', 'refplane', 'refaxis', 'csys', 'sweep', 'loft', 'rib', 'dim', 'surfext', 'surfrev', 'surfloft', 'surfsweep', 'surfplane', 'surfoffset', 'surfknit', 'surfthick', 'member', 'gusset', 'weld',
     'smbase', 'smedge', 'smmiter', 'smbend', 'smunfold', 'smflatten', 'smrelief', 'smconvert'].includes(k)) { say(para(L(`${FEAT[k].en} needs a body first. Start with a primitive (Box, Cylinder…) or Sketch → Extruded Boss.`, `${FEAT[k].id} butuh body dulu. Mulai dengan primitive (Box, Cylinder…) atau Sketch → Extruded Boss.`), 'm')); k = 'shape'; preset = null; label = null; }
   if (k === 'push' && !state.part.features.some((f) => f.type === 'sketch')) { say(para(L('Extrude needs a sketch: draw one first.', 'Extrude butuh sketch: buat sketch dulu.'), 'm')); k = 'sketch'; preset = null; label = null; }
   if (k === 'revolve' && !state.part.features.some((f) => f.type === 'sketch')) { say(para(L('Revolve needs a sketch: draw the profile first.', 'Revolve butuh sketch: buat profilnya dulu.'), 'm')); k = 'sketch'; preset = null; label = null; }
@@ -18671,6 +18705,7 @@ async function exportSWMacro() {
   const grp = (tab, g) => { const T0 = RIBBON.find((r) => r[0] === tab); return T0 && T0[3].find((x) => x[0] === g); };
   const add = (tab, g, n, icon, act, en, id, alias) => { const G = grp(tab, g); if (!G) return; const base = G[1][0]; const nt = Object.assign(T(n, icon, 'on', en, id, alias, act), { tab, tabEn: base.tabEn, tabId: base.tabId, grp: g }); G[1].push(nt); RIB_ALL.push(nt); };
   add('manage', 'File', 'Export STEP AP242', 'step', 'expAP242', 'STEP AP242 with product names, colours, mm units and an assembly tree. Faceted faces.', 'STEP AP242 dengan nama produk, warna, satuan mm, dan pohon rakitan. Muka berupa facet.', 'Save As STEP 242');
+  add('feat', 'Primitives', 'Spur Gear', 'gear', P('gear'), 'Spur gear built by the kernel from module, teeth, face width and bore; pitch and tip diameters are checked from m·z and m·(z+2).', 'Gear lurus dibangun kernel dari modul, gigi, lebar muka, dan bore; diameter pitch dan kepala dicek dari m·z dan m·(z+2).', 'Spur Gear, Gear');
   add('manage', 'File', 'SolidWorks Macro', 'step', 'expSW', 'VBA macro that rebuilds the feature tree as parametric features in SolidWorks. Not run in SolidWorks by IDRIS.', 'Macro VBA yang membangun ulang pohon fitur sebagai fitur parametrik di SolidWorks. Tidak dijalankan di SolidWorks oleh IDRIS.', 'SLDPRT, Rebuild in SolidWorks');
 }
 try { renderRibbon(); } catch (e) { /* not drawn yet */ }
@@ -20160,55 +20195,9 @@ function execAnswer(k, value) {
   renderExecPanel();
 }
 function execDefaultWhy() { return L('not in the brief; the executor filled it as an assumption', 'tidak ada di brief; eksekutor mengisinya sebagai asumsi'); }
-function execBracket() {
-  const why = execDefaultWhy(), o = () => ({ kind: 'assumed', why });
-  const ft = (id, p) => ({ id, type: 'shape', p, origins: { kind: o(), L: o(), W: o(), H: o(), x: o(), y: o(), z: o(), op: o() } });
-  const part = { id: Date.now().toString(36) + 'br', name: 'Bracket', material: 'aluminium',
-    features: [ft('br1', { kind: 'box', L: 80, W: 60, H: 5, x: 0, y: 0, z: 0, op: 'add' }), ft('br2', { kind: 'box', L: 5, W: 60, H: 40, x: -37.5, y: 0, z: 5, op: 'add' })] };
-  if (state.part) savePart();
-  startPart(part);
-  execSet('built_assumed', L('Bracket built with labelled assumptions; every size is assumed (not given).', 'Braket dibangun dengan asumsi berlabel; semua ukuran assumed (bukan given).'));
-}
-function execInchPair(text) {
-  const dims = [...String(text).matchAll(/([-+]?(?:\d+\.?\d*|\.\d+))\s*(in|inch|inches|mm)\b/gi)].map((m) => ({ n: Number(m[1]), u: m[2].toLowerCase().startsWith('in') ? 'in' : 'mm' }));
-  if (dims.length < 2) return null;
-  const toMm = (d) => d.u === 'in' ? +(d.n * DIM_IN).toFixed(6) : d.n;
-  const nat = (d) => ({ value: d.n, unit: d.u, text: d.u === 'in' ? `${d.n} in` : `${d.n} mm` });
-  const frm = (d) => d.u === 'in' ? `${d.n} in × 25.4 = ${dimFmt(toMm(d))} mm` : null;
-  return { D: toMm(dims[0]), H: toMm(dims[1]), origD: { kind: dims[0].u === 'in' ? 'computed' : 'assumed', formula: frm(dims[0]), native: dims[0].u === 'in' ? nat(dims[0]) : null },
-    origH: { kind: dims[1].u === 'in' ? 'computed' : 'assumed', formula: frm(dims[1]), native: dims[1].u === 'in' ? nat(dims[1]) : null } };
-}
-function execShaft(text) {
-  const d = execInchPair(text); if (!d) return null;
-  const part = { id: Date.now().toString(36) + 'sh', name: 'Shaft', material: 'Steel4140',
-    features: [{ id: 'sh1', type: 'shape', p: { kind: 'cyl', D: d.D, H: d.H, x: 0, y: 0, z: 0, op: 'add' },
-      origins: { kind: { kind: 'assumed', why: execDefaultWhy() }, D: d.origD, H: d.origH, x: { kind: 'assumed', why: execDefaultWhy() }, y: { kind: 'assumed', why: execDefaultWhy() }, z: { kind: 'assumed', why: execDefaultWhy() }, op: { kind: 'assumed', why: execDefaultWhy() } } }] };
-  if (state.part) savePart();
-  startPart(part);
-  execSet('built_computed', L('Shaft built: inches converted exactly to mm; kernel keeps 50.8 x 254 etc.', 'Poros dibangun: inch dikonversi persis ke mm; kernel memakai 50.8 x 254 dst.'));
-}
-function execMotorMount(text) {
-  const hasPattern = /(pola baut|bolt pattern|pcd|nema\s*(17|23|34)|\bm\d+(?:\.\d+)?\b|\d+\s*[x×]\s*m\d)/i.test(text);
-  if (!hasPattern) {
-    execSet('needs_input', L('needs_input: the motor bolt pattern is missing.', 'needs_input: pola baut motor belum disebut.'), [{
-      k: 'bolt_pattern', question: L('What bolt pattern or motor type does the mount use?', 'Pola baut atau tipe motor apa yang dipakai dudukan ini?'),
-      options: ['NEMA 17', 'NEMA 23', 'Sebutkan pola baut (mis. 4x M5, PCD 47.14)'],
-      why: L('The bolt pattern decides whether the part fits the motor. It is not invented and labelled given.', 'Pola baut menentukan kecocokan dengan motor. Tidak dikarang dan tidak dilabeli given.') }]);
-    return;
-  }
-  const why = execDefaultWhy(), o = () => ({ kind: 'assumed', why });
-  const part = { id: Date.now().toString(36) + 'mm', name: 'MotorMount', material: 'aluminium',
-    features: [{ id: 'mm1', type: 'shape', p: { kind: 'box', L: 60, W: 60, H: 6, x: 0, y: 0, z: 0, op: 'add' },
-      origins: { kind: o(), L: o(), W: o(), H: o(), x: o(), y: o(), z: o(), op: o() } }] };
-  if (state.part) savePart();
-  startPart(part);
-  const m = /(nema\s*(?:17|23|34)|pola baut[^,.;]*|bolt pattern[^,.;]*)/i.exec(text);
-  if (m) { execState.answers.bolt_pattern = { value: m[1], origin: { kind: 'given', source: L('engineer brief', 'jawaban engineer'), why: L('the brief states the bolt pattern', 'brief menyebut pola baut') } }; logAction('answer', 'given', 'bolt_pattern = ' + m[1] + ' · ' + L('engineer answer', 'jawaban engineer')); }
-  execSet('built_assumed', L('Motor mount built with assumed sizes; the stated bolt pattern is given.', 'Dudukan motor dibangun dengan ukuran assumed; pola baut yang disebut given.'));
-}
 function executorBrief(text) {
   const t = String(text || '').trim(); if (!t) return null;
-  /* S3-4 (15 Dec 2026): the executor door judges the brief's numbers before building: a conflict is shown in the
+  /* S3-4: the executor door judges the brief's numbers before building: a conflict is shown in the
      Checks bar and contract panel and no happy build is claimed. No network or LLM call is made. */
   const sr = sanityCheckText(t);
   if (sr.some((r) => r.state === 'conflict' || r.state === 'fail')) {
@@ -20217,9 +20206,24 @@ function executorBrief(text) {
     renderCad();
     return Promise.resolve();
   }
-  if (/dudukan\s+motor|motor\s+mount|mount(ing)?\s+motor/i.test(t)) { execMotorMount(t); setSanityRows(sr); return Promise.resolve(); }
-  if (/braket|bracket/i.test(t)) { execBracket(); setSanityRows(sr); return Promise.resolve(); }
-  if (/\b(shaft|poros)\b/i.test(t) && execInchPair(t)) { execShaft(t); setSanityRows(sr); return Promise.resolve(); }
+  /* B3: guards only. Gear -> needs_feature; motor mount without a bolt pattern -> needs_input;
+   * motor mount with a pattern falls through to the normal chat path. Never build a part from brief keywords. */
+  if (/\b(gear|gigi)\b/i.test(t) && !/gearbox/i.test(t) && !/gear_ratio|rasio/i.test(t)) {
+    setSanityRows(sr);
+    execSet('needs_feature', L('needs_feature: the gear action is not in the executor for a free-text brief yet (use Gear: module, teeth, face width, bore); no empty design was made and no pass is claimed.', 'needs_feature: aksi gear belum ada di eksekutor untuk brief bebas (pakai Gear: modul, gigi, lebar muka, bore); tidak ada desain kosong dan tidak ada klaim lulus.'));
+    return Promise.resolve();
+  }
+  if (/dudukan\s+motor|motor\s+mount|mount(ing)?\s+motor/i.test(t)) {
+    const hasPattern = /(pola baut|bolt pattern|pcd|nema\s*(17|23|34)|\bm\d+(?:\.\d+)?\b|\d+\s*[x×]\s*m\d)/i.test(t);
+    if (!hasPattern) {
+      setSanityRows(sr);
+      execSet('needs_input', L('needs_input: the motor bolt pattern is missing.', 'needs_input: pola baut motor belum disebut.'), [{
+        k: 'bolt_pattern', question: L('What bolt pattern or motor type does the mount use?', 'Pola baut atau tipe motor apa yang dipakai dudukan ini?'),
+        options: ['NEMA 17', 'NEMA 23', 'Sebutkan pola baut (mis. 4x M5, PCD 47.14)'],
+        why: L('The bolt pattern decides whether the part fits the motor. It is not invented and labelled given.', 'Pola baut menentukan kecocokan dengan motor. Tidak dikarang dan tidak dilabeli given.') }]);
+      return Promise.resolve();
+    }
+  }
   return null;
 }
 { const ca = chatAI; chatAI = async function (text) { if (EXECUTOR_MODE) { const r = executorBrief(text); if (r) return r; } return ca.apply(this, arguments); }; }
