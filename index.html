@@ -6225,7 +6225,7 @@ function normOriginKind(k) {
   return ORIGIN_KINDS.includes(s) ? s : 'assumed';
 }
 function defaultAssumedWhy() {
-  return (typeof L === 'function' ? L('not entered by the user; assumed from the IDRIS default', 'bukan dari pengguna; diasumsikan dari bawaan IDRIS') : 'not entered by the user; assumed from the IDRIS default');
+  return (typeof L === 'function' ? L('not entered by the engineer; assumed from the IDRIS default', 'bukan dari engineer; diasumsikan dari bawaan IDRIS') : 'not entered by the engineer; assumed from the IDRIS default');
 }
 function originOf(f, k) {
   const o = f && f.origins && f.origins[k];
