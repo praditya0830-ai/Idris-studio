@@ -44,12 +44,29 @@ const ans = await page.evaluate(() => ({ state: window.__idris.exec.state(), pan
 check('answer is recorded given with source jawaban engineer', () => ok(ans.state.answers.bolt_pattern && ans.state.answers.bolt_pattern.origin.kind === 'given' && /jawaban engineer|engineer answer/i.test(ans.state.answers.bolt_pattern.origin.source), JSON.stringify(ans.state.answers)));
 check('panel shows the recorded answer', () => ok(/bolt_pattern/.test(ans.panel) && /jawaban engineer|engineer answer/i.test(ans.panel), ans.panel.slice(0, 240)));
 
-/* 2. bikin braket (cosmetic) still builds with labelled assumptions, not stuck */
-await page.evaluate(() => window.__idris.chat('bikin braket'));
-await page.waitForFunction(() => window.__idris.exec.state().status === 'built_assumed', null, { timeout: 20000 });
-await page.waitForSelector('#featureSources', { timeout: 120000 });
-const br = await page.evaluate(() => ({ status: window.__idris.exec.state().status, origins: [...document.querySelectorAll('#featureSources tr[data-size]')].map((r) => r.getAttribute('data-origin')), dataStatus: document.querySelector('#execPanel').getAttribute('data-status') }));
-check('bracket builds with assumptions and does not stop', () => ok(br.status === 'built_assumed' && br.origins.length >= 6 && br.origins.every((o) => o === 'assumed'), JSON.stringify(br)));
+/* 2. agent opens Shape via data-idris-action and fills L/W/H without data-idris-origin -> assumed, not built from brief */
+await page.evaluate(() => { window.__idris.tools.startPart({ id: 's2br2', name: 'Bracket', material: 'aluminium', features: [] }); });
+await page.waitForTimeout(500);
+await page.evaluate(() => { const b = [...document.querySelectorAll('#xrib .xr-tabs button')].find((x) => /Features|Fitur/i.test(x.textContent)); if (b) b.click(); });
+await page.waitForTimeout(300);
+if (await page.locator('[data-idris-action="shape:box"]').count()) await page.click('[data-idris-action="shape:box"]');
+else await page.evaluate(() => { window.__idris.tools.partTool('shape', { kind: 'box' }); });
+await page.waitForSelector('[data-idris-field="L"]', { timeout: 30000 });
+await page.fill('[data-idris-field="L"]', '80');
+await page.fill('[data-idris-field="W"]', '60');
+await page.fill('[data-idris-field="H"]', '5');
+await page.click('[data-idris-action="form-ok"]');
+await page.waitForFunction(() => window.__idris.partInfo() && Math.abs(window.__idris.partInfo().size[0] - 80) < 0.01, null, { timeout: 180000 });
+await page.waitForSelector('#featureSources', { timeout: 30000 });
+await page.waitForTimeout(400);
+const br = await page.evaluate(() => ({
+  origins: [...document.querySelectorAll('#featureSources tr[data-size]')].map((r) => r.getAttribute('data-origin')),
+  brief: window.__idris.exec.brief('bracket 120×80 tebal 8 baja, 4 lubang M8'),
+  motorWithPattern: window.__idris.exec.brief('dudukan motor NEMA 23 4x M5 PCD 47.14'),
+  size: window.__idris.partInfo().size,
+}));
+check('agent form bracket has assumed rows only', () => ok(br.origins.length >= 3 && br.origins.every((o) => o === 'assumed'), JSON.stringify(br)));
+check('brief keyword returns null (no part built)', () => ok(br.brief === null && br.motorWithPattern === null && Math.abs(br.size[0] - 80) < 0.01, JSON.stringify(br)));
 check('no page error', () => ok(!errors.length, errors.join(' | ')));
 await browser.close();
 const failed = results.filter((r) => !r[0]);
