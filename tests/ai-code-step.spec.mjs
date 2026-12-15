@@ -70,7 +70,12 @@ async function open(fx) {
       return of(u, o);
     };
   }, fx);
-  await page.goto(BASE, { waitUntil: 'domcontentloaded' });
+  /* ?ws skips Home (the page documents it for deep links and tests). Without it storeInit().finally() calls
+   * goHome() after DOMContentLoaded and its 60 ms focus timer can take focus away from #inp while the spec
+   * presses Enter, so the chat message is never sent and the tree never appears (a second cause of the timeout). */
+  const url = BASE + (BASE.includes('?') ? '&' : '?') + 'ws';
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => window.__idris && document.querySelector('#inp'));
   await page.fill('#inp', 'design a rocket nozzle, inlet 70, throat 30, exit 90 mm, flange 110 x 8, 8 x M6 on PCD 95');
   await page.press('#inp', 'Enter');
   return { page, errors };
@@ -83,11 +88,41 @@ const builtRows = (page) => page.evaluate(() => {
   return { total: lis.length, failed: lis.filter((li) => /\berr\b/.test(String(li.className || ''))).length };
 });
 
+/* L6 (15 Dec 2026): wait for the stable end state, not for the first row count.
+ *
+ * The page builds a feature tree in front of the engineer (live replay): the eleven `li` rows are in the DOM from
+ * the first frame, but rows from `liveLimit + 1` are hidden while the kernel rebuilds prefix by prefix. So
+ * "eleven rows exist" is true in ~1.5 s while the real build is still running for ~18 s, and an assertion that
+ * reads the tree on that signal reads a half-built tree. On a busy runner the live build can take longer than
+ * the old 120 s wait. This helper waits until the tree has finished: 11 rows all visible, no live replay box,
+ * no "rebuilding" status, the expected pass/fail state, and the failed-step card when a step failed. */
+async function waitTreeSettled(page, { failed = false, timeout = 300000 } = {}) {
+  const handle = await page.waitForFunction((expectFailed) => {
+    const lis = [...document.querySelectorAll('#cadLeft ol.pft li')];
+    if (lis.length !== 11) return false;
+    if (lis.some((li) => li.hidden)) return false;
+    const ck = document.querySelector('#cchecks');
+    if (/rebuilding/i.test(String((ck && ck.textContent) || ''))) return false;
+    if (document.querySelector('#liveBox')) return false;
+    const isErr = (li) => /\berr\b/.test(String(li.className || ''));
+    const failedRows = lis.filter(isErr).length;
+    if (expectFailed) {
+      if (failedRows !== 1 || !lis.slice(0, 10).every((li) => !isErr(li))) return false;
+      if (!document.querySelector('#treeFailed')) return false;
+    } else {
+      if (failedRows !== 0) return false;
+      if (document.querySelector('#treeFailed')) return false;
+    }
+    return true;
+  }, failed, { timeout, polling: 100 });
+  return handle.jsonValue();
+}
+
 /* ---- 1. ten features + a valid AI code step: eleven nodes, nothing failed ------------------------------- */
 {
   const { page, errors } = await open(fixture(CODE, 'running', ''));
   await check('the tree opens with eleven nodes (the AI code step is one of them)', async () => {
-    await page.waitForFunction(() => document.querySelectorAll('#cadLeft ol.pft li').length === 11, null, { timeout: 120000 });
+    await waitTreeSettled(page, { failed: false });
     ok((await rows(page)) === 11, 'expected 11 rows');
   });
   await check('the eleventh node is the named AI code step', async () => {
@@ -111,12 +146,9 @@ const builtRows = (page) => page.evaluate(() => {
 {
   const { page, errors } = await open(fixture('', 'needs_input', 'the model returned nothing'));
   await check('the ten feature steps still build and are shown', async () => {
-    await page.waitForFunction(() => document.querySelectorAll('#cadLeft ol.pft li').length === 11, null, { timeout: 120000 });
-    const solid = await page.waitForFunction(() => {
-      const lis = [...document.querySelectorAll('#cadLeft ol.pft li')];
-      return lis.length === 11 && lis.slice(0, 10).every((li) => !/\berr\b/.test(String(li.className || '')));
-    }, null, { timeout: 60000 }).catch(() => null);
-    ok(solid, 'the ten features did not build');
+    await waitTreeSettled(page, { failed: true });
+    const r = await builtRows(page);
+    ok(r.total === 11 && r.failed === 1, 'the ten features did not build: ' + JSON.stringify(r));
   });
   await check('node eleven is marked failed, with the reason', async () => {
     const last = await page.locator('#cadLeft ol.pft li').last().innerText();
