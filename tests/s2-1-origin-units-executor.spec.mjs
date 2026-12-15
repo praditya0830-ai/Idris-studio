@@ -21,22 +21,34 @@ if (await home.count()) { await home.first().click(); await page.waitForTimeout(
 
 check('executor mode is active', () => ok(page.url().includes('mode=executor'), 'url has no mode=executor'));
 
-/* 1. bikin braket in executor mode: every size assumed + reason, no given/user that is not in the brief */
-await page.evaluate(() => window.__idris.chat('bikin braket'));
-await page.waitForFunction(() => window.__idris.exec.state().status === 'built_assumed', null, { timeout: 30000 });
-await page.waitForSelector('#featureSources', { timeout: 120000 });
-await page.waitForTimeout(600);
+/* 1. braket: the agent opens Shape via data-idris-action and fills L/W/H without data-idris-origin -> assumed */
+await page.evaluate(() => { window.__idris.tools.startPart({ id: 's2bracket', name: 'Bracket', material: 'aluminium', features: [] }); });
+await page.waitForTimeout(500);
+await page.evaluate(() => { const b = [...document.querySelectorAll('#xrib .xr-tabs button')].find((x) => /Features|Fitur/i.test(x.textContent)); if (b) b.click(); });
+await page.waitForTimeout(300);
+if (await page.locator('[data-idris-action="shape:box"]').count()) await page.click('[data-idris-action="shape:box"]');
+else await page.evaluate(() => { window.__idris.tools.partTool('shape', { kind: 'box' }); });
+await page.waitForSelector('[data-idris-field="L"]', { timeout: 30000 });
+await page.fill('[data-idris-field="L"]', '80');
+await page.fill('[data-idris-field="W"]', '60');
+await page.fill('[data-idris-field="H"]', '5');
+await page.click('[data-idris-action="form-ok"]');
+await page.waitForFunction(() => window.__idris.partInfo() && Math.abs(window.__idris.partInfo().size[0] - 80) < 0.01, null, { timeout: 180000 });
+await page.waitForSelector('#featureSources', { timeout: 30000 });
+await page.waitForTimeout(400);
 const br = await page.evaluate(() => ({
   panel: document.querySelector('#featureSources') ? document.querySelector('#featureSources').innerText : '',
   origins: [...document.querySelectorAll('#featureSources tr[data-size]')].map((r) => [r.getAttribute('data-size'), r.getAttribute('data-origin'), r.innerText]),
-  props: document.querySelector('.lpprops') ? document.querySelector('.lpprops').innerText : '',
-  log: window.__idris.actionLog().slice(-5),
+  fOrigins: window.__idris.state.part.features[0].origins,
+  brief: window.__idris.exec.brief('bracket 120×80 tebal 8 baja, 4 lubang M8'),
+  size: window.__idris.partInfo().size,
   status: window.__idris.exec.state().status,
 }));
 check('bracket panel is shown in executor mode', () => ok(!!br.panel && /Sizes and their sources/i.test(br.panel), 'no sources panel: ' + br.panel.slice(0, 120)));
-check('every bracket size is assumed', () => ok(br.origins.length >= 6 && br.origins.every((r) => r[1] === 'assumed'), JSON.stringify(br.origins)));
-check('assumed rows carry a reason', () => ok(br.origins.every((r) => /assumed/i.test(r[2]) && /brief/.test(r[2])), JSON.stringify(br.origins)));
+check('every bracket size is assumed', () => ok(br.origins.length >= 3 && br.origins.every((r) => r[1] === 'assumed'), JSON.stringify(br.origins)));
+check('assumed rows carry a reason', () => ok(br.origins.every((r) => /assumed/i.test(r[2])), JSON.stringify(br.origins)));
 check('no given/user label is invented for the bracket', () => ok(!/\bgiven\b/i.test(br.panel) && !/\buser\b/i.test(br.panel), br.panel.slice(0, 300)));
+check('brief keyword does not build a part', () => ok(br.brief === null && Math.abs(br.size[0] - 80) < 0.01, JSON.stringify({ brief: br.brief, size: br.size })));
 
 /* 2. shaft 2 in x 10 in through the UI fields: native inch kept, mm computed, kernel exact */
 await page.evaluate(() => { window.__idris.tools.startPart({ id: 's2shaft', name: 'Shaft', material: 'Steel4140', features: [] }); });
