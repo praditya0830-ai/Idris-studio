@@ -244,7 +244,7 @@ body.cad .vempty{bottom:calc(var(--ckH,40px) + 14px)}
 .kv:last-child{border-bottom:0}
 .kv .k{color:var(--muted)} .kv .v{font-family:var(--mono);white-space:nowrap}
 .st{font-size:10px;font-weight:600;padding:1px 6px;border-radius:3px;letter-spacing:.3px}
-.st.pass{color:var(--ok);background:var(--ok-bg)} .st.marg{color:var(--warn);background:var(--warn-bg)} .st.fail{color:var(--bad);background:var(--bad-bg)}
+.st.pass{color:var(--ok);background:var(--ok-bg)} .st.marg{color:var(--warn);background:var(--warn-bg)} .st.fail{color:var(--bad);background:var(--bad-bg)} .st.muted{color:var(--muted,#8b949e);background:var(--bg2,#eef1f4)}
 .gauges{display:flex;gap:6px;justify-content:space-around;padding:4px 0 2px}
 .gauge{text-align:center;flex:1;min-width:0} .gauge svg{width:100%;max-width:120px}
 .gauge .gl{font-size:10.5px;color:var(--muted);margin-top:-2px}
@@ -5460,10 +5460,17 @@ function verdictInfo(x) {
   const v = x.verdict; if (v == null) return null;
   const o = typeof v === 'object' ? v : { status: v };
   const raw = String(o.status || o.result || o.label || o.verdict || '').toUpperCase();
-  const cls = /FAIL|REJECT|NOT|CRITICAL/.test(raw) ? 'fail' : /WARN|MARGIN|CAUTION|LOW/.test(raw) ? 'marg' : /PASS|OK|GOOD/.test(raw) ? 'pass' : 'marg';
+  const cls = /RAN_NOT_JUDGED|NOT_CHECKED|NOT_JUDGED|SCREENING/.test(raw) ? 'muted' : /FAIL|REJECT|NOT|CRITICAL/.test(raw) ? 'fail' : /WARN|MARGIN|CAUTION|LOW/.test(raw) ? 'marg' : /^(PASS|OK)$/.test(raw) ? 'pass' : 'muted';
   const list = (a) => (Array.isArray(a) ? a : a != null ? [a] : []).map((t) => (typeof t === 'object' ? (t.message || t.text || t.fix || JSON.stringify(t)) : String(t)));
   return { raw: raw || 'VERDICT', cls, reasons: list(o.reasons || o.reason || o.message || o.messages || o.why),
     fixes: list(o.suggestions || o.suggestion || o.fixes || o.fix || o.recommendations || o.recommendation || x.suggestions) };
+}
+function stClass(st) {
+  const t = String(st || '').toUpperCase();
+  if (/NOT_CHECKED|NOT_JUDGED|SCREENING/.test(t)) return 'muted';
+  if (/FAIL|REJECT|CRITICAL/.test(t)) return 'fail';
+  if (/WARN|MARG|CAUTION|LOW/.test(t)) return 'marg';
+  return /^(PASS|OK)$/.test(t) ? 'pass' : 'muted';
 }
 function checksList(x) {
   const c = x.checks; if (!c) return [];
@@ -5480,7 +5487,7 @@ function solverCards(x) {
     if (vi && vi.reasons.length) body.push(h('ul', { class: 'vlist2' }, vi.reasons.map((t) => h('li', null, t))));
     if (vi && vi.fixes.length) body.push(h('div', { class: 'fixes' }, h('b', null, 'Suggested fix'), h('ul', null, vi.fixes.map((t) => h('li', null, t)))));
     if (ck.length) body.push(h('div', null, ck.map((y) => h('div', { class: 'ckrow' }, h('span', { class: 'ck-n' }, y.name + (y.msg ? ' — ' + y.msg : '')),
-      y.st ? h('span', { class: 'st ' + (/FAIL/.test(y.st) ? 'fail' : /WARN|MARG/.test(y.st) ? 'marg' : 'pass') }, y.st) : null,
+      y.st ? h('span', { class: 'st ' + (stClass(y.st)) }, y.st) : null,
       y.val ? h('span', { class: 'ck-v' }, y.val) : null))));
     const c0 = card('Solver verdict', body.length ? body : [para('No further detail from the solver.', 'm')], vi ? h('span', { class: 'st ' + vi.cls }, vi.raw) : null);
     if (vi && vi.cls === 'fail') c0.classList.add('verdict-fail');
