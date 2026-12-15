@@ -1,6 +1,6 @@
 /* B1: verdict and check display honesty. RAN_NOT_JUDGED and NOT_CHECKED are muted, never green or red. */
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:3014/index.html';
-const PW = process.env.PW_MODULE || '/tmp/pw3/node_modules/playwright/index.mjs';
+const PW = process.env.PW_MODULE || process.env.PW || '/tmp/pw2/node_modules/playwright/index.mjs';
 const { chromium } = await import(PW);
 const browser = await chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox', '--disable-gpu'] });
 const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
