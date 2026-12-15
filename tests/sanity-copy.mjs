@@ -18,5 +18,9 @@ const rows = mod.sanityPre({ steps: [
 assert.ok(rows.some((r) => r.id === "sanity:feature_parent" && r.state === "conflict"));
 const withCat = mod.sanityPre({ steps: [{ id: 1, type: "bearing", p: { name: "6209" } }] },
   { catalog: { bearings: { "6209": { d: 45, D: 85, B: 19, source: "SKF 6209 catalogue table" } } } });
-assert.ok(withCat.some((r) => r.id === "sanity:catalog_bearing" && r.state === "pass" && r.measured === 85));
+assert.ok(withCat.some((r) => r.id === "sanity:catalog_bearing" && r.state === "cited" && r.measured === 85));
+const noCat = mod.sanityPre({ steps: [{ id: 1, type: "hole", p: { d: 47, at: [50, 30], thru: true } }] },
+  { brief: "bearing housing for bearing 6209" });
+assert.ok(noCat.some((r) => r.id === "sanity:catalog_bearing" && r.state === "not_checked"));
+assert.ok(noCat.some((r) => r.id === "sanity:bearing_bore" && r.state === "not_checked"));
 console.log("sanity-copy ok");
