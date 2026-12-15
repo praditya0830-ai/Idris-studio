@@ -5938,17 +5938,39 @@ function cadTabGo(t, btn) {
   if (t === 'design') cadTab = 'design';
   renderCad();
 }
+/* P13 of 14 Dec 2026: a menu opened near the bottom of the window was cut off there. Every export menu is moved back
+ * inside the viewport after it is drawn, and an item that is not available stays visible with its reason. */
+function placeMenuInView(m) {
+  if (!m || !m.getBoundingClientRect) return m;
+  const r = m.getBoundingClientRect(), vw = window.innerWidth, vh = window.innerHeight, pad = 8;
+  let left = parseFloat(m.style.left || '0') || 0, top = parseFloat(m.style.top || '0') || 0;
+  if (r.right > vw - pad) left = Math.max(pad, left - (r.right - (vw - pad)));
+  if (r.bottom > vh - pad) top = Math.max(pad, top - (r.bottom - (vh - pad)));
+  m.style.left = left + 'px'; m.style.top = top + 'px';
+  m.style.maxHeight = Math.max(120, vh - top - pad) + 'px';
+  if (r.height > vh - top - pad) m.style.overflowY = 'auto';
+  return m;
+}
+const notAvailableWhy = (src) => {
+  if (src === '#cStl') return L('no mesh yet: build the part first', 'belum ada mesh: bangun part dulu');
+  if (src === '#cRep') return L('no report yet: build the part first', 'belum ada laporan: bangun part dulu');
+  return L('not available yet', 'belum tersedia');
+};
+try { window.__toggleCadExport = (b) => toggleCadExport(b); } catch (e) { /* no window */ }
 function toggleCadExport(btn) {
   const old = $('#cadExp'); if (old) { old.remove(); return; }
   const r = btn.getBoundingClientRect(), ar = document.querySelector('.app').getBoundingClientRect();
-  const item = (t, sub, src, fn) => h('button', { role: 'menuitem', disabled: src ? $(src).disabled : false, onclick: () => { $('#cadExp').remove(); fn ? fn() : $(src).click(); } }, t, h('span', null, sub));
+  const item = (t, sub, src, fn) => { const off = src ? $(src).disabled : false;
+    return h('button', { role: 'menuitem', disabled: off, title: off ? notAvailableWhy(src) : null,
+      onclick: () => { const m0 = $('#cadExp'); if (m0) m0.remove(); if (off) return; fn ? fn() : $(src).click(); } },
+      t, h('span', null, sub), off ? h('span', { class: 'na-why', style: 'display:block;font-size:11px;opacity:.85' }, notAvailableWhy(src)) : null); };
   const asmOk = !!(state.asm && state.asm.resp && (state.asm.resp.bom || state.asm.resp.drawings));
   const m = h('div', { class: 'cexp', id: 'cadExp', role: 'menu', style: `left:${Math.max(8, r.left - ar.left)}px;top:${r.bottom - ar.top + 6}px` },
     item(L('Shop files', 'File bengkel'), L('STEP, BOM and drawings from the engine', 'STEP, BOM, dan gambar kerja dari engine'), null, asmOk ? showShopFiles : null),
     item('STL', L('Mesh of the open variant', 'Mesh varian yang terbuka'), '#cStl'),
     item(L('Report', 'Laporan'), L('Printable summary with every number and its source', 'Ringkasan cetak dengan semua angka dan sumbernya'), '#cRep'));
   if (!asmOk) m.firstChild.disabled = true;
-  document.querySelector('.app').append(m); const f0 = m.querySelector('button:not(:disabled)'); if (f0) f0.focus();
+  document.querySelector('.app').append(placeMenuInView(m)); const f0 = m.querySelector('button:not(:disabled)'); if (f0) f0.focus();
 }
 $('#laySeg').querySelectorAll('button').forEach((b) => { b.onclick = () => setLayout(b.dataset.lay); });
 document.querySelectorAll('#cadTabs button').forEach((b) => { b.onclick = () => cadTabGo(b.dataset.ctab, b); });
@@ -6218,9 +6240,44 @@ const lpRow = (label, value, src) => h('div', { class: 'lprow' }, h('b', null, l
     if (cmat) cmat.before(note); else w.append(note);
     return w;
   }; }
+/* P10 of 14 Dec 2026 (Tim solver): where the material on screen comes from.
+ *
+ * The Properties row labelled every material `standard`, including the one the Studio picks when the brief names no
+ * material at all. `standard:` belongs to a real standard's table (an M8 hole is Ø9 by ISO 273); a default is
+ * `assumed` and says why. When the solver sends the material it resolved (with its provenance), that word wins.
+ * A material the engineer picked from the Studio's own list is `given` by them. */
+function matProv(p) {
+  const res = (p && p.materialResolved) || null;
+  const prov = res && res.provenance ? String(res.provenance) : '';
+  if (prov) return { kind: prov, why: res.assumed_why || res.source || null };
+  if (p && p.materialPicked) return { kind: 'given', why: null };
+  return { kind: 'assumed', why: (p && p.materialDefaultWhy)
+    || L(`the brief names no material; ${pmatName(p && p.material) || 'the default'} is this workspace's default`,
+         `brief tidak menyebut material; ${pmatName(p && p.material) || 'default'} adalah default ruang kerja ini`) };
+}
+function matProvLabel(p) {
+  const v = matProv(p);
+  if (v.kind === 'assumed') return L('assumed — ', 'asumsi — ') + (v.why || L('reason not given', 'alasan tidak disebut'));
+  if (v.kind === 'given') return L('given in the brief', 'dari brief');
+  if (String(v.kind).startsWith('standard:')) return 'standard: ' + String(v.kind).slice(9).trim();
+  if (String(v.kind).startsWith('catalog:')) return String(v.kind);
+  return String(v.kind);
+}
+try { window.__matProvLabel = matProvLabel; } catch (e) { /* a page without a window (a test harness) */ }
+/* the payload the solver sends carries the material it resolved; a part the Studio creates keeps no claim about it */
+{ const jt = jobOpenTree; if (typeof jt === 'function') jobOpenTree = function (cad) {
+    const r = jt.apply(this, arguments); const p = state.part;
+    if (r && p) {
+      const res = cad && cad.material_resolved;
+      if (res && typeof res === 'object') p.materialResolved = res;
+      else if (!(cad && cad.material)) p.materialDefaultWhy = L(
+        'the brief names no material; aluminium 6061-T6 is this workspace\u2019s default',
+        'brief tidak menyebut material; aluminium 6061-T6 adalah default ruang kerja ini');
+    }
+    return r; }; }
 /** Properties for whatever is selected: a feature step, the part, or the open variant. Numbers keep their source. */
 function lpProperties() {
-  const wrap = h('div', { class: 'lpprops' }, h('div', { class: 'lphd2' }, L('Properties', 'Properti')));
+  const wrap = h('div', { class: 'lpprops', 'data-props': 'p10' }, h('div', { class: 'lphd2' }, L('Properties', 'Properti')));
   const p = state.part;
   if (p) {
     const sel = typeof partSel === 'number' ? p.features[partSel] : null;
@@ -6234,7 +6291,7 @@ function lpProperties() {
       });
       if (sel.note) wrap.append(h('p', { class: 'lphint' }, sel.note));
     } else {
-      wrap.append(lpRow(L('Part', 'Part'), p.name), lpRow(L('Material', 'Material'), pmatName(p.material), L('standard', 'standar')),
+      wrap.append(lpRow(L('Part', 'Part'), p.name), lpRow(L('Material', 'Material'), pmatName(p.material), matProvLabel(p)),
         lpRow(L('Feature steps', 'Langkah fitur'), p.features.length));
       if (partInfo && partInfo.surface) { wrap.append(lpRow(L('Surface area', 'Luas permukaan'), f(partInfo.area / 100, 2) + ' cm²'), lpRow(L('Size', 'Ukuran'), partInfo.size.map((x) => f(x, 1)).join(' × ') + ' mm'));
         wrap.append(h('p', { class: 'lphint' }, L('A surface body has no volume or mass until you Thicken it (Surface → Thicken).', 'Body surface belum punya volume atau massa sampai ditebalkan (Surface → Thicken).'))); }
@@ -6820,6 +6877,81 @@ function pmatName(name) { const k = pmatKey(name); if (k) return name && name !=
 function pmatRho(name) { const k = pmatKey(name); return k ? PMAT[k][1] : null; }
 function pmatSrc(name) { if (PMAT_ALIAS_SRC[name]) return PMAT_ALIAS_SRC[name]; const k = pmatKey(name); return (k && PMAT_SRC && PMAT_SRC[k]) || null; }
 function pmatOptions() { return [...Object.entries(PMAT).map(([k, [n, rho]]) => [k, `${n} · ${rho} g/cm³`]), ...Object.entries(PMAT_ALIAS).map(([k]) => [k, `${k} · ${PMAT[PMAT_ALIAS[k]][0]} density · ${PMAT[PMAT_ALIAS[k]][1]} g/cm³`])]; }
+/* ---- P7 of 14 Dec 2026 (Tim solver): the material is the solver's, and a mass that was never measured is not 0.0 g
+ *
+ * Muse's chat test wrote "braket L dari pelat baja 3 mm" and Properties showed material "unknown" and "Massa 0.0 g".
+ * The Studio matched the brief's words against its own nine-row catalogue, found nothing, and multiplied the kernel's
+ * volume by a density of null - which is 0, printed as if it were a measurement.
+ *
+ * From now on Properties reads `material_resolved`, the block the solver sends with each variant: the grade, the
+ * density of that grade and where the density comes from. The Studio's own catalogue is used only when the engineer
+ * picks a material from the list. When there is no sourced density the mass says "belum dicek" and names the material
+ * that is missing from the table; a zero is never shown as a result. */
+function matResolved(p) {
+  const r = p && p.materialResolved;
+  if (!r || typeof r !== 'object') return null;
+  const rho = r.density_kg_m3 != null && isFinite(+r.density_kg_m3) ? +r.density_kg_m3 : null;
+  return { text: String(r.text || '').trim(), grade: r.grade || r.name || null, known: !!r.known,
+    rho, rhoSrc: r.density_source || r.source || null, prov: String(r.provenance || ''), why: r.assumed_why || null,
+    standard: r.standard || null };
+}
+const matMassG = (p, info) => { const m = matResolved(p);
+  return m && m.rho != null && info && info.vol != null ? info.vol * m.rho / 1e6 : null; };
+{ const jt = jobOpenTree; if (typeof jt === 'function') jobOpenTree = function (cad) {
+    const r = jt.apply(this, arguments); const p = state.part;
+    const res = cad && cad.material_resolved;
+    if (r && p && res && typeof res === 'object') p.materialResolved = res;
+    return r; }; }
+{ const lp = lpProperties;
+  lpProperties = function () {
+    const wrap = lp.apply(this, arguments);
+    const p = state.part;
+    if (!p || !wrap || !wrap.querySelectorAll) return wrap;
+    wrap.setAttribute('data-props', 'p7');
+    const m = matResolved(p);
+    const g = matMassG(p, partInfo);
+    /* the kernel's own mass is the volume times a density: with no sourced density there is no mass, not zero */
+    if (g != null && partInfo && !partInfo.surface) { partInfo.mass = g; partInfo.rho = m.rho / 1000; }
+    const rows = [...wrap.querySelectorAll('.lprow')];
+    const lab = (r) => (((r.querySelector('b') || {}).textContent) || '').trim();
+    const put = (el, txt) => { if (el) el.textContent = txt; };
+    const matRow = rows.find((r) => /^(Material|Bahan)$/i.test(lab(r)));
+    const massRow = rows.find((r) => /^(Mass|Massa)$/i.test(lab(r)));
+    if (m && matRow) {
+      put(matRow.querySelector('span'), m.grade || m.text || pmatName(p.material));
+      const src = [typeof matProvLabel === 'function' ? matProvLabel(p) : (m.prov || 'assumed'),
+        m.rho != null ? `${f(m.rho / 1000, 3)} g/cm³` : L('no sourced density', 'tanpa densitas bersumber'),
+        m.standard || null].filter(Boolean).join(' · ');
+      put(matRow.querySelector('em'), src);
+      matRow.setAttribute('data-material', m.known ? 'known' : 'unknown');
+    }
+    if (massRow) {
+      if (partInfo && partInfo.surface) { /* a surface has no volume and no mass: the row is already honest */ }
+      else if (g != null) {
+        put(massRow.querySelector('span'), f(g, 1) + ' g');
+        put(massRow.querySelector('em'), L(`kernel volume ${f(partInfo.vol / 1000, 2)} cm³ × ${f(m.rho / 1000, 3)} g/cm³ (${m.rhoSrc || 'source not given'})`,
+          `volume kernel ${f(partInfo.vol / 1000, 2)} cm³ × ${f(m.rho / 1000, 3)} g/cm³ (${m.rhoSrc || 'sumber tidak disebut'})`));
+        massRow.setAttribute('data-mass', 'ok');
+      } else {
+        const what = (m && (m.text || m.grade)) || String(p.material || '');
+        put(massRow.querySelector('span'), L('not checked', 'belum dicek'));
+        /* the reason needs a place on the row: a row drawn without one gets it now */
+        let why = massRow.querySelector('em');
+        if (!why) { why = document.createElement('em'); massRow.append(why); }
+        put(why, what
+          ? L(`Massa: belum dicek. Material ‘${what}’ tidak ada di tabel material`, `Massa: belum dicek. Material ‘${what}’ tidak ada di tabel material`)
+          : L('Mass: not checked. The part has no material with a sourced density.', 'Massa: belum dicek. Part ini tidak punya material dengan densitas bersumber.'));
+        massRow.setAttribute('data-mass', 'not_checked');
+      }
+    }
+    /* the caption under the material list used to say "× typical density" over a number nobody could source */
+    const cap = wrap.querySelector('.cmat span:last-child');
+    if (cap && g != null) put(cap, L(`Mass ${f(g, 1)} g (kernel volume × ${f(m.rho / 1000, 3)} g/cm³, ${m.rhoSrc || 'source not given'})`,
+      `Massa ${f(g, 1)} g (volume kernel × ${f(m.rho / 1000, 3)} g/cm³, ${m.rhoSrc || 'sumber tidak disebut'})`));
+    else if (cap) put(cap, L('Mass not shown: no material with a sourced density (choose one in the list only if you accept it).',
+      'Massa tidak ditampilkan: belum ada material dengan densitas bersumber (pilih dari daftar hanya bila kamu menerimanya).'));
+    return wrap;
+  }; }
 /* ISO 261 coarse threads → common tap-drill sizes (ISO 2306) */
 const TAP = { M3: 2.5, M4: 3.3, M5: 4.2, M6: 5.0, M8: 6.8, M10: 8.5, M12: 10.2, M16: 14.0 };
 let partSel = null, partArm = null, partBusy = false, partInfo = null, partSeq = 0;
@@ -7701,7 +7833,7 @@ async function buildPart(pArg) {
     /* the AI code step's snippet is not a parameter set: it reaches the kernel exactly as the solver wrote it */
     if (ft.type === 'ai_code_step') q = { ...ft.p };
     else try { q = typeof resolveParams === 'function' ? resolveParams(ft.p, pscope, ft.type) : ft.p; }
-    catch (e) { ft.err = String((e && e.message) || e).slice(0, 220); continue; }
+    catch (e) { ft.err = kernelErrText(e).slice(0, 220); continue; }
     try {
       const pos = (v) => { if (!(+v > 0)) throw new Error(L('Sizes must be above 0 mm.', 'Ukuran harus di atas 0 mm.')); return +v; };
       if (ft.type === 'ai_code_step') {
@@ -8599,7 +8731,7 @@ async function buildPart(pArg) {
         if (!body) throw new Error(L('No body yet.', 'Belum ada body.'));
         body = q.kind === 'mirror' ? body.fuse(body.clone().mirror(q.plane, [0, 0, 0])) : body.translate([+q.dx, +q.dy, +q.dz]);
       }
-    } catch (e) { ft.err = String((e && e.message) || e).slice(0, 220) || L('The kernel could not build this feature.', 'Kernel tidak bisa membangun fitur ini.'); }
+    } catch (e) { ft.err = kernelErrText(e).slice(0, 220) || L('The kernel could not build this feature.', 'Kernel tidak bisa membangun fitur ini.'); }
   }
   const open = sketches.filter((x) => !x.used);
   const sheet = sm.t > 0 ? { t: sm.t, R: sm.R, k: sm.k, mat: sm.mat, L: sm.L, W: sm.W, flat: sm.flat, folds: sm.folds.slice() } : null;
@@ -8644,7 +8776,7 @@ async function rebuildPart(fit) {
         return { surface: true, area, size: [0, 1, 2].map((k) => b[1][k] - b[0][k]), vol: null, mass: null, rho: mat[1], mat, sheet: null }; })() : null);
   } catch (e) {
     partInfo = null; say(h('div', { class: 'warnbox bad' }, h('b', null, L('The CAD kernel could not load', 'Kernel CAD tidak bisa dimuat')),
-      para(L(`The part tools need the kernel files in a kernel/ (or Kernel/) folder next to index.html (${String(e.message || e).slice(0, 120)}).`, `Alat part butuh file kernel di folder kernel/ (atau Kernel/) di samping index.html (${String(e.message || e).slice(0, 120)}).`))));
+      para(L(`The part tools need the kernel files in a kernel/ (or Kernel/) folder next to index.html (${kernelErrText(e).slice(0, 120)}).`, `Alat part butuh file kernel di folder kernel/ (atau Kernel/) di samping index.html (${kernelErrText(e).slice(0, 120)}).`))));
   } finally {
     partBusy = false; logRebuild(state.part ? state.part.name : 'Part', 1, _t0);
     /* Bagian 4: an edit is a different tree than the one the job was built from. The first build of an opened
@@ -8659,6 +8791,47 @@ async function rebuildPart(fit) {
     savePart(); renderCad(); renderTree();
   }
 }
+/* ---- P1 (14 Dec 2026, Tim solver): the action log says what the rebuild really did.
+ * The G2 log wrote `rebuild ok` in `rebuildPart`'s `finally`, whatever the tree said, so a part whose fillet the kernel
+ * refused was logged as a pass. Muse's 14 Dec run also saw `[object WebAssembly.Exception]` in the tree: replicad's
+ * OpenCascade error is a WebAssembly.Exception, and `String(e)` on it is not a message.
+ *   1. `kernelErrText(e)` reads the message from the exception (message, reason, cause, the exception's own
+ *      arguments) and never returns a bare object; with no message at all it says so in words;
+ *   2. the log entry of a rebuild follows the tree: a failed step makes it `fail`, with the step's name and the
+ *      same message the tree shows. A rebuild whose steps all built stays `ok`. */
+function kernelErrText(e) {
+  const nothing = L('kernel error without a message (OpenCascade)', 'kernel error tanpa pesan (OpenCascade)');
+  if (e == null) return nothing;
+  if (typeof e === 'string') return e.trim() || nothing;
+  const plain = (v) => (typeof v === 'string' && v.trim() && !/^\[object .*\]$/.test(v.trim())) ? v.trim() : null;
+  for (const pick of [() => e.message, () => e.reason, () => (e.cause && e.cause.message),
+    () => (e.error && e.error.message), () => (e.original && e.original.message)]) {
+    let v = null; try { v = pick(); } catch (x) { v = null; }
+    const s = plain(v); if (s) return s;
+  }
+  /* a WebAssembly.Exception: its own arguments are the only place the text can be */
+  try {
+    if (typeof WebAssembly !== 'undefined' && WebAssembly.Exception && e instanceof WebAssembly.Exception) {
+      for (let i = 0; i < 3; i++) {
+        let a = null; try { a = e.getArg(e.tag || 0, i); } catch (x) { a = null; }
+        const s = plain(a); if (s) return s;
+      }
+    }
+  } catch (x) { /* not that kind of error */ }
+  let s = ''; try { s = String(e); } catch (x) { s = ''; }
+  return plain(s) || nothing;
+}
+{ const lr = logRebuild;
+  logRebuild = function (name, count, t0) {
+    const p = state.part, feats = (p && Array.isArray(p.features)) ? p.features : [];
+    const bad = feats.map((f, i) => [f, i]).filter(([f]) => !!(f && f.err));
+    if (!bad.length) return lr.apply(this, arguments);
+    const secs = ((performance.now() - t0) / 1000).toFixed(1);
+    const [ft, i] = bad[0], step = `${i + 1}. ${featName(ft)}`, msg = String(ft.err).slice(0, 160);
+    logAction('rebuild', 'fail', `${name} · ${step}: ${msg}`);
+    const d = document.querySelector('#doneMark');
+    if (d) d.textContent = L('Rebuild failed', 'Rebuild gagal') + ' · ' + name + ' · ' + step + ' · ' + secs + ' s';
+  }; }
 function startPart(saved) {
   if (state.busy) return;
   if (state.variants.length || state.data) { resetAll(); }
@@ -10653,7 +10826,7 @@ async function exportPart(kind) {
       const m = h('div', { class: 'cwsmenu', id: 'cpexp', role: 'menu', style: `left:${r.left - ar.left}px;top:${r.bottom - ar.top + 4}px` },
         h('button', { class: 'cws-it', role: 'menuitem', onclick: () => { m.remove(); exportPart('step'); } }, h('b', null, 'STEP'), h('span', { class: 'tg' }, L('exact B-rep, opens in any CAD', 'B-rep eksak, bisa dibuka di CAD apa pun'))),
         h('button', { class: 'cws-it', role: 'menuitem', onclick: () => { m.remove(); exportPart('stl'); } }, h('b', null, 'STL'), h('span', { class: 'tg' }, L('mesh for 3D printing', 'mesh untuk cetak 3D'))));
-      document.querySelector('.app').append(m); setTimeout(() => document.addEventListener('click', (e) => { if (!m.contains(e.target)) m.remove(); }, { once: true }), 0); return; }
+      document.querySelector('.app').append(placeMenuInView(m)); setTimeout(() => document.addEventListener('click', (e) => { if (!m.contains(e.target)) m.remove(); }, { once: true }), 0); return; }
     cadTab = t; partArm = null; partSel = t === 'check' ? 'measure' : null; renderCad(); };
   const rs = recordStudy; recordStudy = function () { if (state.part) { savePart(); state.part = null; partShape = null; partInfo = null; } return rs.apply(this, arguments); };
   const ra = resetAll; resetAll = function () { if (state.part) { savePart(); state.part = null; partShape = null; partInfo = null; partSel = null; partArm = null; } return ra.apply(this, arguments); }; }
@@ -11357,7 +11530,7 @@ async function rebuildGen(fit) {
     const cam = fit ? null : [viewer.yaw, viewer.pitch, viewer.dist, viewer.target]; viewer.setParts(parts);
     if (cam) { [viewer.yaw, viewer.pitch, viewer.dist, viewer.target] = cam; viewer.dirty = true; }
     $('#vempty').classList.add('hide');
-  } catch (e) { g.err = String((e && e.message) || e).slice(0, 300); genRes = null; viewer.clear(); $('#vempty').classList.remove('hide'); }
+  } catch (e) { g.err = kernelErrText(e).slice(0, 300); genRes = null; viewer.clear(); $('#vempty').classList.remove('hide'); }
   finally { genBusy = false; genTouch(); savePart(); renderCad(); renderTree(); }
 }
 /* overhang area and bed contact from the kernel mesh (Z up = print orientation as modelled) */
@@ -13229,6 +13402,45 @@ function lpRenderVariants() {
   setLpTab(lpTab);
 })();
 
+/* ---- P3 (14 Dec 2026, Tim solver): a tool click always shows that tool's form.
+ * Muse's 14 Dec test (Android and desktop 1920, CAD and Classic layouts) clicked a tool and the left panel showed the
+ * Tree page - "Part tersimpan / Saved parts" - instead of the tool's Properties form.
+ *
+ * What the code did: the four pages of the left panel are one flex track moved by a CSS `transform`, so the panel only
+ * shows the Edit page if that transform is applied and laid out (any layout where it is not leaves the first page on
+ * screen); the Properties section is MOVED between pages, so a page that was cleared took it with it; a tool click on
+ * a phone opened the chat, which covers the whole panel; and in the Classic layout, with a part already open, partTool
+ * never entered the CAD layout, so it drew no form at all.
+ *
+ * The fix: the selected page is the only page DISPLAYED (no transform needed), the Properties section is put back on
+ * the Edit page before it is drawn, a tool that needs the CAD renderer enters it, and a phone keeps the chat closed so
+ * the form is on screen. */
+{ const css = document.createElement('style');
+  css.textContent = [
+    /* a sketch session owns the whole left column: these rules stay out of it */
+    'body.cad:not(.sketching) .lp-track{display:block;height:100%;width:100%;transform:none!important;transition:none}',
+    'body.cad:not(.sketching) .lppage{display:none;flex:none;width:100%;height:100%;overflow-y:auto;overflow-x:hidden}',
+    'body.cad:not(.sketching) .lppage[aria-hidden="false"]{display:block}',
+    /* the Classic layout has no tab bar, so only a page chosen on purpose (a tool form) is displayed there */
+    'body:not(.cad) .lppage[aria-hidden="true"]{display:none}',
+  ].join('\n');
+  document.head.append(css); }
+function lpShowToolForm() {
+  /* the tool forms are drawn by the CAD part renderer; a tool that needs a body opens one, so enter that layout */
+  if (state.part && !isCad()) setLayout('cad');
+  const pr = document.querySelector('#cadProps'), page = document.querySelector('#lppEdit');
+  if (pr && page && pr.parentElement !== page) page.append(pr);   /* S15: a cleared page took the section with it */
+  try { setLpTab('edit'); } catch (e) { /* UI only */ }
+  if (narrow()) {
+    if (chatShown()) setChat(false);          /* on a phone the chat is the whole screen */
+    if (!treeShown()) setTree(true);          /* the panel is a drawer on a phone: open it, or the form is nowhere */
+  }
+}
+{ const pt = partTool; partTool = function () {
+    const r = pt.apply(this, arguments);
+    try { lpShowToolForm(); } catch (e) { /* UI only: a tool must never break the page */ }
+    return r; }; }
+
 /* ---- v62.1: fold the toolbar (double-click a tab, or the button) and focus mode (F) */
 let ribFold = !!panelPrefs.ribFold;
 const resizeView = () => setTimeout(() => { if (typeof viewer !== 'undefined' && viewer && viewer.resize) viewer.resize(); }, 30);
@@ -14590,6 +14802,55 @@ async function jobStop(job) {
   renderJob();
 }
 const statusDot = (s) => s === 'pass' ? 'ok' : s === 'fail' ? 'bad' : s === 'running' || s === 'waiting' ? 'run' : s === 'warn' ? 'warn' : 'muted';
+
+/* ---- P2 (14 Dec 2026, Tim solver): a progress card stops when the job stops.
+ * Muse's 14 Dec test: a job that ended in `ai_unavailable` or `failed` left the card saying "IDRIS sedang mendesain"
+ * with a running timer and a Stop button, and no banner. A status the server really sent was not in JOB_TERMINAL, so
+ * the page polled a finished job for ever. That is a false pass in the UI: the card said work was happening.
+ *   1. every end state the solver can send stops the poll and the card;
+ *   2. no Stop button on a card that has nothing left to stop, and no timer;
+ *   3. one banner with the end state in human words: `ai_unavailable` never shows a key, an HTTP code or JSON. */
+const JOB_END_STATES = ['done', 'not_finished', 'failed', 'ai_unavailable', 'ai_budget_reached', 'conflict',
+  'needs_input', 'stopped', 'ai_timeout', 'unverified', 'not_checked'];
+JOB_END_STATES.forEach((s) => { if (!JOB_TERMINAL.includes(s)) JOB_TERMINAL.push(s); });
+const AI_UNAVAILABLE_SAY = L('The IDRIS AI brain cannot be reached right now. Manual design and every check still work. Try again later.',
+  'Otak AI IDRIS sedang tidak bisa dihubungi. Desain manual dan semua pengecekan tetap jalan. Coba lagi nanti.');
+const AI_BUDGET_SAY = L('The AI budget for today is used up. Manual design and every check still work. Try again tomorrow.',
+  'Kuota AI hari ini sudah habis. Desain manual dan semua pengecekan tetap jalan. Coba lagi besok.');
+const STOPPED_SAY = L('The job was stopped. The variants that were finished are kept.',
+  'Job dihentikan. Varian yang sudah jadi tetap ada.');
+/* the end state in words; a technical error string never reaches an `ai_unavailable` card */
+function jobEndReason(job) {
+  const st = String(job.status || '');
+  if (st === 'ai_unavailable') return AI_UNAVAILABLE_SAY;
+  if (st === 'ai_budget_reached') return AI_BUDGET_SAY;
+  if (st === 'stopped') return STOPPED_SAY;
+  return String(job.error || '');
+}
+{ const jas = jobApplyStatus; jobApplyStatus = function (job, b) {
+    const r = jas.apply(this, arguments);
+    /* the words a person reads, not the provider's answer: a 401 body is not an explanation for an engineer */
+    if (job && job.status === 'ai_unavailable') job.error = AI_UNAVAILABLE_SAY;
+    if (job && job.status === 'ai_budget_reached') job.error = AI_BUDGET_SAY;
+    return r; }; }
+/* after every render: a card of a finished job shows the end state, and offers nothing to stop */
+function jobCardStop() {
+  const box = document.querySelector('#jobPanel'), job = designJob; if (!box || !job) return;
+  if (!JOB_END_STATES.includes(String(job.status))) return;
+  box.querySelectorAll('#jobStop').forEach((b) => b.remove());
+  box.querySelectorAll('#jobTimer,#jobIdle').forEach((b) => b.remove());
+  if (job.status === 'done') return;
+  const shown = [...box.querySelectorAll('.warnbox')].some((w) => (w.textContent || '').trim());
+  const why = jobEndReason(job);
+  if (!shown && !box.querySelector('#jobEndBanner')) {
+    box.append(h('div', { class: 'warnbox bad', id: 'jobEndBanner', 'data-status': String(job.status) },
+      h('b', null, L('This job has stopped: ', 'Job ini sudah berhenti: ')), why || L('no reason was sent', 'tidak ada alasan yang dikirim')));
+  }
+}
+{ const rj = renderJob; renderJob = function () {
+    const r = rj.apply(this, arguments);
+    try { jobCardStop(); } catch (e) { /* UI only: a card must never break the page */ }
+    return r; }; }
 /* ---- Part 6 (6 Dec 2026): the locked contract, every item, and the rounds that got here --------------------
  * The solver hands back the locked contract (`contract.items`) next to one check row per item (`contract.check`).
  * This panel shows the item's own words (`quote`), the value as written and in mm, its status, and the number the
@@ -15272,11 +15533,55 @@ function treeStepsFromSolver(steps) {
   });
   return { steps: out, bad };
 }
+/* P8 of 14 Dec 2026 (Tim solver): the panel reads the contract rows of the variant, with each row's provenance.
+ *
+ * Since solver #159 every contract row carries `provenance` (`given`, `standard:<name>`, `catalog:<src>`, `assumed`,
+ * `computed`). The panel kept reading `tree.numbers`, which a chat result does not send, so on a chat design it was
+ * empty while the contract beside it was full. The numbers path stays for a tree that has no contract behind it. */
+function p8ContractItems(job) {
+  const r = (job && job.result) || {};
+  const cs = Array.isArray(r.concepts) ? r.concepts : (Array.isArray(r.variants) ? r.variants : []);
+  const fromVariant = cs.map((c) => c && c.contract).find((c) => c && typeof c === 'object');
+  const c = (job && job.contract && typeof job.contract === 'object') ? job.contract : (fromVariant || r.contract || null);
+  const items = c && Array.isArray(c.items) ? c.items : [];
+  return items.filter((it) => it && String(it.kind || '') !== 'language');
+}
+function p8ProvLabel(prov, why) {
+  const p = String(prov || '').trim();
+  if (!p) return L('no source', 'tanpa sumber');
+  if (p === 'given') return L('given in the brief', 'dari brief');
+  if (p === 'computed') return L('computed', 'dihitung');
+  if (p === 'conflict') return L('the brief holds two numbers that cannot both hold', 'brief memuat dua angka yang tak bisa benar bersama');
+  if (p.startsWith('standard:')) return 'standard: ' + p.slice(9).trim();
+  if (p === 'assumed' || p === 'catalog') return L('assumed', 'asumsi') + (why ? ' — ' + String(why) : '');
+  if (p.startsWith('catalog:')) return p + (why ? ' — ' + String(why) : '');
+  return p;
+}
+try { window.__setDesignJob = (j) => { designJob = j; }; } catch (e) { /* no window */ }
 function treeSourcesCard(tree) {
   const nums = Array.isArray(tree.numbers) ? tree.numbers : [];
   const box = h('div', { class: 'tree-src', id: 'treeSources' },
     h('div', { class: 'lphdrow' }, h('span', null, L('Sizes and their sources', 'Ukuran dan sumbernya')),
       h('small', null, String(tree.read_by || 'IDRIS feature recipe'))));
+  /* the contract rows of the variant this part was opened from, with the provenance the solver stamped on each */
+  const items = p8ContractItems(typeof designJob !== 'undefined' ? designJob : null);
+  if (items.length) {
+    const rows = items.map((it) => {
+      const mm = it.value_mm != null ? it.value_mm : null;
+      const value = mm != null ? `${mm}${it.unit && it.unit !== 'mm' ? ' ' + it.unit : ' mm'}`
+        : (it.value != null ? `${it.value}${it.unit ? ' ' + it.unit : ''}` : '');
+      return { k: String(it.quote || it.id || it.kind || '').replace(/\s+/g, ' ').trim().slice(0, 60),
+        value, prov: it.provenance || it.label || '', why: it.assumed_why || '', id: String(it.id || '') };
+    }).filter((r) => r.k);
+    box.append(h('table', { class: 'grid tree-num', id: 'treeContractRows' },
+      h('tr', null, h('th', null, L('Size', 'Ukuran')), h('th', null, L('Value', 'Nilai')), h('th', null, L('Source', 'Sumber'))),
+      ...rows.map((r) => h('tr', { 'data-k': r.id || r.k, 'data-prov': r.prov }, h('td', { style: 'text-align:left' }, r.k),
+        h('td', null, r.value), h('td', { style: 'text-align:left' }, p8ProvLabel(r.prov, r.why))))));
+    const open = rows.filter((r) => !r.value);
+    if (open.length) box.append(h('p', { class: 'hint' }, L('Rows without a number are shown with the brief\u2019s words: ', 'Baris tanpa angka ditampilkan dengan kata-kata brief: ')
+      + open.map((r) => r.k).join('; ')));
+    return box;
+  }
   if (!nums.length) {
     box.append(h('p', { class: 'hint' }, L('The solver sent no numbers with this tree, so there is nothing to label here.',
       'Solver tidak mengirim angka dengan pohon ini, jadi tidak ada yang dilabeli di sini.')));
@@ -17633,6 +17938,19 @@ async function dfmPart(focus) {
     out.append(h('ul', { class: 'gen-checks' }, o.findings.map((x) => h('li', null, h('span', { class: 'cdot ' + verdictDot(x.status), 'aria-hidden': 'true' }),
       h('div', null, h('b', null, `${x.check}` + (dfmFindingValue(x) ? ` · ${dfmFindingValue(x)}` : '') + (x.limit != null ? ` (${L('limit', 'batas')} ${f(x.limit, 3)} ${x.unit || ''})` : '') + ` · ${x.status === 'not_checked' ? L('not checked', 'tidak dicek') : x.status}`),
         h('span', null, x.message || ''), x.source ? h('span', { class: 'tool-src' }, `${L('Rule', 'Aturan')}: ${x.source}${x.source_status ? ` [${x.source_status}]` : ''}`) : null)))));
+    /* P12 of 14 Dec 2026 (Tim solver): the solver's own verdict, and a guideline that did not pass is shown as a
+     * warning with its numbers, never behind a plain OK. */
+    const vd = String(d.verdict || '').toUpperCase();
+    const warnRows = Array.isArray(o.verdict_warnings) ? o.verdict_warnings : [];
+    if (vd) {
+      p.dfm.verdict = vd; savePart();
+      out.append(h('div', { class: 'warnbox ' + (/FAIL|ERROR/.test(vd) ? 'bad' : /WARN/.test(vd) ? '' : 'ok'),
+        id: 'dfmVerdict', 'data-verdict': vd },
+        h('b', null, /WARN/.test(vd) ? L('OK with warnings — this is not a pass', 'OK dengan peringatan — ini bukan lulus')
+          : (/FAIL|ERROR/.test(vd) ? L('Not OK: ', 'Tidak OK: ') + vd
+            : L('OK — every rule that could be decided passed', 'OK — semua aturan yang bisa diputuskan lolos'))),
+        warnRows.length ? h('ul', { class: 'dfm-warn-rows' }, warnRows.map((w) => h('li', null, String(w)))) : null));
+    }
     /* S9: the method and its resolution are shown next to the number, never hidden behind it */
     if (coarse) out.append(h('div', { class: 'warnbox' }, L(`The minimum-wall check is NOT CHECKED: the solver measured on a ${note.resolution_mm != null ? f(note.resolution_mm, 2) : 'coarse'} mm grid, which is coarser than the ${w.p5_mm != null ? f(w.p5_mm, 2) : 'measured'} mm wall it is compared with (${note.text || 'method not given'}). The wall numbers below are a measurement ± one cell, not a pass.`, `Cek dinding minimum TIDAK DICEK: solver mengukur di grid ${note.resolution_mm != null ? f(note.resolution_mm, 2) : 'kasar'} mm, lebih kasar daripada dinding ${w.p5_mm != null ? f(w.p5_mm, 2) : 'terukur'} mm yang dibandingkan (${note.text || 'metode tidak disebut'}). Angka dinding di bawah adalah pengukuran ± satu sel, bukan lulus.`)));
     if (w.p5_mm != null) { const pm = note.resolution_mm != null ? `± ${f(note.resolution_mm, 3)} mm` : '';
@@ -18495,6 +18813,68 @@ async function asmExplode() {
     if (a === 'asmBom') return asmBom();
     if (a === 'asmExplode') return asmExplode();
     return ra.apply(this, arguments); }; }
+
+/* ---- P4 (14 Dec 2026, Tim solver): Mass Properties and Check show a panel, and the log says so only when it does.
+ * Muse's 14 Dec test clicked Mass Properties in the CAD layout on desktop and saw nothing: the values were drawn into
+ * the Edit page of the left panel while another page was on screen (and on a phone the chat covered the panel), and
+ * the action log wrote `mass ok` before anything was drawn. The log entry is a claim about the screen: it may only be
+ * `ok` when the panel is really on screen. */
+function lpEditVisible() {
+  const pr = document.querySelector('#cadProps'); if (!pr) return false;
+  const box = (document.querySelector('#lpScroll') || pr).getBoundingClientRect(), r = pr.getBoundingClientRect();
+  if (!(r.width > 0 && r.height > 0)) return false;
+  return r.right > box.left + 2 && r.left < box.right - 2;
+}
+/* put the Properties panel where a person can see it: the Edit page of the left panel, and a chat that does not cover it */
+function lpShowEdit() {
+  /* no slide for a programmatic switch: the log entry below is a claim about the screen, and it is written now, not
+   * 300 ms from now */
+  const track = document.querySelector('#lpTrack');
+  if (track) track.style.transition = 'none';
+  try { if (!document.body.classList.contains('sketching')) setLpTab('edit'); } catch (e) { /* UI only */ }
+  if (track) requestAnimationFrame(() => { track.style.transition = ''; });
+  const pr = document.querySelector('#cadProps'), page = document.querySelector('#lppEdit');
+  if (pr && page && pr.parentElement !== page) page.append(pr);   /* S15: a tool that cleared the page took it with it */
+  if (narrow() && chatShown()) setChat(false);                    /* on a phone the chat is the whole screen */
+}
+/* What the panel really shows, in words the user used: the tool's own heading and its numbers */
+function lpPanelShown(word) {
+  const pr = document.querySelector('#cadProps'); if (!pr || !lpEditVisible()) return false;
+  return !word || new RegExp(word, 'i').test(pr.innerText || '');
+}
+function massPanelAction() {
+  if (!state.part || !partInfo) {
+    logAction('mass', 'fail', L('no part is open, so no panel was shown', 'tidak ada part terbuka, jadi tidak ada panel'));
+    return say(para(L('Build or open a part first.', 'Bangun atau buka part dulu.'), 'm'));
+  }
+  if (!isCad()) setLayout('cad');
+  partArm = null; partSel = 'mass'; cadTab = 'design'; renderCad(); lpShowEdit(); renderCad();
+  const shown = lpPanelShown(L('Mass Properties|Properti Massa'));
+  const name = (state.part && state.part.name) || 'part';
+  logAction('mass', shown ? 'ok' : 'fail', name + (shown ? '' : ' · ' + L('the panel is not on screen', 'panel tidak tampil di layar')));
+  return shown;
+}
+function checkPanelAction() {
+  if (!state.part) {
+    logAction('check', 'fail', L('no part is open, so no check panel was shown', 'tidak ada part terbuka, jadi tidak ada panel cek'));
+    return say(para(L('Build or open a part first, then Check measures it.', 'Bangun atau buka part dulu, lalu Check mengukurnya.'), 'm'));
+  }
+  if (!isCad()) setLayout('cad');
+  cadTab = 'check'; partArm = null; partSel = 'measure'; renderCad(); lpShowEdit(); renderCad();
+  const shown = lpPanelShown(L('Measure|Ukur'));
+  const name = (state.part && state.part.name) || 'part';
+  logAction('check', shown ? 'ok' : 'fail', name + (shown ? '' : ' · ' + L('the panel is not on screen', 'panel tidak tampil di layar')));
+  return shown;
+}
+{ const ra4 = ribAct; ribAct = function (a) {
+    if (a === 'mass') return massPanelAction();
+    if (a === 'check') return checkPanelAction();
+    return ra4.apply(this, arguments); }; }
+{ const cg = cadTabGo; cadTabGo = function (t, btn) {
+    if (t === 'check' && state.part) return checkPanelAction();
+    const r = cg.apply(this, arguments);
+    /* a Check tab click on a part lands on the Measure panel: say in the log whether it is on screen */
+    return r; }; }
 
 /* Batch A/B/C: these are ordinary Idris features now. None is labelled by product phase or machine type. */
 { const ra6 = ribAct; ribAct = function (a, name) {
@@ -19655,6 +20035,53 @@ function assyMass() {
       if (act === 'rename') { const a = state.assy2, n = prompt(L('Assembly name', 'Nama assembly'), a.name); if (n && n.trim()) { a.name = n.trim().slice(0, 60); saveAssy(); renderCad(); renderTree(); say(para(L(`Assembly renamed to ${a.name}.`, `Assembly diganti nama menjadi ${a.name}.`), 'm')); } return; }
     }
     return rf.apply(this, arguments); }; }
+/* ---- P6 (14 Dec 2026, Tim solver): five small dishonest spots in the Studio's own furniture.
+ *   1. the `say` entry of the action log cut a sentence at 200 characters in the middle of a word (Muse saw
+ *      "editab"): it is kept whole up to 240, and a longer one is cut at a space with "…";
+ *   2. the Copy button of the Log panel copied and said nothing, so an empty-looking label was the only feedback:
+ *      it says "Tersalin" for 2 s, and its label is never empty;
+ *   3. Export STEP downloaded a file and said nothing: a toast names the file;
+ *   4. #doneMark was `position:fixed` at the bottom-left of the window, over the controls on a narrow screen: it now
+ *      sits inside the viewport, absolute, so it stays with the model. */
+const sayLogText = (t) => {
+  const s = String(t == null ? '' : t).replace(/\s+/g, ' ').trim();
+  if (s.length <= 240) return s;
+  const cut = s.slice(0, 240), at = cut.lastIndexOf(' ');
+  return (at > 120 ? cut.slice(0, at) : cut).replace(/[,;:.\-–—]+$/, '') + '…';
+};
+/* the entry itself is cut at a word, not at 200 characters: every caller of logAction gets the same rule */
+{ logAction = function (action, result, detail) {
+    actionLog.push({ t: new Date().toISOString(), action, result, detail: sayLogText(detail).slice(0, 240) });
+    if (actionLog.length > 200) actionLog.splice(0, actionLog.length - 200);
+  }; }
+{ const ls = logSay; logSay = function (b) {
+    try { logAction('say', b.querySelector('.warnbox.bad') ? 'fail' : (b.querySelector('.warnbox') ? 'not_yet' : 'ok'),
+      sayLogText(b.textContent)); } catch (e) { return ls.apply(this, arguments); }
+    return undefined; }; }
+{ const cp = document.querySelector('#logCopy');
+  if (cp) {
+    const label = L('Copy', 'Salin'), done = L('Copied', 'Tersalin'), partly = L('Copied (select it if the browser asks)', 'Tersalin (pilih teksnya kalau browser meminta)');
+    cp.onclick = async () => {
+      const txt = actionLog.map((e) => e.t + ' ' + e.action + ' ' + e.result + ' ' + e.detail).join(String.fromCharCode(10));
+      let okCopy = false;
+      try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(txt); okCopy = true; } } catch (e) { okCopy = false; }
+      if (!okCopy) { const l = document.querySelector('#logList');
+        try { const r = document.createRange(); r.selectNodeContents(l); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } catch (e) { /* nothing else to try */ } }
+      cp.textContent = okCopy ? done : partly;                  /* never an empty label */
+      clearTimeout(cp.__back); cp.__back = setTimeout(() => { cp.textContent = label; }, 2000);
+    };
+  } }
+{ const ep = exportPart; exportPart = function (kind) {
+    const name = String((state.part && state.part.name) || 'part').replace(/[^\w.-]+/g, '_') + '.' + (kind === 'step' ? 'step' : 'stl');
+    const want = !!(state.part && partShape);
+    const r = ep.apply(this, arguments);
+    const word = kind === 'step' ? 'STEP' : 'STL';
+    if (want) { try { sayToast(L(word + ' downloaded: ' + name, word + ' terunduh: ' + name)); } catch (e) { /* the file is still there */ } }
+    return r; }; }
+{ const dm = document.querySelector('#doneMark'), vp = document.querySelector('#viewport');
+  if (dm && vp) { if (dm.parentElement !== vp) vp.append(dm);
+    dm.style.cssText = 'position:absolute;left:12px;bottom:12px;z-index:5;background:rgba(20,24,32,.85);color:#fff;padding:4px 10px;border-radius:6px;font-size:12px;pointer-events:none;max-width:calc(100% - 24px)'; } }
+
 window.__idris = { actionLog: () => actionLog.slice(), state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo,
   /* read-only: the design-flow bar, so a spec checks the stages the job really sent */
   proc: () => ({ kind: procState.kind, rule: procState.rule, open: procState.open,
