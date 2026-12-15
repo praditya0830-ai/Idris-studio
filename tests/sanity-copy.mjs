@@ -16,5 +16,7 @@ const rows = mod.sanityPre({ steps: [
   { id: 2, type: "push", p: { depth: 10 } },
   { id: 3, type: "hole", p: { d: 200, at: [50, 30], thru: true } }] });
 assert.ok(rows.some((r) => r.id === "sanity:feature_parent" && r.state === "conflict"));
-assert.equal(mod.BEARING_CATALOG["6209"].D, 85);
+const withCat = mod.sanityPre({ steps: [{ id: 1, type: "bearing", p: { name: "6209" } }] },
+  { catalog: { bearings: { "6209": { d: 45, D: 85, B: 19, source: "SKF 6209 catalogue table" } } } });
+assert.ok(withCat.some((r) => r.id === "sanity:catalog_bearing" && r.state === "pass" && r.measured === 85));
 console.log("sanity-copy ok");
