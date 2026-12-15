@@ -2,7 +2,7 @@
  * toast appears, and the misleading "kernel could not load" message is replaced by the real exception. */
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:3067/index.html';
 const URLX = BASE + (BASE.includes('?') ? '&' : '?') + 'mode=executor';
-const PW = process.env.PW_MODULE || '/tmp/pw3/node_modules/playwright/index.mjs';
+const PW = process.env.PW_MODULE || process.env.PW || '/tmp/pw2/node_modules/playwright/index.mjs';
 const { chromium } = await import(PW);
 const browser = await chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox', '--disable-gpu', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
 const results = [];

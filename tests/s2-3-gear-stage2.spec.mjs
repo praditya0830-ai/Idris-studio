@@ -2,7 +2,7 @@
  * m2 z20 -> pitch Ø 40, tip Ø 44; kernel measures 44 x 44 x 10 mm (face width). */
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:3066/index.html';
 const URLX = BASE + (BASE.includes('?') ? '&' : '?') + 'mode=executor';
-const PW = process.env.PW_MODULE || '/tmp/pw3/node_modules/playwright/index.mjs';
+const PW = process.env.PW_MODULE || process.env.PW || '/tmp/pw2/node_modules/playwright/index.mjs';
 const { chromium } = await import(PW);
 const browser = await chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox', '--disable-gpu', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
