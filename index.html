@@ -13243,6 +13243,45 @@ function lpRenderVariants() {
   setLpTab(lpTab);
 })();
 
+/* ---- P3 (14 Dec 2026, Tim solver): a tool click always shows that tool's form.
+ * Muse's 14 Dec test (Android and desktop 1920, CAD and Classic layouts) clicked a tool and the left panel showed the
+ * Tree page - "Part tersimpan / Saved parts" - instead of the tool's Properties form.
+ *
+ * What the code did: the four pages of the left panel are one flex track moved by a CSS `transform`, so the panel only
+ * shows the Edit page if that transform is applied and laid out (any layout where it is not leaves the first page on
+ * screen); the Properties section is MOVED between pages, so a page that was cleared took it with it; a tool click on
+ * a phone opened the chat, which covers the whole panel; and in the Classic layout, with a part already open, partTool
+ * never entered the CAD layout, so it drew no form at all.
+ *
+ * The fix: the selected page is the only page DISPLAYED (no transform needed), the Properties section is put back on
+ * the Edit page before it is drawn, a tool that needs the CAD renderer enters it, and a phone keeps the chat closed so
+ * the form is on screen. */
+{ const css = document.createElement('style');
+  css.textContent = [
+    /* a sketch session owns the whole left column: these rules stay out of it */
+    'body.cad:not(.sketching) .lp-track{display:block;height:100%;width:100%;transform:none!important;transition:none}',
+    'body.cad:not(.sketching) .lppage{display:none;flex:none;width:100%;height:100%;overflow-y:auto;overflow-x:hidden}',
+    'body.cad:not(.sketching) .lppage[aria-hidden="false"]{display:block}',
+    /* the Classic layout has no tab bar, so only a page chosen on purpose (a tool form) is displayed there */
+    'body:not(.cad) .lppage[aria-hidden="true"]{display:none}',
+  ].join('\n');
+  document.head.append(css); }
+function lpShowToolForm() {
+  /* the tool forms are drawn by the CAD part renderer; a tool that needs a body opens one, so enter that layout */
+  if (state.part && !isCad()) setLayout('cad');
+  const pr = document.querySelector('#cadProps'), page = document.querySelector('#lppEdit');
+  if (pr && page && pr.parentElement !== page) page.append(pr);   /* S15: a cleared page took the section with it */
+  try { setLpTab('edit'); } catch (e) { /* UI only */ }
+  if (narrow()) {
+    if (chatShown()) setChat(false);          /* on a phone the chat is the whole screen */
+    if (!treeShown()) setTree(true);          /* the panel is a drawer on a phone: open it, or the form is nowhere */
+  }
+}
+{ const pt = partTool; partTool = function () {
+    const r = pt.apply(this, arguments);
+    try { lpShowToolForm(); } catch (e) { /* UI only: a tool must never break the page */ }
+    return r; }; }
+
 /* ---- v62.1: fold the toolbar (double-click a tab, or the button) and focus mode (F) */
 let ribFold = !!panelPrefs.ribFold;
 const resizeView = () => setTimeout(() => { if (typeof viewer !== 'undefined' && viewer && viewer.resize) viewer.resize(); }, 30);
