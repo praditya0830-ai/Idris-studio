@@ -5,6 +5,8 @@
 <!-- Part 1 of 10 Dec 2026: kernel/builder.mjs is the server's own builder, copied byte for byte. Its `import * as R
      from "replicad"` is pointed at the kernel this page already loads, so the SAME file runs here. -->
 <script type="importmap">{"imports":{"replicad":"./kernel/replicad.js"}}</script>
+<!-- L5 of 15 Dec 2026: accounts stage 1. Inert unless GET /v1/account/config says enabled:true. -->
+<script src="account.js" defer></script>
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>IDRIS Design Studio</title>
