@@ -174,3 +174,10 @@ const browser = await chromium.launch({ args: ['--no-sandbox', '--disable-gpu', 
 await browser.close();
 console.log(`\n${pass} passed, ${fails.length} failed`);
 if (fails.length) { for (const [n, e] of fails) console.log('FAIL ' + n + ': ' + (e && e.message)); process.exit(1); }
+
+/* B2: the Clerk script is pinned to an exact version, never a floating major. */
+import fs from 'node:fs';
+const acctSrc = fs.readFileSync(new URL('../account.js', import.meta.url), 'utf8');
+if (!/@clerk\/clerk-js@\d+\.\d+\.\d+\//.test(acctSrc)) { console.error('FAIL clerk-js version is not pinned'); process.exit(1); }
+if (/@clerk\/clerk-js@\d+\//.test(acctSrc)) { console.error('FAIL clerk-js uses a floating major'); process.exit(1); }
+console.log('  ok   Clerk script pinned to exact version');

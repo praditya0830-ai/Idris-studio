@@ -9,7 +9,7 @@
   'use strict';
   const qs = new URLSearchParams(location.search);
   const API = (qs.get('api') || 'https://idris-ai-rwd6.onrender.com').replace(/\/+$/, '');
-  const CLERK_SCRIPT = 'https://cdn.jsdelivr.net/npm/@clerk/clerk-js@5/dist/clerk.browser.js';
+  const CLERK_SCRIPT = 'https://cdn.jsdelivr.net/npm/@clerk/clerk-js@5.61.0/dist/clerk.browser.js';
 
   const state = { cfg: { enabled: false }, clerk: null, clerkLoaded: false, listener: false,
     user: null, account: null, token: '', designs: [], busy: false, error: '' };

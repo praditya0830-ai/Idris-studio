@@ -30,3 +30,9 @@ The API keys are set by Arya on Render. No real Neon or Clerk key is in this rep
 Clerk object. It checks disabled (no button/Clerk/authed call), enabled without Clerk (button appears, no CDN
 request), and the full sign-in/save/sign-out flow with the Bearer token. It is part of the Studio gate in
 `.github/workflows/studio-tests.yml`.
+
+
+## Clerk script version
+
+`account.js` loads Clerk from a pinned exact version: `@clerk/clerk-js@5.61.0` (no floating `@5`).
+To upgrade, check the release notes, change `CLERK_SCRIPT` to the new exact `5.x.y`, run `tests/account-stage1.spec.mjs`, and update this line.
