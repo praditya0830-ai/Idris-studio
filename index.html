@@ -2318,7 +2318,9 @@ const panelPrefs = (() => { try { return JSON.parse(localStorage.getItem(PANELS_
 const savePanels = () => { try { localStorage.setItem(PANELS_KEY, JSON.stringify(panelPrefs)); } catch (e) { /* in-memory only */ } };
 const wideTree = () => !matchMedia('(max-width:700px)').matches;
 const resizeSoon = () => setTimeout(() => { if (typeof viewer !== 'undefined') viewer.resize(); }, 220);
-/* G3 executor mode (display only): ?mode=executor keeps the AI panel and Work loop popup from opening themselves. */ const EXECUTOR_MODE = qs.get('mode') === 'executor'; if (EXECUTOR_MODE) document.body.classList.add('executor'); function setChat(on, user) {
+/* G3 executor mode (display only): ?mode=executor keeps the AI panel and Work loop popup from opening themselves. */ const EXECUTOR_MODE = qs.get('mode') === 'executor'; if (EXECUTOR_MODE) document.body.classList.add('executor');
+/* S3-4 (15 Dec 2026): sanity rows shown in Checks and the contract panel (initialized before first render). */
+let lastSanity = []; function setChat(on, user) {
   if (EXECUTOR_MODE && on && !user) return;   /* G3: in executor mode only a click that asks for the chat opens it */
   if (!narrow()) { document.body.classList.toggle('hide-chat', !on); panelPrefs.chat = !!on; savePanels(); $('#cAi').classList.toggle('on', on); if (on) $('#edgeChat').classList.remove('unread'); resizeSoon(); return; }
   document.body.classList.toggle('chat-open', on); $('#cAi').classList.toggle('on', on); if (on && !wideTree()) setTree(false);   // only the phone tree is a flyout
@@ -5827,7 +5829,7 @@ function renderCad() {
   const ck = $('#cchecks'); ck.innerHTML = '';
   let st = null; if (v) { try { st = plainStatus(v); } catch (e) { st = null; } }
   ck.append(h('b', null, L('Checks', 'Cek')), st ? h('ul', null, st.map(([c, t, d]) => h('li', { title: d }, h('span', { class: 'cdot ' + c, 'aria-hidden': 'true' }), h('b', null, t), h('span', null, String(d)))))
-    : h('span', { class: 'u', style: 'margin-left:0;font-family:var(--sans)' }, L('Open a variant to see its checks.', 'Buka sebuah varian untuk melihat hasil ceknya.')), h('span', { class: 'u' }, 'mm · kg · s'));
+    : h('span', { class: 'u', style: 'margin-left:0;font-family:var(--sans)' }, L('Open a variant to see its checks.', 'Buka sebuah varian untuk melihat hasil ceknya.')), ...sanityCheckLis(), h('span', { class: 'u' }, 'mm · kg · s'));
   const hist = renderHistory(); if (hist) ck.prepend(hist);
   requestAnimationFrame(() => { $('#viewport').style.setProperty('--ckH', ck.offsetHeight + 'px'); });
   /* left: variants, feature tree note, material + mass */
@@ -5838,6 +5840,7 @@ function renderCad() {
   lf.append(h('div', { class: 'lphdrow' }, h('span', null, L('Feature tree', 'Pohon fitur')), h('small', null, v ? v.name : '')));
   lf.append(h('div', { class: 'cpend', style: 'padding:0 12px 4px' }, L('Feature steps (Sketch → Extrude → Hole → Fillet) appear here once the solver sends the feature tree. Today a design is built from its parameters: change them on the right or ask IDRIS.',
     'Langkah fitur (Sketch → Extrude → Hole → Fillet) muncul di sini setelah solver mengirim pohon fitur. Untuk sekarang desain dibangun dari parameternya: ubah di kanan atau minta IDRIS.')));
+  const sbv = sanityBlock(lastSanity || []); if (sbv) lf.append(sbv);
   if (v) { const r = (state.data && state.data.requirements) || {}, hm = (v.materials && v.materials.housing) || r.housing_material, gm = (v.materials && v.materials.gear) || r.gear_material;
     lf.append(h('div', { class: 'cmat', style: 'margin:0 12px' }, h('span', null, L('Material', 'Material')), h('b', null, [hm && `${L('Housing', 'Housing')} ${hm}`, gm && `${L('Gears', 'Gear')} ${gm}`].filter(Boolean).join(' · ') || '—'),
       v.mass_kg && isFinite(v.mass_kg.total) ? h('span', null, L(`Total mass ${f(v.mass_kg.total, 2)} kg`, `Massa total ${f(v.mass_kg.total, 2)} kg`)) : null)); }
@@ -6254,10 +6257,14 @@ function featureSourcesCard(p) {
         h('td', null, originValueText(v, x.unit, o)), h('td', { style: 'text-align:left' }, originSrcText(o)))); }); });
   if (p.material) rows.push(h('tr', { 'data-size': 'material', 'data-origin': matProv(p).kind }, h('td', { style: 'text-align:left' }, L('Material', 'Material')),
     h('td', null, pmatName(p.material)), h('td', { style: 'text-align:left' }, matProvLabel(p))));
-  if (!rows.length) return null;
+  /* S3-4 (15 Dec 2026): sanity rows are shown in the same sources/contract panel, in executor and normal mode. */
+  const srows = (lastSanity && lastSanity.length) ? lastSanity : ((state.part && state.part.sanity) || []);
+  const sblock = sanityBlock(srows);
+  if (!rows.length && !sblock) return null;
   return h('div', { class: 'tree-src', id: 'featureSources', 'data-panel': 'sizes-and-sources' },
     h('div', { class: 'lphdrow' }, h('span', null, L('Sizes and their sources', 'Ukuran dan sumbernya')), h('small', null, 'executor')),
-    h('table', { class: 'grid tree-num' }, h('tr', null, ...[L('Size', 'Ukuran'), L('Value', 'Nilai'), L('Source', 'Sumber')].map((t) => h('th', null, t))), ...rows));
+    rows.length ? h('table', { class: 'grid tree-num' }, h('tr', null, ...[L('Size', 'Ukuran'), L('Value', 'Nilai'), L('Source', 'Sumber')].map((t) => h('th', null, t))), ...rows) : null,
+    sblock);
 }
 /* P10 of 14 Dec 2026 (Tim solver): where the material on screen comes from.
  *
@@ -10754,7 +10761,7 @@ function renderPartCad() {
         h('span', null, L('run Part Stress again', 'jalankan Part Stress lagi')));
       return h('li', null, h('span', { class: 'cdot warn', 'aria-hidden': 'true' }), h('b', null, L('Strength', 'Kekuatan')), h('span', null, L('not checked: run Simulation · FEA → Part Stress', 'belum dicek: jalankan Simulation · FEA → Part Stress')));
     })()),
-    h('span', { class: 'u' }, 'mm · g'));
+    ...sanityCheckLis(), h('span', { class: 'u' }, 'mm · g'));
   requestAnimationFrame(() => { $('#viewport').style.setProperty('--ckH', ck.offsetHeight + 'px'); });
   /* left: one column — design title, feature tree, then Properties of the selected step/part */
   const lf = $('#cadLeft'); lf.innerHTML = '';
@@ -20069,7 +20076,61 @@ const sayLogText = (t) => {
 /* S2-1 / S2-4 / S2-3 (tahap 1): executor brief layer. A brief the executor can answer locally is handled here:
  * status, structured questions and answers are shown in #execPanel and written to the action log. An agent value
  * without a stated origin is assumed (the agent is not the user). No live call is made for these briefs. */
-const execState = { status: EXECUTOR_MODE ? 'idle' : null, text: EXECUTOR_MODE ? L('Executor ready.', 'Eksekutor siap.') : '', questions: [], answers: {} };
+const execState = { status: EXECUTOR_MODE ? 'idle' : null, text: EXECUTOR_MODE ? L('Executor ready.', 'Eksekutor siap.') : '', questions: [], answers: {}, sanity: [] };
+/* S3-4 of 15 Dec 2026: the same sanity rows in every door (executor, normal part, contract panel and Checks bar). */
+function sanityRow(id, check, state, measured, limit, reason, comparison, origin) {
+  return { id, kind: 'sanity', check, state, measured, limit, unit: 'mm', comparison: comparison || 'measured vs limit',
+    origin: origin || 'computed', repairable_by: state === 'conflict' ? 'engineer' : 'brain', reason: reason || null,
+    suggestion_hint: state === 'pass' ? null : (state === 'conflict' ? 'ask the engineer which given value is right; do not edit a given number' : 'add a check that can measure this item on the built shape') };
+}
+function sanityDot(st) { return st === 'pass' ? 'ok' : (st === 'conflict' || st === 'fail') ? 'bad' : 'warn'; }
+function sanityBlock(rows) {
+  if (!rows || !rows.length) return null;
+  return h('div', { id: 'sanityPanel', 'data-panel': 'sanity', style: 'margin-top:8px' },
+    h('div', { class: 'lphdrow' }, h('span', null, L('Sanity', 'Kewajaran')), h('small', null, rows.length + ' ' + L('checks', 'cek'))),
+    h('ul', { class: 'gen-checks' }, ...rows.map((r) => h('li', { 'data-sanity-row': r.id, 'data-state': r.state },
+      h('span', { class: 'cdot ' + sanityDot(r.state), 'aria-hidden': 'true' }), h('div', null,
+        h('b', null, r.id.replace(/^sanity:/, '') + ' · ' + r.state),
+        h('span', null, (r.measured != null ? (r.measured + ' vs ' + (r.limit != null ? r.limit : '—') + ' ' + (r.unit || '') + ' · ') : '') + (r.reason || (r.comparison || ''))))))));
+}
+function sanityCheckLis() {
+  return (lastSanity || []).map((r) => h('li', { 'data-sanity-row': r.id, 'data-state': r.state, title: r.reason || r.comparison || '' },
+    h('span', { class: 'cdot ' + sanityDot(r.state), 'aria-hidden': 'true' }), h('b', null, L('Sanity', 'Kewajaran')),
+    h('span', null, r.id.replace(/^sanity:/, '') + ' · ' + r.state + (r.measured != null ? ' · ' + dimFmt(r.measured) + '/' + (r.limit != null ? dimFmt(r.limit) : '—') : ''))));
+}
+function setSanityRows(rows) {
+  lastSanity = Array.isArray(rows) ? rows : [];
+  execState.sanity = lastSanity;
+  if (state.part) state.part.sanity = lastSanity;
+  renderExecPanel();
+  if (state.part) { try { renderCad(); } catch (e) { /* early render */ } }
+  const ck = document.querySelector('#cchecks');
+  if (ck) { const old = ck.querySelector('#sanityChecks'); if (old) old.remove();
+    if (lastSanity.length) ck.append(h('ul', { id: 'sanityChecks', 'data-panel': 'sanity' }, ...sanityCheckLis())); }
+}
+function sanityCheckText(t) {
+  const text = String(t || ''), out = [];
+  const bodyCue = /(dua|two|2)\s*(body|bodies|bagian|solid|komponen)|terpisah|separate\s+(body|bodies)|multi[- ]?body/i.test(text);
+  if (bodyCue) out.push(sanityRow('sanity:body_count', 'part is one body', 'conflict', 2, 1, 'the brief asks for more than one separate body; one part must be one body', 'number of bodies == 1', 'computed'));
+  else out.push(sanityRow('sanity:body_count', 'part is one body', 'not_checked', null, 1, 'the executor did not measure the body count', 'number of bodies == 1', 'computed'));
+  const bearing = /\b6209\b/.test(text) || /bearing\s*6209|bantalan\s*6209/i.test(text);
+  if (bearing) {
+    const bm = /(?:bore|lubang|seat|d)\s*(?:Ø|⌀)?\s*[=:]?\s*(\d+(?:[.,]\d+)?)/i.exec(text) || /(?:Ø|⌀)\s*(\d+(?:[.,]\d+)?)/.exec(text);
+    out.push(sanityRow('sanity:catalog_bearing', 'bearing 6209 in catalog', 'pass', 85, 85, null, 'bearing outer diameter from catalog', 'catalog:bearing 6209'));
+    if (bm) { const bore = Number(bm[1].replace(',', '.')), ok = Math.abs(bore - 85) <= 0.05;
+      out.push(sanityRow('sanity:bearing_bore', 'housing bore accepts bearing 6209', ok ? 'pass' : 'conflict', bore, 85,
+        ok ? null : 'housing bore does not match bearing 6209 outer diameter D from the catalog (d 45, D 85, B 19)',
+        'housing bore == bearing outer diameter D', 'catalog:bearing 6209')); }
+  }
+  const pair = /(\d+(?:[.,]\d+)?)\s*(?:mm)?\s*[x×]\s*(\d+(?:[.,]\d+)?)/i.exec(text);
+  const hm = /(?:Ø|⌀)\s*(\d+(?:[.,]\d+)?)/.exec(text);
+  if (pair && hm) { const a = Number(pair[1].replace(',', '.')), b = Number(pair[2].replace(',', '.')), d = Number(hm[1].replace(',', '.'));
+    const lim = Math.min(a, b), bad = d > lim;
+    out.push(sanityRow('sanity:feature_parent', 'feature fits inside parent', bad ? 'conflict' : 'pass', d, lim,
+      bad ? 'a hole is larger than or outside its parent body; the recipe cannot be built as asked' : null, 'feature size <= parent size', 'computed')); }
+  out.push(sanityRow('sanity:wall_positive', 'wall and cavity stay positive', 'not_checked', null, 0, 'the executor did not measure wall thickness', 'wall thickness > 0', 'computed'));
+  return out;
+}
 function renderExecPanel() {
   if (!EXECUTOR_MODE) return;
   let el = document.querySelector('#execPanel');
@@ -20087,6 +20148,7 @@ function renderExecPanel() {
         h('button', { class: 'chip primary', 'data-idris-action': 'answer', onclick: () => execAnswer(q.k, inp.value) }, L('Answer', 'Jawab')))));
   });
   Object.keys(execState.answers || {}).forEach((k) => el.append(h('div', { 'data-answer': k }, k + ' = ' + execState.answers[k].value + ' · ' + execState.answers[k].origin.kind + ' (' + execState.answers[k].origin.source + ')')));
+  const sb = sanityBlock(execState.sanity || []); if (sb) el.append(sb);
 }
 function execSet(status, text, questions) { execState.status = status; execState.text = text; execState.questions = questions || []; renderExecPanel(); logAction('brief', status, text); }
 function execAnswer(k, value) {
@@ -20146,15 +20208,24 @@ function execMotorMount(text) {
 }
 function executorBrief(text) {
   const t = String(text || '').trim(); if (!t) return null;
-  if (/dudukan\s+motor|motor\s+mount|mount(ing)?\s+motor/i.test(t)) { execMotorMount(t); return Promise.resolve(); }
-  if (/braket|bracket/i.test(t)) { execBracket(); return Promise.resolve(); }
-  if (/\b(shaft|poros)\b/i.test(t) && execInchPair(t)) { execShaft(t); return Promise.resolve(); }
+  /* S3-4 (15 Dec 2026): the executor door judges the brief's numbers before building: a conflict is shown in the
+     Checks bar and contract panel and no happy build is claimed. No network or LLM call is made. */
+  const sr = sanityCheckText(t);
+  if (sr.some((r) => r.state === 'conflict' || r.state === 'fail')) {
+    setSanityRows(sr);
+    execSet('conflict', L('conflict: sanity check refused the brief as written; the given numbers are kept unchanged.', 'konflik: cek kewajaran menolak brief apa adanya; angka given tidak diubah.'), []);
+    renderCad();
+    return Promise.resolve();
+  }
+  if (/dudukan\s+motor|motor\s+mount|mount(ing)?\s+motor/i.test(t)) { execMotorMount(t); setSanityRows(sr); return Promise.resolve(); }
+  if (/braket|bracket/i.test(t)) { execBracket(); setSanityRows(sr); return Promise.resolve(); }
+  if (/\b(shaft|poros)\b/i.test(t) && execInchPair(t)) { execShaft(t); setSanityRows(sr); return Promise.resolve(); }
   return null;
 }
 { const ca = chatAI; chatAI = async function (text) { if (EXECUTOR_MODE) { const r = executorBrief(text); if (r) return r; } return ca.apply(this, arguments); }; }
 if (EXECUTOR_MODE) setTimeout(renderExecPanel, 0);
 
-window.__idris = { actionLog: () => actionLog.slice(), state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo, exec: { state: () => execState, answer: (k, v) => execAnswer(k, v), brief: (t) => executorBrief(t), originOf, dimFmt },
+window.__idris = { actionLog: () => actionLog.slice(), state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo, exec: { state: () => execState, answer: (k, v) => execAnswer(k, v), brief: (t) => executorBrief(t), originOf, dimFmt, sanity: () => lastSanity.slice(), setSanity: (rows) => setSanityRows(rows) },
   /* read-only: the design-flow bar, so a spec checks the stages the job really sent */
   proc: () => ({ kind: procState.kind, rule: procState.rule, open: procState.open,
     rows: procRows().map((r) => `${r.stage}:${r.state}`) }),
