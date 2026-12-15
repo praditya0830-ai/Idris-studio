@@ -20090,37 +20090,9 @@ function renderExecPanel() {
 }
 function execSet(status, text, questions) { execState.status = status; execState.text = text; execState.questions = questions || []; renderExecPanel(); logAction('brief', status, text); }
 function execDefaultWhy() { return L('not in the brief; the executor filled it as an assumption', 'tidak ada di brief; eksekutor mengisinya sebagai asumsi'); }
-function execBracket() {
-  const why = execDefaultWhy(), o = () => ({ kind: 'assumed', why });
-  const ft = (id, p) => ({ id, type: 'shape', p, origins: { kind: o(), L: o(), W: o(), H: o(), x: o(), y: o(), z: o(), op: o() } });
-  const part = { id: Date.now().toString(36) + 'br', name: 'Bracket', material: 'aluminium',
-    features: [ft('br1', { kind: 'box', L: 80, W: 60, H: 5, x: 0, y: 0, z: 0, op: 'add' }), ft('br2', { kind: 'box', L: 5, W: 60, H: 40, x: -37.5, y: 0, z: 5, op: 'add' })] };
-  if (state.part) savePart();
-  startPart(part);
-  execSet('built_assumed', L('Bracket built with labelled assumptions; every size is assumed (not given).', 'Braket dibangun dengan asumsi berlabel; semua ukuran assumed (bukan given).'));
-}
-function execInchPair(text) {
-  const dims = [...String(text).matchAll(/([-+]?(?:\d+\.?\d*|\.\d+))\s*(in|inch|inches|mm)\b/gi)].map((m) => ({ n: Number(m[1]), u: m[2].toLowerCase().startsWith('in') ? 'in' : 'mm' }));
-  if (dims.length < 2) return null;
-  const toMm = (d) => d.u === 'in' ? +(d.n * DIM_IN).toFixed(6) : d.n;
-  const nat = (d) => ({ value: d.n, unit: d.u, text: d.u === 'in' ? `${d.n} in` : `${d.n} mm` });
-  const frm = (d) => d.u === 'in' ? `${d.n} in × 25.4 = ${dimFmt(toMm(d))} mm` : null;
-  return { D: toMm(dims[0]), H: toMm(dims[1]), origD: { kind: dims[0].u === 'in' ? 'computed' : 'assumed', formula: frm(dims[0]), native: dims[0].u === 'in' ? nat(dims[0]) : null },
-    origH: { kind: dims[1].u === 'in' ? 'computed' : 'assumed', formula: frm(dims[1]), native: dims[1].u === 'in' ? nat(dims[1]) : null } };
-}
-function execShaft(text) {
-  const d = execInchPair(text); if (!d) return null;
-  const part = { id: Date.now().toString(36) + 'sh', name: 'Shaft', material: 'Steel4140',
-    features: [{ id: 'sh1', type: 'shape', p: { kind: 'cyl', D: d.D, H: d.H, x: 0, y: 0, z: 0, op: 'add' },
-      origins: { kind: { kind: 'assumed', why: execDefaultWhy() }, D: d.origD, H: d.origH, x: { kind: 'assumed', why: execDefaultWhy() }, y: { kind: 'assumed', why: execDefaultWhy() }, z: { kind: 'assumed', why: execDefaultWhy() }, op: { kind: 'assumed', why: execDefaultWhy() } } }] };
-  if (state.part) savePart();
-  startPart(part);
-  execSet('built_computed', L('Shaft built: inches converted exactly to mm; kernel keeps 50.8 x 254 etc.', 'Poros dibangun: inch dikonversi persis ke mm; kernel memakai 50.8 x 254 dst.'));
-}
 function executorBrief(text) {
-  const t = String(text || '').trim(); if (!t) return null;
-  if (/braket|bracket/i.test(t)) { execBracket(); return Promise.resolve(); }
-  if (/\b(shaft|poros)\b/i.test(t) && execInchPair(t)) { execShaft(t); return Promise.resolve(); }
+  /* B3: Studio does not build parts from brief keywords in executor mode. The outside brain or the engineer
+   * fills the Shape fields through data-idris-action / data-idris-field. This guard only returns null here. */
   return null;
 }
 { const ca = chatAI; chatAI = async function (text) { if (EXECUTOR_MODE) { const r = executorBrief(text); if (r) return r; } return ca.apply(this, arguments); }; }
