@@ -8826,6 +8826,12 @@ async function rebuildPart(fit) {
   const preRows = sanityPreRows(execState.briefText || '');
   if (sanityHasBad(preRows)) {
     lastSanityPost = []; setSanityRows(preRows);
+    const bad = preRows.filter((r) => r.state === 'conflict' || r.state === 'fail');
+    const reason = bad.map((r) => `${r.check || r.id}${r.reason ? ': ' + r.reason : ''}`).join('; ').slice(0, 140) || 'pre-build sanity';
+    const pname = state.part ? state.part.name : 'Part';
+    logAction('rebuild', 'fail', `${pname} · sanity pre-build: ${reason} (kernel not run)`);
+    const dm = document.querySelector('#doneMark');
+    if (dm) dm.textContent = L('Rebuild failed', 'Rebuild gagal') + ' · ' + pname + ' · ' + reason.slice(0, 100);
     if (EXECUTOR_MODE) execSet('conflict', L('conflict: sanity pre-build refused the feature values; the kernel was not run.', 'konflik: cek kewajaran pra-bangun menolak nilai fitur; kernel tidak dijalankan.'), []);
     renderCad(); renderTree(); return;
   }
@@ -8974,14 +8980,14 @@ function pform(type, p, onOk, okLabel, onCancel) {
           const orig = (p.__origins = p.__origins || {});
           if (inch) orig[x.k] = { kind: 'computed', formula: parsed.formula, native: parsed.native };
           else if (stated) orig[x.k] = { kind: normOriginKind(stated), why: why || null, formula: formula || null };
-          else if (EXECUTOR_MODE) orig[x.k] = { kind: 'assumed', why: why || L('value entered by the executor without a stated origin; the executor is not the user', 'nilai dimasukkan eksekutor tanpa asal yang dinyatakan; eksekutor bukan pengguna') };
+          else if (EXECUTOR_MODE) orig[x.k] = { kind: 'assumed', why: why || L('value entered by the executor without a stated origin; the executor is not the engineer', 'nilai dimasukkan eksekutor tanpa asal yang dinyatakan; eksekutor bukan engineer') };
           else orig[x.k] = { kind: 'given', why: null };
           ghost(); } }), x.unit ? h('em', null, x.unit) : null));
       else lab.append(h('select', { 'data-k': x.k, 'data-idris-field': x.k, onchange: (e) => { p[x.k] = e.target.value;
         const stated = e.target.getAttribute('data-idris-origin'), why = e.target.getAttribute('data-idris-origin-why');
         const orig = (p.__origins = p.__origins || {});
         if (stated) orig[x.k] = { kind: normOriginKind(stated), why: why || null };
-        else if (EXECUTOR_MODE) orig[x.k] = { kind: 'assumed', why: why || L('value entered by the executor without a stated origin; the executor is not the user', 'nilai dimasukkan eksekutor tanpa asal yang dinyatakan; eksekutor bukan pengguna') };
+        else if (EXECUTOR_MODE) orig[x.k] = { kind: 'assumed', why: why || L('value entered by the executor without a stated origin; the executor is not the engineer', 'nilai dimasukkan eksekutor tanpa asal yang dinyatakan; eksekutor bukan engineer') };
         else orig[x.k] = { kind: 'given', why: null };
         draw(); ghost(); } }, x.opts.map(([v, t]) => h('option', { value: v, selected: v === p[x.k] }, L(...t)))));
       box.append(lab); });
@@ -11772,7 +11778,7 @@ function genFromAI(cad) {
   const params = (Array.isArray(cad.params) ? cad.params : []).filter((q) => q && /^[A-Za-z_]\w*$/.test(q.k || '') && isFinite(+q.value)).map((q) => ({
     k: q.k, en: String(q.label || q.k), id: String(q.label_id || q.label || q.k), unit: String(q.unit || ''), min: q.min != null ? +q.min : undefined, max: q.max != null ? +q.max : undefined,
     v: +q.value, src: (!EXECUTOR_MODE && q.source === 'user') ? 'user' : 'default', wall: !!q.wall,
-    why: EXECUTOR_MODE ? L('value from the agent without a stated origin; the agent is not the user', 'nilai dari agen tanpa asal yang dinyatakan; agen bukan pengguna') : null }));
+    why: EXECUTOR_MODE ? L('value from the agent without a stated origin; the agent is not the engineer', 'nilai dari agen tanpa asal yang dinyatakan; agen bukan engineer') : null }));
   if (Array.isArray(cad.missing) && cad.missing.length) { genPending = { ai: true, title: cad.title || 'part', missing: cad.missing };
     if (genAnswered) return;
     return say(para(L(`To build “${cad.title || 'it'}” I still need: ${cad.missing.map((m) => m.question || m.label || m.k || m).join('; ')}. I don't guess sizes.`, `Untuk membangun “${cad.title || 'part ini'}” aku masih butuh: ${cad.missing.map((m) => m.question || m.label || m.k || m).join('; ')}. Aku tidak menebak ukuran.`))); }
