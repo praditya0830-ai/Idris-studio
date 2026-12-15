@@ -19819,6 +19819,53 @@ function assyMass() {
       if (act === 'rename') { const a = state.assy2, n = prompt(L('Assembly name', 'Nama assembly'), a.name); if (n && n.trim()) { a.name = n.trim().slice(0, 60); saveAssy(); renderCad(); renderTree(); say(para(L(`Assembly renamed to ${a.name}.`, `Assembly diganti nama menjadi ${a.name}.`), 'm')); } return; }
     }
     return rf.apply(this, arguments); }; }
+/* ---- P6 (14 Dec 2026, Tim solver): five small dishonest spots in the Studio's own furniture.
+ *   1. the `say` entry of the action log cut a sentence at 200 characters in the middle of a word (Muse saw
+ *      "editab"): it is kept whole up to 240, and a longer one is cut at a space with "…";
+ *   2. the Copy button of the Log panel copied and said nothing, so an empty-looking label was the only feedback:
+ *      it says "Tersalin" for 2 s, and its label is never empty;
+ *   3. Export STEP downloaded a file and said nothing: a toast names the file;
+ *   4. #doneMark was `position:fixed` at the bottom-left of the window, over the controls on a narrow screen: it now
+ *      sits inside the viewport, absolute, so it stays with the model. */
+const sayLogText = (t) => {
+  const s = String(t == null ? '' : t).replace(/\s+/g, ' ').trim();
+  if (s.length <= 240) return s;
+  const cut = s.slice(0, 240), at = cut.lastIndexOf(' ');
+  return (at > 120 ? cut.slice(0, at) : cut).replace(/[,;:.\-–—]+$/, '') + '…';
+};
+/* the entry itself is cut at a word, not at 200 characters: every caller of logAction gets the same rule */
+{ logAction = function (action, result, detail) {
+    actionLog.push({ t: new Date().toISOString(), action, result, detail: sayLogText(detail).slice(0, 240) });
+    if (actionLog.length > 200) actionLog.splice(0, actionLog.length - 200);
+  }; }
+{ const ls = logSay; logSay = function (b) {
+    try { logAction('say', b.querySelector('.warnbox.bad') ? 'fail' : (b.querySelector('.warnbox') ? 'not_yet' : 'ok'),
+      sayLogText(b.textContent)); } catch (e) { return ls.apply(this, arguments); }
+    return undefined; }; }
+{ const cp = document.querySelector('#logCopy');
+  if (cp) {
+    const label = L('Copy', 'Salin'), done = L('Copied', 'Tersalin'), partly = L('Copied (select it if the browser asks)', 'Tersalin (pilih teksnya kalau browser meminta)');
+    cp.onclick = async () => {
+      const txt = actionLog.map((e) => e.t + ' ' + e.action + ' ' + e.result + ' ' + e.detail).join(String.fromCharCode(10));
+      let okCopy = false;
+      try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(txt); okCopy = true; } } catch (e) { okCopy = false; }
+      if (!okCopy) { const l = document.querySelector('#logList');
+        try { const r = document.createRange(); r.selectNodeContents(l); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } catch (e) { /* nothing else to try */ } }
+      cp.textContent = okCopy ? done : partly;                  /* never an empty label */
+      clearTimeout(cp.__back); cp.__back = setTimeout(() => { cp.textContent = label; }, 2000);
+    };
+  } }
+{ const ep = exportPart; exportPart = function (kind) {
+    const name = String((state.part && state.part.name) || 'part').replace(/[^\w.-]+/g, '_') + '.' + (kind === 'step' ? 'step' : 'stl');
+    const want = !!(state.part && partShape);
+    const r = ep.apply(this, arguments);
+    const word = kind === 'step' ? 'STEP' : 'STL';
+    if (want) { try { sayToast(L(word + ' downloaded: ' + name, word + ' terunduh: ' + name)); } catch (e) { /* the file is still there */ } }
+    return r; }; }
+{ const dm = document.querySelector('#doneMark'), vp = document.querySelector('#viewport');
+  if (dm && vp) { if (dm.parentElement !== vp) vp.append(dm);
+    dm.style.cssText = 'position:absolute;left:12px;bottom:12px;z-index:5;background:rgba(20,24,32,.85);color:#fff;padding:4px 10px;border-radius:6px;font-size:12px;pointer-events:none;max-width:calc(100% - 24px)'; } }
+
 window.__idris = { actionLog: () => actionLog.slice(), state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo,
   /* read-only: the design-flow bar, so a spec checks the stages the job really sent */
   proc: () => ({ kind: procState.kind, rule: procState.rule, open: procState.open,
