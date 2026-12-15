@@ -20146,6 +20146,10 @@ function execMotorMount(text) {
 }
 function executorBrief(text) {
   const t = String(text || '').trim(); if (!t) return null;
+  if (/\b(gear|gigi)\b/i.test(t) && !/gearbox/i.test(t) && !/gear_ratio|rasio/i.test(t)) {
+    execSet('needs_feature', L('needs_feature: the gear action is not in the executor yet; no empty design was made and no pass is claimed.', 'needs_feature: aksi gear belum ada di eksekutor; tidak ada desain kosong dan tidak ada klaim lulus.'));
+    return Promise.resolve();
+  }
   if (/dudukan\s+motor|motor\s+mount|mount(ing)?\s+motor/i.test(t)) { execMotorMount(t); return Promise.resolve(); }
   if (/braket|bracket/i.test(t)) { execBracket(); return Promise.resolve(); }
   if (/\b(shaft|poros)\b/i.test(t) && execInchPair(t)) { execShaft(t); return Promise.resolve(); }
