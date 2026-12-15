@@ -18,6 +18,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 FIXTURE = json.load(open(os.path.join(HERE, "fixtures", "design-job-events.json"), encoding="utf-8"))
 JOB = {"id": "feed-1", "started": time.time(), "served": 0, "build_at": None, "stopped": False}
+# P2 (14 Dec 2026): the card must stop on an end state the solver can really send. The mode is set with
+# GET /__mode?value=ai_unavailable (or failed) before a job is started, and the job then ends in that state with a
+# deliberately technical error text, so a spec can check that the page shows the human sentence and not that text.
+MODE = {"value": ""}
 
 
 class H(BaseHTTPRequestHandler):
@@ -78,11 +82,21 @@ class H(BaseHTTPRequestHandler):
                 batch = {"events": [], "next_after": max(b["next_after"] for b in FIXTURE["batches"])}
             return self._json(200, {"success": True, "job_id": JOB["id"], "events": batch["events"],
                                     "next_after": batch["next_after"], "status": "running"})
+        if u.path == "/__mode":
+            MODE["value"] = (parse_qs(u.query).get("value") or [""])[0]
+            return self._json(200, {"success": True, "mode": MODE["value"]})
         if u.path == f"/design/job/{JOB['id']}":
             JOB["served"] += 1
             elapsed = round(time.time() - JOB["started"], 1)
             result = json.loads(json.dumps(FIXTURE["result"]))
             body = {"success": True, "job_id": JOB["id"], "elapsed_s": elapsed}
+            if MODE["value"] == "ai_unavailable":
+                body.update({"status": "ai_unavailable", "error": "LLMError: provider returned HTTP 401: "
+                             "{\"type\":\"error\",\"error\":{\"type\":\"authentication_error\"}}"})
+                return self._json(200, body)
+            if MODE["value"] == "failed":
+                body.update({"status": "failed", "job_reason": "the kernel refused the fillet radius"})
+                return self._json(200, body)
             if JOB["stopped"]:
                 body.update({"status": "done", "stopped": True, "result": dict(result, stopped=True)})
                 return self._json(200, body)
