@@ -20114,8 +20114,6 @@ function executorBrief(text) {
   }
   return null;
 }
-  return null;
-}
 { const ca = chatAI; chatAI = async function (text) { if (EXECUTOR_MODE) { const r = executorBrief(text); if (r) return r; } return ca.apply(this, arguments); }; }
 if (EXECUTOR_MODE) setTimeout(renderExecPanel, 0);
 
