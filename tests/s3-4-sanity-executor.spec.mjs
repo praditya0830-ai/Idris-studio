@@ -19,6 +19,22 @@ async function open(url) {
 }
 
 const page = await open(URLX);
+/* The agent hand (data-idris-action / data-idris-field) builds the part; a brief keyword never builds one. */
+await page.evaluate(() => { const h = document.querySelector('#home'); if (h) h.hidden = true; document.body.classList.remove('at-home'); });
+await page.evaluate(() => { window.__idris.tools.startPart({ id: 's34plate', name: 'Plate', material: 'aluminium', features: [] }); });
+await page.waitForTimeout(500);
+await page.evaluate(() => { const b = [...document.querySelectorAll('#xrib .xr-tabs button')].find((x) => /Features|Fitur/i.test(x.textContent)); if (b) b.click(); });
+await page.waitForTimeout(300);
+await page.click('[data-idris-action="shape:box"]');
+await page.waitForSelector('[data-idris-field="L"]', { timeout: 30000 });
+await page.fill('[data-idris-field="L"]', '40');
+await page.fill('[data-idris-field="W"]', '60');
+await page.fill('[data-idris-field="H"]', '3');
+await page.click('[data-idris-action="form-ok"]');
+await page.waitForFunction(() => window.__idris.partInfo() && Math.abs(window.__idris.partInfo().size[0] - 40) < 0.01, null, { timeout: 180000 });
+const hand = await page.evaluate(() => ({ brief: window.__idris.exec.brief('bikin braket'), size: window.__idris.partInfo().size }));
+check('S3-4 agent hand builds the plate via data-idris-action', () => ok(Math.abs(hand.size[0] - 40) < 0.01, JSON.stringify(hand)));
+check('S3-4 brief keyword does not build a part', () => ok(hand.brief === null, JSON.stringify(hand)));
 await page.evaluate(() => window.__idris.chat('bikin bearing housing untuk bearing 6209, bore \u00d847 mm'));
 await page.waitForFunction(() => window.__idris.exec.state().status === 'conflict', null, { timeout: 15000 });
 const b34 = await page.evaluate(() => ({
