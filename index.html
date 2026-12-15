@@ -8812,7 +8812,16 @@ function meshToSTL(m) {
 const zUp = (m) => { const v = Float32Array.from(m.vertices); for (let i = 0; i < v.length; i += 3) { const y = v[i + 1]; v[i + 1] = v[i + 2]; v[i + 2] = -y; } return { vertices: v, triangles: m.triangles }; };
 let partShape = null;
 async function rebuildPart(fit) {
-  if (!state.part) return; partBusy = true; renderCad(); const seq = ++partSeq; const _t0 = performance.now(); setDoneWorking(0, (state.part.features || []).length || 1);
+  if (!state.part) return;
+  /* D4: deterministic pre-build sanity from the recipe + origins before the kernel is called. A conflict/fail blocks
+   * the kernel; warnings pass through and stay visible in Checks and the contract panel. */
+  const preRows = sanityPreRows(execState.briefText || '');
+  if (sanityHasBad(preRows)) {
+    lastSanityPost = []; setSanityRows(preRows);
+    if (EXECUTOR_MODE) execSet('conflict', L('conflict: sanity pre-build refused the feature values; the kernel was not run.', 'konflik: cek kewajaran pra-bangun menolak nilai fitur; kernel tidak dijalankan.'), []);
+    renderCad(); renderTree(); return;
+  }
+  partBusy = true; renderCad(); const seq = ++partSeq; const _t0 = performance.now(); setDoneWorking(0, (state.part.features || []).length || 1);
   /* S3-5 of 15 Dec 2026: a rebuild that throws must never be logged or toasted as done. The kernel's real
      exception is shown and logged, and the misleading "kernel could not load" message is gone. */
   let rebuildErr = null;
@@ -8838,6 +8847,13 @@ async function rebuildPart(fit) {
       : (out.surfs && out.surfs.length ? (() => { const R = out.R, area = out.surfs.reduce((a, x) => a + R.measureArea(x), 0), b = out.surfs[0].boundingBox.bounds, mat = pmatKey(state.part.material) ? [pmatName(state.part.material), pmatRho(state.part.material)] : [pmatName(state.part.material), null];
         /* a surface has an area, not a volume: reporting 0 cm3 and 0 g would be numbers that are not true */
         return { surface: true, area, size: [0, 1, 2].map((k) => b[1][k] - b[0][k]), vol: null, mass: null, rho: mat[1], mat, sheet: null }; })() : null);
+    /* D4: deterministic post-build sanity from the kernel's own measurements (bodies, volume, bounds, holes, gear). */
+    const postRows = sanityPostRows(out, execState.briefText || '');
+    lastSanityPost = postRows;
+    const postIds = new Set(postRows.map((r) => r.id));
+    const allRows = preRows.filter((r) => !postIds.has(r.id)).concat(postRows);
+    setSanityRows(allRows);
+    if (EXECUTOR_MODE && sanityHasBad(postRows)) execSet('conflict', L('conflict: sanity post-build refused the measured shape; the kernel measurement is kept as evidence.', 'konflik: cek kewajaran pasca-bangun menolak bentuk terukur; pengukuran kernel disimpan sebagai bukti.'), []);
   } catch (e) {
     rebuildErr = e;
     partInfo = null;
@@ -20123,12 +20139,139 @@ const sayLogText = (t) => {
 /* S2-1 / S2-4 / S2-3 (tahap 1): executor brief layer. A brief the executor can answer locally is handled here:
  * status, structured questions and answers are shown in #execPanel and written to the action log. An agent value
  * without a stated origin is assumed (the agent is not the user). No live call is made for these briefs. */
-const execState = { status: EXECUTOR_MODE ? 'idle' : null, text: EXECUTOR_MODE ? L('Executor ready.', 'Eksekutor siap.') : '', questions: [], answers: {}, sanity: [] };
-/* S3-4 of 15 Dec 2026: the same sanity rows in every door (executor, normal part, contract panel and Checks bar). */
-function sanityRow(id, check, state, measured, limit, reason, comparison, origin) {
-  return { id, kind: 'sanity', check, state, measured, limit, unit: 'mm', comparison: comparison || 'measured vs limit',
-    origin: origin || 'computed', repairable_by: state === 'conflict' ? 'engineer' : 'brain', reason: reason || null,
-    suggestion_hint: state === 'pass' ? null : (state === 'conflict' ? 'ask the engineer which given value is right; do not edit a given number' : 'add a check that can measure this item on the built shape') };
+const execState = { status: EXECUTOR_MODE ? 'idle' : null, text: EXECUTOR_MODE ? L('Executor ready.', 'Eksekutor siap.') : '', questions: [], answers: {}, briefText: '', sanity: [] };
+/* D4 of 15 Dec 2026: one shared sanity judge. Studio loads kernel/sanity.mjs (the same module and sha256 as
+ * cad_worker/sanity.mjs on the server); there is no hand-written regex judge of brief text here. Pre-build checks
+ * receive the feature recipe and the origins as contract items; post-build checks receive the kernel's measured
+ * solids, volume, bounds, holes and gear. Text-only brief judging belongs to the server (/v1/judge), not here. */
+let sanityMod = null, sanityHash = null, sanityCatalog = null, sanityLoadError = null;
+let lastSanityPost = [];
+function studioRecipe(p) {
+  const src = p || state.part, steps = [];
+  const feats = (src && Array.isArray(src.features)) ? src.features : [];
+  for (const ft of feats) {
+    if (!ft || ft.off) continue;
+    const q = ft.p || {}, id = String(ft.id || (ft.type + '_' + steps.length));
+    const at = [+q.x || 0, +q.y || 0];
+    if (ft.type === 'shape') {
+      const kind = q.kind || 'box';
+      if (kind === 'box') {
+        /* Studio centres a box on (x, y); the shared recipe reader takes `at` as the lower-left corner. */
+        steps.push({ id: id + ':s', type: 'sketch', satisfies: [id], p: { shape: 'rect', w: +q.L, h: +q.W, at: [at[0] - (+q.L) / 2, at[1] - (+q.W) / 2] } });
+        steps.push({ id: id + ':p', type: 'push', satisfies: [id], p: { depth: +q.H } });
+      } else if (kind === 'cyl' || kind === 'tube') {
+        steps.push({ id: id + ':s', type: 'sketch', satisfies: [id], p: { shape: 'circle', d: +q.D, at } });
+        steps.push({ id: id + ':p', type: 'push', satisfies: [id], p: { depth: +q.H } });
+      } else if (kind === 'sphere') {
+        steps.push({ id: id + ':s', type: 'sketch', satisfies: [id], p: { shape: 'circle', d: +q.D, at } });
+      }
+    } else if (ft.type === 'hole') {
+      let d = q.D;
+      if (q.type === 'tap') d = (typeof TAP !== 'undefined' && TAP[q.M]) ? TAP[q.M] : q.D;
+      else if (q.type === 'clear' && +q.Dcat > 0) d = +q.Dcat;
+      if (d != null && isFinite(+d)) steps.push({ id, type: 'hole', satisfies: [id],
+        p: { d: +d, at, thru: q.depthMode === 'thru', depth: +q.depth, bearing: q.bearing || q.seat || undefined, type: q.type } });
+    } else if (ft.type === 'gear') {
+      steps.push({ id, type: 'gear', satisfies: [id], p: { m: +q.m, z: +q.z, b: +q.b, bore: +q.bore, x: +q.x || 0, y: +q.y || 0 } });
+    } else if (ft.type === 'split') {
+      steps.push({ id, type: 'split', satisfies: [id], p: { plane: q.plane || 'XY', at: +q.at } });
+    } else if (ft.type === 'sketch') {
+      const prof = q.prof || 'rect', pos = [+q.u || 0, +q.v || 0];
+      if (prof === 'rect') steps.push({ id, type: 'sketch', satisfies: [id], p: { shape: 'rect', w: +q.W, h: +q.Hh, at: [pos[0] - (+q.W) / 2, pos[1] - (+q.Hh) / 2] } });
+      else if (prof === 'circle') steps.push({ id, type: 'sketch', satisfies: [id], p: { shape: 'circle', d: +q.D, at: pos } });
+    } else if (ft.type === 'push') {
+      const cut = (q.op || 'add') === 'cut';
+      steps.push({ id, type: cut ? 'cut' : 'push', satisfies: [id], p: cut ? { depth: Math.abs(+q.dist), from: 'top' } : { depth: +q.dist } });
+    } else {
+      steps.push({ id, type: ft.type, satisfies: [id], p: { ...q } });
+    }
+  }
+  return { steps };
+}
+function studioContract(p) {
+  const src = p || state.part, items = [];
+  for (const ft of (src && Array.isArray(src.features) ? src.features : [])) {
+    if (!ft || ft.off) continue;
+    const q = ft.p || {}, org = ft.origins || {}, base = String(ft.id || (ft.type + '_' + items.length));
+    for (const k of Object.keys(q)) {
+      if (['__origins', 'op', 'type', 'kind', 'depthMode', 'plane', 'at', 'prof'].includes(k)) continue;
+      let v = q[k];
+      if (typeof v !== 'number') { if (typeof v === 'string' && v.trim() !== '' && isFinite(+v)) v = +v; else continue; }
+      if (!isFinite(v)) continue;
+      const o = org[k], prov = (o && o.kind) ? o.kind : 'assumed';
+      items.push({ id: base + '.' + k, value: v, value_mm: v, provenance: prov, kind: 'dimension', label: prov === 'given' ? 'given' : prov });
+    }
+  }
+  return { items };
+}
+function sanityHasBad(rows) { return (rows || []).some((r) => r && (r.state === 'conflict' || r.state === 'fail')); }
+function sanityUnavailable(why) {
+  return [{ id: 'sanity:unavailable', kind: 'sanity', check: 'deterministic sanity', state: 'not_checked', measured: null, limit: null,
+    unit: '', comparison: 'sanity module ran', origin: 'computed', repairable_by: 'brain', reason: why,
+    suggestion_hint: 'add a check that can measure this item on the built shape', source: 'kernel/sanity.mjs' }];
+}
+function sanityPreRows(brief) {
+  if (!sanityMod) return sanityUnavailable('kernel/sanity.mjs is not loaded' + (sanityLoadError ? ': ' + sanityLoadError : ''));
+  try {
+    const rows = sanityMod.sanityPre(studioRecipe(), { brief: String(brief || ''), contract: studioContract(), catalog: sanityCatalog || undefined });
+    return Array.isArray(rows) ? rows : [];
+  } catch (e) { return sanityUnavailable('kernel/sanity.mjs pre-build failed: ' + kernelErrText(e).slice(0, 140)); }
+}
+function sanityPostRows(out, brief) {
+  if (!sanityMod) return sanityUnavailable('kernel/sanity.mjs is not loaded' + (sanityLoadError ? ': ' + sanityLoadError : ''));
+  const R = out && out.R, bodies = out ? [out.body, ...(out.bodies || [])].filter(Boolean) : [];
+  if (!R || !bodies.length) return [];
+  try {
+    const vols = bodies.map((b) => { try { return R.measureVolume(b); } catch (e) { return null; } });
+    const total = vols.reduce((a, v) => a + (typeof v === 'number' ? v : 0), 0);
+    const bl = bodies.map((b) => b.boundingBox.bounds);
+    const bounds = [[0, 1, 2].map((i) => Math.min(...bl.map((q) => q[0][i]))), [0, 1, 2].map((i) => Math.max(...bl.map((q) => q[1][i])))];
+    const cylinders = [];
+    try {
+      const OC3 = typeof R.getOC === 'function' ? R.getOC() : null;
+      if (OC3 && typeof mouldHoles === 'function') {
+        for (const b of bodies) for (const h of mouldHoles(R, OC3, b)) cylinders.push({ kind: 'hole', diameter: 2 * h.r, center: [h.x, h.y], axis: 'z' });
+      }
+    } catch (e) { /* no readable cylinders: the module reports hole_edge not_checked */ }
+    const gft = ((state.part && state.part.features) || []).find((f) => f && f.gear);
+    const gear = gft && gft.gear ? { tip_diameter: gft.gear.tip_diameter_mm } : null;
+    const measured = { solids: vols.map((v) => ({ volume: v })), volume: total, bounds, cylinders, gear };
+    const rows = sanityMod.sanityPost(measured, { brief: String(brief || ''), recipe: studioRecipe(), contract: studioContract(), catalog: sanityCatalog || undefined });
+    return Array.isArray(rows) ? rows : [];
+  } catch (e) { return sanityUnavailable('kernel/sanity.mjs post-build failed: ' + kernelErrText(e).slice(0, 140)); }
+}
+async function sha256Hex(text) {
+  try {
+    if (!(window.crypto && crypto.subtle)) return null;
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  } catch (e) { return null; }
+}
+async function loadSanity() {
+  try {
+    const modUrl = new URL('kernel/sanity.mjs', location.href).href;
+    const res = await fetch(modUrl, { cache: 'no-store' });
+    if (!res.ok) throw new Error('kernel/sanity.mjs HTTP ' + res.status);
+    const src = await res.text();
+    let hash = await sha256Hex(src);
+    if (!hash) { const hr = await fetch(new URL('kernel/sanity.sha256', location.href).href, { cache: 'no-store' }); if (hr.ok) hash = (await hr.text()).trim(); }
+    const mod = await import(modUrl);
+    if (typeof mod.sanityPre !== 'function' || typeof mod.sanityPost !== 'function') throw new Error('kernel/sanity.mjs does not export sanityPre/sanityPost');
+    let catalog = null;
+    try {
+      const cr = await fetch(new URL('kernel/bearings.json', location.href).href, { cache: 'no-store' });
+      if (cr.ok) {
+        const catText = await cr.text();
+        const hr = await fetch(new URL('kernel/bearings.sha256', location.href).href, { cache: 'no-store' });
+        const recorded = hr.ok ? (await hr.text()).trim() : '';
+        const got = await sha256Hex(catText);
+        if (recorded && got && got === recorded) catalog = JSON.parse(catText);
+      }
+    } catch (e) { catalog = null; }
+    sanityMod = mod; sanityHash = hash; sanityCatalog = catalog; sanityLoadError = null;
+  } catch (e) {
+    sanityMod = null; sanityHash = null; sanityCatalog = null; sanityLoadError = kernelErrText(e).slice(0, 180);
+  }
 }
 function sanityDot(st) { return st === 'pass' ? 'ok' : (st === 'conflict' || st === 'fail') ? 'bad' : 'warn'; }
 function sanityBlock(rows) {
@@ -20150,33 +20293,10 @@ function setSanityRows(rows) {
   execState.sanity = lastSanity;
   if (state.part) state.part.sanity = lastSanity;
   renderExecPanel();
-  if (state.part) { try { renderCad(); } catch (e) { /* early render */ } }
+  try { if (isCad()) renderCad(); } catch (e) { /* early render */ }
   const ck = document.querySelector('#cchecks');
   if (ck) { const old = ck.querySelector('#sanityChecks'); if (old) old.remove();
     if (lastSanity.length) ck.append(h('ul', { id: 'sanityChecks', 'data-panel': 'sanity' }, ...sanityCheckLis())); }
-}
-function sanityCheckText(t) {
-  const text = String(t || ''), out = [];
-  const bodyCue = /(dua|two|2)\s*(body|bodies|bagian|solid|komponen)|terpisah|separate\s+(body|bodies)|multi[- ]?body/i.test(text);
-  if (bodyCue) out.push(sanityRow('sanity:body_count', 'part is one body', 'conflict', 2, 1, 'the brief asks for more than one separate body; one part must be one body', 'number of bodies == 1', 'computed'));
-  else out.push(sanityRow('sanity:body_count', 'part is one body', 'not_checked', null, 1, 'the executor did not measure the body count', 'number of bodies == 1', 'computed'));
-  const bearing = /\b6209\b/.test(text) || /bearing\s*6209|bantalan\s*6209/i.test(text);
-  if (bearing) {
-    const bm = /(?:bore|lubang|seat|d)\s*(?:Ø|⌀)?\s*[=:]?\s*(\d+(?:[.,]\d+)?)/i.exec(text) || /(?:Ø|⌀)\s*(\d+(?:[.,]\d+)?)/.exec(text);
-    out.push(sanityRow('sanity:catalog_bearing', 'bearing 6209 in catalog', 'pass', 85, 85, null, 'bearing outer diameter from catalog', 'catalog:bearing 6209'));
-    if (bm) { const bore = Number(bm[1].replace(',', '.')), ok = Math.abs(bore - 85) <= 0.05;
-      out.push(sanityRow('sanity:bearing_bore', 'housing bore accepts bearing 6209', ok ? 'pass' : 'conflict', bore, 85,
-        ok ? null : 'housing bore does not match bearing 6209 outer diameter D from the catalog (d 45, D 85, B 19)',
-        'housing bore == bearing outer diameter D', 'catalog:bearing 6209')); }
-  }
-  const pair = /(\d+(?:[.,]\d+)?)\s*(?:mm)?\s*[x×]\s*(\d+(?:[.,]\d+)?)/i.exec(text);
-  const hm = /(?:Ø|⌀)\s*(\d+(?:[.,]\d+)?)/.exec(text);
-  if (pair && hm) { const a = Number(pair[1].replace(',', '.')), b = Number(pair[2].replace(',', '.')), d = Number(hm[1].replace(',', '.'));
-    const lim = Math.min(a, b), bad = d > lim;
-    out.push(sanityRow('sanity:feature_parent', 'feature fits inside parent', bad ? 'conflict' : 'pass', d, lim,
-      bad ? 'a hole is larger than or outside its parent body; the recipe cannot be built as asked' : null, 'feature size <= parent size', 'computed')); }
-  out.push(sanityRow('sanity:wall_positive', 'wall and cavity stay positive', 'not_checked', null, 0, 'the executor did not measure wall thickness', 'wall thickness > 0', 'computed'));
-  return out;
 }
 function renderExecPanel() {
   if (!EXECUTOR_MODE) return;
@@ -20209,26 +20329,29 @@ function execAnswer(k, value) {
 function execDefaultWhy() { return L('not in the brief; the executor filled it as an assumption', 'tidak ada di brief; eksekutor mengisinya sebagai asumsi'); }
 function executorBrief(text) {
   const t = String(text || '').trim(); if (!t) return null;
-  /* S3-4: the executor door judges the brief's numbers before building: a conflict is shown in the
-     Checks bar and contract panel and no happy build is claimed. No network or LLM call is made. */
-  const sr = sanityCheckText(t);
-  if (sr.some((r) => r.state === 'conflict' || r.state === 'fail')) {
-    setSanityRows(sr);
-    execSet('conflict', L('conflict: sanity check refused the brief as written; the given numbers are kept unchanged.', 'konflik: cek kewajaran menolak brief apa adanya; angka given tidak diubah.'), []);
+  execState.briefText = t;
+  /* D4: pre-build sanity through the shared module with the current recipe + origins; the brief is only context
+     for bearing/pocket, as on the server. No hand-written regex judge and no network/LLM call here. */
+  const sr = sanityPreRows(t);
+  const postRows = state.part ? lastSanityPost : [];
+  const allRows = sr.slice();
+  for (const r of postRows) if (!allRows.some((x) => x.id === r.id && x.state === r.state)) allRows.push(r);
+  if (sanityHasBad(allRows)) {
+    setSanityRows(allRows);
+    execSet('conflict', L('conflict: sanity check refused the values or measured shape; the given numbers are kept unchanged.', 'konflik: cek kewajaran menolak nilai atau bentuk terukur; angka given tidak diubah.'), []);
     renderCad();
     return Promise.resolve();
   }
+  if (allRows.length) setSanityRows(allRows);
   /* B3: guards only. Gear -> needs_feature; motor mount without a bolt pattern -> needs_input;
    * motor mount with a pattern falls through to the normal chat path. Never build a part from brief keywords. */
   if (/\b(gear|gigi)\b/i.test(t) && !/gearbox/i.test(t) && !/gear_ratio|rasio/i.test(t)) {
-    setSanityRows(sr);
     execSet('needs_feature', L('needs_feature: the gear action is not in the executor for a free-text brief yet (use Gear: module, teeth, face width, bore); no empty design was made and no pass is claimed.', 'needs_feature: aksi gear belum ada di eksekutor untuk brief bebas (pakai Gear: modul, gigi, lebar muka, bore); tidak ada desain kosong dan tidak ada klaim lulus.'));
     return Promise.resolve();
   }
   if (/dudukan\s+motor|motor\s+mount|mount(ing)?\s+motor/i.test(t)) {
     const hasPattern = /(pola baut|bolt pattern|pcd|nema\s*(17|23|34)|\bm\d+(?:\.\d+)?\b|\d+\s*[x×]\s*m\d)/i.test(t);
     if (!hasPattern) {
-      setSanityRows(sr);
       execSet('needs_input', L('needs_input: the motor bolt pattern is missing.', 'needs_input: pola baut motor belum disebut.'), [{
         k: 'bolt_pattern', question: L('What bolt pattern or motor type does the mount use?', 'Pola baut atau tipe motor apa yang dipakai dudukan ini?'),
         options: ['NEMA 17', 'NEMA 23', 'Sebutkan pola baut (mis. 4x M5, PCD 47.14)'],
@@ -20241,7 +20364,7 @@ function executorBrief(text) {
 { const ca = chatAI; chatAI = async function (text) { if (EXECUTOR_MODE) { const r = executorBrief(text); if (r) return r; } return ca.apply(this, arguments); }; }
 if (EXECUTOR_MODE) setTimeout(renderExecPanel, 0);
 
-window.__idris = { actionLog: () => actionLog.slice(), state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo, exec: { state: () => execState, answer: (k, v) => execAnswer(k, v), brief: (t) => executorBrief(t), originOf, dimFmt, sanity: () => lastSanity.slice(), setSanity: (rows) => setSanityRows(rows) },
+const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo, exec: { state: () => execState, answer: (k, v) => execAnswer(k, v), brief: (t) => executorBrief(t), originOf, dimFmt, sanity: () => lastSanity.slice(), setSanity: (rows) => setSanityRows(rows) },
   /* read-only: the design-flow bar, so a spec checks the stages the job really sent */
   proc: () => ({ kind: procState.kind, rule: procState.rule, open: procState.open,
     rows: procRows().map((r) => `${r.stage}:${r.state}`) }),
@@ -20260,6 +20383,15 @@ window.__idris = { actionLog: () => actionLog.slice(), state, parseText, viewer,
     state: () => state.assy2, select: (cid) => { assySel = cid; renderCad(); }, tool: (k) => { asmTool = k; renderCad(); },
     run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), dfmPart, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
+/* D4: expose the API only after kernel/sanity.mjs (and its hashed catalog) has loaded, so every spec and door sees
+ * the same shared judge from the first call. */
+loadSanity().then(() => {
+  __idrisApi.sanityHash = sanityHash;
+  __idrisApi.sanityModule = sanityMod ? 'kernel/sanity.mjs' : null;
+  __idrisApi.sanityLoaded = () => ({ module: sanityMod ? 'kernel/sanity.mjs' : null, hash: sanityHash,
+    catalog: !!(sanityCatalog && sanityCatalog.bearings), error: sanityLoadError });
+  window.__idris = __idrisApi;
+});
 
 /* ---- Bagian 3, PR 5: the work loop panel (inside the app's own scope) ---- */
 {

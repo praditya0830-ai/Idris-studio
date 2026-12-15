@@ -1,6 +1,7 @@
-# The 14 Dec 2026 honest-UI specs (Tim solver: P1-P6). One job runs every tests/p-honest-*.spec.mjs that exists in
-# the branch, so a new spec is picked up by adding the file and no other PR has to edit this workflow. A spec that
-# fails fails the job: these specs exist to stop a false pass, so they are a gate, not a report.
+# The honest-UI gate (Tim solver: P1-P6, plus D6 of 15 Dec 2026: the new S2/S3 specs). One job runs every
+# tests/p-honest-*.spec.mjs that exists in the branch, plus the listed S2/S3 specs and sanity-copy.mjs when they
+# exist in the branch (so older stack branches without a later spec still run what they have). A spec that fails
+# fails the job: these specs exist to stop a false pass, so they are a blocking gate, not a report-only job.
 #
 # Two servers, as in studio-tests.yml: the Studio with its kernel/ files on 3000, and the feed mock
 # (tests/feed-mock-server.py) on 3001, which replays tests/fixtures/design-job-events.json and can be told to end a
@@ -53,14 +54,21 @@ jobs:
           curl -fsS http://127.0.0.1:3000/index.html >/dev/null
           echo "both servers answer"
 
-      - name: Every honest-UI spec in this branch
+      - name: Every honest-UI spec in this branch (blocking gate)
         # pipefail matters: without it `node … | tee` returns tee's status, so a failing spec reported success. A judge
         # that cannot fail is a false pass, which is the whole point of these specs.
         run: |
           set -euo pipefail
           shopt -s nullglob
           files=(tests/p-honest-*.spec.mjs)
-          if [ ${#files[@]} -eq 0 ]; then echo "no tests/p-honest-*.spec.mjs in this branch"; exit 0; fi
+          # D6: the new S2/S3 specs and the shared-module copy check are part of the same blocking gate. The list is
+          # checked for existence so a branch in the stack that predates one spec still gates on the ones it has.
+          for name in b1-verdict-display s2-1-origin-units-executor s2-4-needs-input s2-3-gear-stage1 s2-3-gear-stage2 s3-4-sanity-executor s3-5-honest-rebuild; do
+            f="tests/${name}.spec.mjs"
+            if [ -f "$f" ]; then files+=("$f"); fi
+          done
+          if [ -f tests/sanity-copy.mjs ]; then files+=(tests/sanity-copy.mjs); fi
+          if [ ${#files[@]} -eq 0 ]; then echo "no honest-UI specs in this branch"; exit 0; fi
           for f in "${files[@]}"; do
             echo "=== $f"
             node "$f" 2>&1 | tee "/tmp/$(basename "$f" .mjs).log"
