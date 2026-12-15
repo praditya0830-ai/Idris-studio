@@ -5938,17 +5938,39 @@ function cadTabGo(t, btn) {
   if (t === 'design') cadTab = 'design';
   renderCad();
 }
+/* P13 of 14 Dec 2026: a menu opened near the bottom of the window was cut off there. Every export menu is moved back
+ * inside the viewport after it is drawn, and an item that is not available stays visible with its reason. */
+function placeMenuInView(m) {
+  if (!m || !m.getBoundingClientRect) return m;
+  const r = m.getBoundingClientRect(), vw = window.innerWidth, vh = window.innerHeight, pad = 8;
+  let left = parseFloat(m.style.left || '0') || 0, top = parseFloat(m.style.top || '0') || 0;
+  if (r.right > vw - pad) left = Math.max(pad, left - (r.right - (vw - pad)));
+  if (r.bottom > vh - pad) top = Math.max(pad, top - (r.bottom - (vh - pad)));
+  m.style.left = left + 'px'; m.style.top = top + 'px';
+  m.style.maxHeight = Math.max(120, vh - top - pad) + 'px';
+  if (r.height > vh - top - pad) m.style.overflowY = 'auto';
+  return m;
+}
+const notAvailableWhy = (src) => {
+  if (src === '#cStl') return L('no mesh yet: build the part first', 'belum ada mesh: bangun part dulu');
+  if (src === '#cRep') return L('no report yet: build the part first', 'belum ada laporan: bangun part dulu');
+  return L('not available yet', 'belum tersedia');
+};
+try { window.__toggleCadExport = (b) => toggleCadExport(b); } catch (e) { /* no window */ }
 function toggleCadExport(btn) {
   const old = $('#cadExp'); if (old) { old.remove(); return; }
   const r = btn.getBoundingClientRect(), ar = document.querySelector('.app').getBoundingClientRect();
-  const item = (t, sub, src, fn) => h('button', { role: 'menuitem', disabled: src ? $(src).disabled : false, onclick: () => { $('#cadExp').remove(); fn ? fn() : $(src).click(); } }, t, h('span', null, sub));
+  const item = (t, sub, src, fn) => { const off = src ? $(src).disabled : false;
+    return h('button', { role: 'menuitem', disabled: off, title: off ? notAvailableWhy(src) : null,
+      onclick: () => { const m0 = $('#cadExp'); if (m0) m0.remove(); if (off) return; fn ? fn() : $(src).click(); } },
+      t, h('span', null, sub), off ? h('span', { class: 'na-why', style: 'display:block;font-size:11px;opacity:.85' }, notAvailableWhy(src)) : null); };
   const asmOk = !!(state.asm && state.asm.resp && (state.asm.resp.bom || state.asm.resp.drawings));
   const m = h('div', { class: 'cexp', id: 'cadExp', role: 'menu', style: `left:${Math.max(8, r.left - ar.left)}px;top:${r.bottom - ar.top + 6}px` },
     item(L('Shop files', 'File bengkel'), L('STEP, BOM and drawings from the engine', 'STEP, BOM, dan gambar kerja dari engine'), null, asmOk ? showShopFiles : null),
     item('STL', L('Mesh of the open variant', 'Mesh varian yang terbuka'), '#cStl'),
     item(L('Report', 'Laporan'), L('Printable summary with every number and its source', 'Ringkasan cetak dengan semua angka dan sumbernya'), '#cRep'));
   if (!asmOk) m.firstChild.disabled = true;
-  document.querySelector('.app').append(m); const f0 = m.querySelector('button:not(:disabled)'); if (f0) f0.focus();
+  document.querySelector('.app').append(placeMenuInView(m)); const f0 = m.querySelector('button:not(:disabled)'); if (f0) f0.focus();
 }
 $('#laySeg').querySelectorAll('button').forEach((b) => { b.onclick = () => setLayout(b.dataset.lay); });
 document.querySelectorAll('#cadTabs button').forEach((b) => { b.onclick = () => cadTabGo(b.dataset.ctab, b); });
@@ -10777,7 +10799,7 @@ async function exportPart(kind) {
       const m = h('div', { class: 'cwsmenu', id: 'cpexp', role: 'menu', style: `left:${r.left - ar.left}px;top:${r.bottom - ar.top + 4}px` },
         h('button', { class: 'cws-it', role: 'menuitem', onclick: () => { m.remove(); exportPart('step'); } }, h('b', null, 'STEP'), h('span', { class: 'tg' }, L('exact B-rep, opens in any CAD', 'B-rep eksak, bisa dibuka di CAD apa pun'))),
         h('button', { class: 'cws-it', role: 'menuitem', onclick: () => { m.remove(); exportPart('stl'); } }, h('b', null, 'STL'), h('span', { class: 'tg' }, L('mesh for 3D printing', 'mesh untuk cetak 3D'))));
-      document.querySelector('.app').append(m); setTimeout(() => document.addEventListener('click', (e) => { if (!m.contains(e.target)) m.remove(); }, { once: true }), 0); return; }
+      document.querySelector('.app').append(placeMenuInView(m)); setTimeout(() => document.addEventListener('click', (e) => { if (!m.contains(e.target)) m.remove(); }, { once: true }), 0); return; }
     cadTab = t; partArm = null; partSel = t === 'check' ? 'measure' : null; renderCad(); };
   const rs = recordStudy; recordStudy = function () { if (state.part) { savePart(); state.part = null; partShape = null; partInfo = null; } return rs.apply(this, arguments); };
   const ra = resetAll; resetAll = function () { if (state.part) { savePart(); state.part = null; partShape = null; partInfo = null; partSel = null; partArm = null; } return ra.apply(this, arguments); }; }
