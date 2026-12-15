@@ -18,10 +18,21 @@ await page.waitForFunction(() => !!window.__idris, null, { timeout: 60000 });
 const home = page.getByRole('button', { name: 'Open the workspace' });
 if (await home.count()) { await home.first().click(); await page.waitForTimeout(700); }
 
-/* Build a bracket, then add an oversized through hole (the brief 27/33 geometry failure class). */
-await page.evaluate(() => window.__idris.chat('bikin braket'));
-await page.waitForFunction(() => window.__idris.exec.state().status === 'built_assumed', null, { timeout: 20000 });
-await page.waitForSelector('#featureSources', { timeout: 120000 });
+/* Build a plate through the agent hand (data-idris-action / data-idris-field), not a brief template. */
+await page.evaluate(() => { window.__idris.tools.startPart({ id: 's35plate', name: 'Plate', material: 'aluminium', features: [] }); });
+await page.waitForTimeout(500);
+await page.evaluate(() => { const b = [...document.querySelectorAll('#xrib .xr-tabs button')].find((x) => /Features|Fitur/i.test(x.textContent)); if (b) b.click(); });
+await page.waitForTimeout(300);
+if (await page.locator('[data-idris-action="shape:box"]').count()) await page.click('[data-idris-action="shape:box"]');
+else await page.evaluate(() => { window.__idris.tools.partTool('shape', { kind: 'box' }); });
+await page.waitForSelector('[data-idris-field="L"]', { timeout: 30000 });
+await page.fill('[data-idris-field="L"]', '40');
+await page.fill('[data-idris-field="W"]', '60');
+await page.fill('[data-idris-field="H"]', '3');
+await page.click('[data-idris-action="form-ok"]');
+await page.waitForFunction(() => window.__idris.partInfo() && Math.abs(window.__idris.partInfo().size[0] - 40) < 0.01, null, { timeout: 180000 });
+await page.waitForSelector('#featureSources', { timeout: 30000 });
+await page.waitForTimeout(400);
 await page.evaluate(() => {
   const p = window.__idris.state.part;
   p.features.push({ id: 'badh', type: 'hole', p: { type: 'simple', D: 2000, depthMode: 'thru', x: 0, y: 0 },
