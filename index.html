@@ -11180,7 +11180,7 @@ function ribAct(a, name) {
   if (a === 'measure') return !state.part && state.variants.length ? cadTabGo('check') : partTool('measure');
   /* S12 B11: a part routes to the S4 calculator, a gearbox to its own solver check. */
   if (a === 'bearingAny') { if (state.part) return bearingPanel(); const g = gbRunner('gbCheck'); return g ? g() : bearingPanel(); }
-  if (a === 'expStep' || a === 'expStl') { if (partShape) return exportPart(a === 'expStep' ? 'step' : 'stl'); return say(para(L('Build a part first, then export it.', 'Bangun part dulu, lalu ekspor.'), 'm')); }
+  if (a === 'expStep' || a === 'expStl') { if (state.assy2) return assyExport(a === 'expStep' ? 'step' : 'stl'); if (partShape) return exportPart(a === 'expStep' ? 'step' : 'stl'); return say(para(L('Build a part first, then export it.', 'Bangun part dulu, lalu ekspor.'), 'm')); }
   if (a === 'rename') { if (state.part) return renamePart(); return say(para(L('Open a part first.', 'Buka part dulu.'), 'm')); }
   if (a === 'sheetMetalBend' || a === 'sheetMetalFlat') return sheetMetalEdit(a === 'sheetMetalFlat' ? 'flat' : 'bend');
   if (a === 'buckling') { if (!state.part) return say(para(L('Open a part first.', 'Buka part dulu.'), 'm')); return bucklingTool(); }
@@ -20037,9 +20037,7 @@ function assyMass() {
 { const ep = exportPart; exportPart = function (kind) { if (state.assy2) return assyExport(kind === 'step' ? 'step' : 'stl'); return ep.apply(this, arguments); };
   const ea = exportAP242; exportAP242 = function (assembly) { if (state.assy2) return assyAP242(); return ea.apply(this, arguments); };
   const rf = ribAct; ribAct = function (act) {
-    if (state.assy2) {
-      /* E8: Manage -> Export STEP/STL always exports the open assembly, even on a fresh page with no part shape */
-      if (act === 'expStep' || act === 'expStl') return assyExport(act === 'expStep' ? 'step' : 'stl');
+    if (state.assy2 && !state.part) {
       if (act === 'mass') return assyMass();
       if (act === 'sectionAny' || act === 'dwgSection') return say(h('div', { class: 'warnbox' }, L('Section View cuts one part, not an assembly yet. Open the part from the Library (or Close assembly) to cut it; for the assembly use Interference Detection or Exploded View.', 'Section View memotong satu part, belum assembly. Buka part-nya dari Library (atau Tutup assembly) untuk memotongnya; untuk assembly pakai Interference Detection atau Exploded View.')));
       if (act === 'expPdf' || act === 'drawingAny' || act === 'drawing') return say(h('div', { class: 'warnbox' }, L('Drawings (A3 sheet, PDF / DXF) are made for one part, not an assembly yet. Open the part from the Library to draw it; the assembly exports as STEP or STL (Manage).', 'Gambar kerja (lembar A3, PDF / DXF) dibuat untuk satu part, belum assembly. Buka part-nya dari Library untuk digambar; assembly bisa diekspor sebagai STEP atau STL (Manage).')));
