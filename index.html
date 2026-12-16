@@ -2320,7 +2320,9 @@ const panelPrefs = (() => { try { return JSON.parse(localStorage.getItem(PANELS_
 const savePanels = () => { try { localStorage.setItem(PANELS_KEY, JSON.stringify(panelPrefs)); } catch (e) { /* in-memory only */ } };
 const wideTree = () => !matchMedia('(max-width:700px)').matches;
 const resizeSoon = () => setTimeout(() => { if (typeof viewer !== 'undefined') viewer.resize(); }, 220);
-/* G3 executor mode (display only): ?mode=executor keeps the AI panel and Work loop popup from opening themselves. */ const EXECUTOR_MODE = qs.get('mode') === 'executor'; if (EXECUTOR_MODE) document.body.classList.add('executor'); function setChat(on, user) {
+/* G3 executor mode (display only): ?mode=executor keeps the AI panel and Work loop popup from opening themselves. */ const EXECUTOR_MODE = qs.get('mode') === 'executor'; if (EXECUTOR_MODE) document.body.classList.add('executor');
+/* S3-4 (15 Dec 2026): sanity rows shown in Checks and the contract panel (initialized before first render). */
+let lastSanity = []; function setChat(on, user) {
   if (EXECUTOR_MODE && on && !user) return;   /* G3: in executor mode only a click that asks for the chat opens it */
   if (!narrow()) { document.body.classList.toggle('hide-chat', !on); panelPrefs.chat = !!on; savePanels(); $('#cAi').classList.toggle('on', on); if (on) $('#edgeChat').classList.remove('unread'); resizeSoon(); return; }
   document.body.classList.toggle('chat-open', on); $('#cAi').classList.toggle('on', on); if (on && !wideTree()) setTree(false);   // only the phone tree is a flyout
@@ -5836,7 +5838,7 @@ function renderCad() {
   const ck = $('#cchecks'); ck.innerHTML = '';
   let st = null; if (v) { try { st = plainStatus(v); } catch (e) { st = null; } }
   ck.append(h('b', null, L('Checks', 'Cek')), st ? h('ul', null, st.map(([c, t, d]) => h('li', { title: d }, h('span', { class: 'cdot ' + c, 'aria-hidden': 'true' }), h('b', null, t), h('span', null, String(d)))))
-    : h('span', { class: 'u', style: 'margin-left:0;font-family:var(--sans)' }, L('Open a variant to see its checks.', 'Buka sebuah varian untuk melihat hasil ceknya.')), h('span', { class: 'u' }, 'mm · kg · s'));
+    : h('span', { class: 'u', style: 'margin-left:0;font-family:var(--sans)' }, L('Open a variant to see its checks.', 'Buka sebuah varian untuk melihat hasil ceknya.')), ...sanityCheckLis(), h('span', { class: 'u' }, 'mm · kg · s'));
   const hist = renderHistory(); if (hist) ck.prepend(hist);
   requestAnimationFrame(() => { $('#viewport').style.setProperty('--ckH', ck.offsetHeight + 'px'); });
   /* left: variants, feature tree note, material + mass */
@@ -5847,6 +5849,7 @@ function renderCad() {
   lf.append(h('div', { class: 'lphdrow' }, h('span', null, L('Feature tree', 'Pohon fitur')), h('small', null, v ? v.name : '')));
   lf.append(h('div', { class: 'cpend', style: 'padding:0 12px 4px' }, L('Feature steps (Sketch → Extrude → Hole → Fillet) appear here once the solver sends the feature tree. Today a design is built from its parameters: change them on the right or ask IDRIS.',
     'Langkah fitur (Sketch → Extrude → Hole → Fillet) muncul di sini setelah solver mengirim pohon fitur. Untuk sekarang desain dibangun dari parameternya: ubah di kanan atau minta IDRIS.')));
+  const sbv = sanityBlock(lastSanity || []); if (sbv) lf.append(sbv);
   if (v) { const r = (state.data && state.data.requirements) || {}, hm = (v.materials && v.materials.housing) || r.housing_material, gm = (v.materials && v.materials.gear) || r.gear_material;
     lf.append(h('div', { class: 'cmat', style: 'margin:0 12px' }, h('span', null, L('Material', 'Material')), h('b', null, [hm && `${L('Housing', 'Housing')} ${hm}`, gm && `${L('Gears', 'Gear')} ${gm}`].filter(Boolean).join(' · ') || '—'),
       v.mass_kg && isFinite(v.mass_kg.total) ? h('span', null, L(`Total mass ${f(v.mass_kg.total, 2)} kg`, `Massa total ${f(v.mass_kg.total, 2)} kg`)) : null)); }
@@ -8868,7 +8871,22 @@ function meshToSTL(m) {
 const zUp = (m) => { const v = Float32Array.from(m.vertices); for (let i = 0; i < v.length; i += 3) { const y = v[i + 1]; v[i + 1] = v[i + 2]; v[i + 2] = -y; } return { vertices: v, triangles: m.triangles }; };
 let partShape = null;
 async function rebuildPart(fit) {
-  if (!state.part) return; partBusy = true; renderCad(); const seq = ++partSeq; const _t0 = performance.now(); setDoneWorking(0, (state.part.features || []).length || 1);
+  if (!state.part) return;
+  /* D4: deterministic pre-build sanity from the recipe + origins before the kernel is called. A conflict/fail blocks
+   * the kernel; warnings pass through and stay visible in Checks and the contract panel. */
+  const preRows = sanityPreRows(execState.briefText || '');
+  if (sanityHasBad(preRows)) {
+    lastSanityPost = []; setSanityRows(preRows);
+    const bad = preRows.filter((r) => r.state === 'conflict' || r.state === 'fail');
+    const reason = bad.map((r) => `${r.check || r.id}${r.reason ? ': ' + r.reason : ''}`).join('; ').slice(0, 140) || 'pre-build sanity';
+    const pname = state.part ? state.part.name : 'Part';
+    logAction('rebuild', 'fail', `${pname} · sanity pre-build: ${reason} (kernel not run)`);
+    const dm = document.querySelector('#doneMark');
+    if (dm) dm.textContent = L('Rebuild failed', 'Rebuild gagal') + ' · ' + pname + ' · ' + reason.slice(0, 100);
+    if (EXECUTOR_MODE) execSet('conflict', L('conflict: sanity pre-build refused the feature values; the kernel was not run.', 'konflik: cek kewajaran pra-bangun menolak nilai fitur; kernel tidak dijalankan.'), []);
+    renderCad(); renderTree(); return;
+  }
+  partBusy = true; renderCad(); const seq = ++partSeq; const _t0 = performance.now(); setDoneWorking(0, (state.part.features || []).length || 1);
   try {
     const out = await buildPart(); if (seq !== partSeq || !state.part) return;
     partShape = out.body; const parts = [];
@@ -8891,6 +8909,13 @@ async function rebuildPart(fit) {
       : (out.surfs && out.surfs.length ? (() => { const R = out.R, area = out.surfs.reduce((a, x) => a + R.measureArea(x), 0), b = out.surfs[0].boundingBox.bounds, mat = pmatKey(state.part.material) ? [pmatName(state.part.material), pmatRho(state.part.material)] : [pmatName(state.part.material), null];
         /* a surface has an area, not a volume: reporting 0 cm3 and 0 g would be numbers that are not true */
         return { surface: true, area, size: [0, 1, 2].map((k) => b[1][k] - b[0][k]), vol: null, mass: null, rho: mat[1], mat, sheet: null }; })() : null);
+    /* D4: deterministic post-build sanity from the kernel's own measurements (bodies, volume, bounds, holes, gear). */
+    const postRows = sanityPostRows(out, execState.briefText || '');
+    lastSanityPost = postRows;
+    const postIds = new Set(postRows.map((r) => r.id));
+    const allRows = preRows.filter((r) => !postIds.has(r.id)).concat(postRows);
+    setSanityRows(allRows);
+    if (EXECUTOR_MODE && sanityHasBad(postRows)) execSet('conflict', L('conflict: sanity post-build refused the measured shape; the kernel measurement is kept as evidence.', 'konflik: cek kewajaran pasca-bangun menolak bentuk terukur; pengukuran kernel disimpan sebagai bukti.'), []);
   } catch (e) {
     partInfo = null; say(h('div', { class: 'warnbox bad' }, h('b', null, L('The CAD kernel could not load', 'Kernel CAD tidak bisa dimuat')),
       para(L(`The part tools need the kernel files in a kernel/ (or Kernel/) folder next to index.html (${kernelErrText(e).slice(0, 120)}).`, `Alat part butuh file kernel di folder kernel/ (atau Kernel/) di samping index.html (${kernelErrText(e).slice(0, 120)}).`))));
@@ -10851,7 +10876,7 @@ function renderPartCad() {
         h('span', null, L('run Part Stress again', 'jalankan Part Stress lagi')));
       return h('li', null, h('span', { class: 'cdot warn', 'aria-hidden': 'true' }), h('b', null, L('Strength', 'Kekuatan')), h('span', null, L('not checked: run Simulation · FEA → Part Stress', 'belum dicek: jalankan Simulation · FEA → Part Stress')));
     })()),
-    h('span', { class: 'u' }, 'mm · g'));
+    ...sanityCheckLis(), h('span', { class: 'u' }, 'mm · g'));
   requestAnimationFrame(() => { $('#viewport').style.setProperty('--ckH', ck.offsetHeight + 'px'); });
   /* left: one column — design title, feature tree, then Properties of the selected step/part */
   const lf = $('#cadLeft'); lf.innerHTML = '';
@@ -11804,7 +11829,7 @@ function genFromAI(cad) {
   const params = (Array.isArray(cad.params) ? cad.params : []).filter((q) => q && /^[A-Za-z_]\w*$/.test(q.k || '') && isFinite(+q.value)).map((q) => ({
     k: q.k, en: String(q.label || q.k), id: String(q.label_id || q.label || q.k), unit: String(q.unit || ''), min: q.min != null ? +q.min : undefined, max: q.max != null ? +q.max : undefined,
     v: +q.value, src: (!EXECUTOR_MODE && q.source === 'user') ? 'user' : 'default', wall: !!q.wall,
-    why: EXECUTOR_MODE ? L('value from the agent without a stated origin; the agent is not the user', 'nilai dari agen tanpa asal yang dinyatakan; agen bukan pengguna') : null }));
+    why: EXECUTOR_MODE ? L('value from the agent without a stated origin; the agent is not the engineer', 'nilai dari agen tanpa asal yang dinyatakan; agen bukan engineer') : null }));
   if (Array.isArray(cad.missing) && cad.missing.length) { genPending = { ai: true, title: cad.title || 'part', missing: cad.missing };
     if (genAnswered) return;
     return say(para(L(`To build “${cad.title || 'it'}” I still need: ${cad.missing.map((m) => m.question || m.label || m.k || m).join('; ')}. I don't guess sizes.`, `Untuk membangun “${cad.title || 'part ini'}” aku masih butuh: ${cad.missing.map((m) => m.question || m.label || m.k || m).join('; ')}. Aku tidak menebak ukuran.`))); }
@@ -15698,7 +15723,10 @@ try { window.__setDesignJob = (j) => { designJob = j; }; } catch (e) { /* no win
 function sourcesCard(p) {
   const tree = p && p.tree && typeof p.tree === 'object' ? p.tree : null;
   const frows = featureSourcesRows(p || {});
-  if (!tree && !frows.length) return null;
+  /* S3-4 (15 Dec 2026): sanity rows are shown in the same sources/contract panel, in executor and normal mode. */
+  const srows = (lastSanity && lastSanity.length) ? lastSanity : ((state.part && state.part.sanity) || []);
+  const sblock = sanityBlock(srows);
+  if (!tree && !frows.length && !sblock) return null;
   const box = h('div', { class: 'tree-src', id: tree ? 'treeSources' : 'featureSources', 'data-panel': 'sizes-and-sources' },
     h('div', { class: 'lphdrow' }, h('span', null, L('Sizes and their sources', 'Ukuran dan sumbernya')),
       h('small', null, tree ? String(tree.read_by || 'IDRIS feature recipe') : 'executor')));
@@ -15739,6 +15767,7 @@ function sourcesCard(p) {
     box.append(h('table', { class: 'grid tree-num', id: 'featureOriginRows' },
       h('tr', null, ...[L('Size', 'Ukuran'), L('Value', 'Nilai'), L('Source', 'Sumber')].map((t) => h('th', null, t))), ...frows));
   }
+  if (sblock) box.append(sblock);
   return box;
 }
 function treeFailedCard(p, bad) {
@@ -20233,7 +20262,165 @@ const sayLogText = (t) => {
 /* S2-1 / S2-4 / S2-3 (tahap 1): executor brief layer. A brief the executor can answer locally is handled here:
  * status, structured questions and answers are shown in #execPanel and written to the action log. An agent value
  * without a stated origin is assumed (the agent is not the user). No live call is made for these briefs. */
-const execState = { status: EXECUTOR_MODE ? 'idle' : null, text: EXECUTOR_MODE ? L('Executor ready.', 'Eksekutor siap.') : '', questions: [], answers: {} };
+const execState = { status: EXECUTOR_MODE ? 'idle' : null, text: EXECUTOR_MODE ? L('Executor ready.', 'Eksekutor siap.') : '', questions: [], answers: {}, briefText: '', sanity: [] };
+/* D4 of 15 Dec 2026: one shared sanity judge. Studio loads kernel/sanity.mjs (the same module and sha256 as
+ * cad_worker/sanity.mjs on the server); there is no hand-written regex judge of brief text here. Pre-build checks
+ * receive the feature recipe and the origins as contract items; post-build checks receive the kernel's measured
+ * solids, volume, bounds, holes and gear. Text-only brief judging belongs to the server (/v1/judge), not here. */
+let sanityMod = null, sanityHash = null, sanityCatalog = null, sanityLoadError = null;
+let lastSanityPost = [];
+function studioRecipe(p) {
+  const src = p || state.part, steps = [];
+  const feats = (src && Array.isArray(src.features)) ? src.features : [];
+  for (const ft of feats) {
+    if (!ft || ft.off) continue;
+    const q = ft.p || {}, id = String(ft.id || (ft.type + '_' + steps.length));
+    const at = [+q.x || 0, +q.y || 0];
+    if (ft.type === 'shape') {
+      const kind = q.kind || 'box';
+      if (kind === 'box') {
+        /* Studio centres a box on (x, y); the shared recipe reader takes `at` as the lower-left corner. */
+        steps.push({ id: id + ':s', type: 'sketch', satisfies: [id], p: { shape: 'rect', w: +q.L, h: +q.W, at: [at[0] - (+q.L) / 2, at[1] - (+q.W) / 2] } });
+        steps.push({ id: id + ':p', type: 'push', satisfies: [id], p: { depth: +q.H } });
+      } else if (kind === 'cyl' || kind === 'tube') {
+        steps.push({ id: id + ':s', type: 'sketch', satisfies: [id], p: { shape: 'circle', d: +q.D, at } });
+        steps.push({ id: id + ':p', type: 'push', satisfies: [id], p: { depth: +q.H } });
+      } else if (kind === 'sphere') {
+        steps.push({ id: id + ':s', type: 'sketch', satisfies: [id], p: { shape: 'circle', d: +q.D, at } });
+      }
+    } else if (ft.type === 'hole') {
+      let d = q.D;
+      if (q.type === 'tap') d = (typeof TAP !== 'undefined' && TAP[q.M]) ? TAP[q.M] : q.D;
+      else if (q.type === 'clear' && +q.Dcat > 0) d = +q.Dcat;
+      if (d != null && isFinite(+d)) steps.push({ id, type: 'hole', satisfies: [id],
+        p: { d: +d, at, thru: q.depthMode === 'thru', depth: +q.depth, bearing: q.bearing || q.seat || undefined, type: q.type } });
+    } else if (ft.type === 'gear') {
+      steps.push({ id, type: 'gear', satisfies: [id], p: { m: +q.m, z: +q.z, b: +q.b, bore: +q.bore, x: +q.x || 0, y: +q.y || 0 } });
+    } else if (ft.type === 'split') {
+      steps.push({ id, type: 'split', satisfies: [id], p: { plane: q.plane || 'XY', at: +q.at } });
+    } else if (ft.type === 'sketch') {
+      const prof = q.prof || 'rect', pos = [+q.u || 0, +q.v || 0];
+      if (prof === 'rect') steps.push({ id, type: 'sketch', satisfies: [id], p: { shape: 'rect', w: +q.W, h: +q.Hh, at: [pos[0] - (+q.W) / 2, pos[1] - (+q.Hh) / 2] } });
+      else if (prof === 'circle') steps.push({ id, type: 'sketch', satisfies: [id], p: { shape: 'circle', d: +q.D, at: pos } });
+    } else if (ft.type === 'push') {
+      const cut = (q.op || 'add') === 'cut';
+      steps.push({ id, type: cut ? 'cut' : 'push', satisfies: [id], p: cut ? { depth: Math.abs(+q.dist), from: 'top' } : { depth: +q.dist } });
+    } else {
+      steps.push({ id, type: ft.type, satisfies: [id], p: { ...q } });
+    }
+  }
+  return { steps };
+}
+function studioContract(p) {
+  const src = p || state.part, items = [];
+  for (const ft of (src && Array.isArray(src.features) ? src.features : [])) {
+    if (!ft || ft.off) continue;
+    const q = ft.p || {}, org = ft.origins || {}, base = String(ft.id || (ft.type + '_' + items.length));
+    for (const k of Object.keys(q)) {
+      if (['__origins', 'op', 'type', 'kind', 'depthMode', 'plane', 'at', 'prof'].includes(k)) continue;
+      let v = q[k];
+      if (typeof v !== 'number') { if (typeof v === 'string' && v.trim() !== '' && isFinite(+v)) v = +v; else continue; }
+      if (!isFinite(v)) continue;
+      const o = org[k], prov = (o && o.kind) ? o.kind : 'assumed';
+      items.push({ id: base + '.' + k, value: v, value_mm: v, provenance: prov, kind: 'dimension', label: prov === 'given' ? 'given' : prov });
+    }
+  }
+  return { items };
+}
+function sanityHasBad(rows) { return (rows || []).some((r) => r && (r.state === 'conflict' || r.state === 'fail')); }
+function sanityUnavailable(why) {
+  return [{ id: 'sanity:unavailable', kind: 'sanity', check: 'deterministic sanity', state: 'not_checked', measured: null, limit: null,
+    unit: '', comparison: 'sanity module ran', origin: 'computed', repairable_by: 'brain', reason: why,
+    suggestion_hint: 'add a check that can measure this item on the built shape', source: 'kernel/sanity.mjs' }];
+}
+function sanityPreRows(brief) {
+  if (!sanityMod) return sanityUnavailable('kernel/sanity.mjs is not loaded' + (sanityLoadError ? ': ' + sanityLoadError : ''));
+  try {
+    const rows = sanityMod.sanityPre(studioRecipe(), { brief: String(brief || ''), contract: studioContract(), catalog: sanityCatalog || undefined });
+    return Array.isArray(rows) ? rows : [];
+  } catch (e) { return sanityUnavailable('kernel/sanity.mjs pre-build failed: ' + kernelErrText(e).slice(0, 140)); }
+}
+function sanityPostRows(out, brief) {
+  if (!sanityMod) return sanityUnavailable('kernel/sanity.mjs is not loaded' + (sanityLoadError ? ': ' + sanityLoadError : ''));
+  const R = out && out.R, bodies = out ? [out.body, ...(out.bodies || [])].filter(Boolean) : [];
+  if (!R || !bodies.length) return [];
+  try {
+    const vols = bodies.map((b) => { try { return R.measureVolume(b); } catch (e) { return null; } });
+    const total = vols.reduce((a, v) => a + (typeof v === 'number' ? v : 0), 0);
+    const bl = bodies.map((b) => b.boundingBox.bounds);
+    const bounds = [[0, 1, 2].map((i) => Math.min(...bl.map((q) => q[0][i]))), [0, 1, 2].map((i) => Math.max(...bl.map((q) => q[1][i])))];
+    const cylinders = [];
+    try {
+      const OC3 = typeof R.getOC === 'function' ? R.getOC() : null;
+      if (OC3 && typeof mouldHoles === 'function') {
+        for (const b of bodies) for (const h of mouldHoles(R, OC3, b)) cylinders.push({ kind: 'hole', diameter: 2 * h.r, center: [h.x, h.y], axis: 'z' });
+      }
+    } catch (e) { /* no readable cylinders: the module reports hole_edge not_checked */ }
+    const gft = ((state.part && state.part.features) || []).find((f) => f && f.gear);
+    const gear = gft && gft.gear ? { tip_diameter: gft.gear.tip_diameter_mm } : null;
+    const measured = { solids: vols.map((v) => ({ volume: v })), volume: total, bounds, cylinders, gear };
+    const rows = sanityMod.sanityPost(measured, { brief: String(brief || ''), recipe: studioRecipe(), contract: studioContract(), catalog: sanityCatalog || undefined });
+    return Array.isArray(rows) ? rows : [];
+  } catch (e) { return sanityUnavailable('kernel/sanity.mjs post-build failed: ' + kernelErrText(e).slice(0, 140)); }
+}
+async function sha256Hex(text) {
+  try {
+    if (!(window.crypto && crypto.subtle)) return null;
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  } catch (e) { return null; }
+}
+async function loadSanity() {
+  try {
+    const modUrl = new URL('kernel/sanity.mjs', location.href).href;
+    const res = await fetch(modUrl, { cache: 'no-store' });
+    if (!res.ok) throw new Error('kernel/sanity.mjs HTTP ' + res.status);
+    const src = await res.text();
+    let hash = await sha256Hex(src);
+    if (!hash) { const hr = await fetch(new URL('kernel/sanity.sha256', location.href).href, { cache: 'no-store' }); if (hr.ok) hash = (await hr.text()).trim(); }
+    const mod = await import(modUrl);
+    if (typeof mod.sanityPre !== 'function' || typeof mod.sanityPost !== 'function') throw new Error('kernel/sanity.mjs does not export sanityPre/sanityPost');
+    let catalog = null;
+    try {
+      const cr = await fetch(new URL('kernel/bearings.json', location.href).href, { cache: 'no-store' });
+      if (cr.ok) {
+        const catText = await cr.text();
+        const hr = await fetch(new URL('kernel/bearings.sha256', location.href).href, { cache: 'no-store' });
+        const recorded = hr.ok ? (await hr.text()).trim() : '';
+        const got = await sha256Hex(catText);
+        if (recorded && got && got === recorded) catalog = JSON.parse(catText);
+      }
+    } catch (e) { catalog = null; }
+    sanityMod = mod; sanityHash = hash; sanityCatalog = catalog; sanityLoadError = null;
+  } catch (e) {
+    sanityMod = null; sanityHash = null; sanityCatalog = null; sanityLoadError = kernelErrText(e).slice(0, 180);
+  }
+}
+function sanityDot(st) { return st === 'pass' ? 'ok' : (st === 'conflict' || st === 'fail') ? 'bad' : 'warn'; }
+function sanityBlock(rows) {
+  if (!rows || !rows.length) return null;
+  return h('div', { id: 'sanityPanel', 'data-panel': 'sanity', style: 'margin-top:8px' },
+    h('div', { class: 'lphdrow' }, h('span', null, L('Sanity', 'Kewajaran')), h('small', null, rows.length + ' ' + L('checks', 'cek'))),
+    h('ul', { class: 'gen-checks' }, ...rows.map((r) => h('li', { 'data-sanity-row': r.id, 'data-state': r.state },
+      h('span', { class: 'cdot ' + sanityDot(r.state), 'aria-hidden': 'true' }), h('div', null,
+        h('b', null, r.id.replace(/^sanity:/, '') + ' · ' + r.state),
+        h('span', null, (r.measured != null ? (r.measured + ' vs ' + (r.limit != null ? r.limit : '—') + ' ' + (r.unit || '') + ' · ') : '') + (r.reason || (r.comparison || ''))))))));
+}
+function sanityCheckLis() {
+  return (lastSanity || []).map((r) => h('li', { 'data-sanity-row': r.id, 'data-state': r.state, title: r.reason || r.comparison || '' },
+    h('span', { class: 'cdot ' + sanityDot(r.state), 'aria-hidden': 'true' }), h('b', null, L('Sanity', 'Kewajaran')),
+    h('span', null, r.id.replace(/^sanity:/, '') + ' · ' + r.state + (r.measured != null ? ' · ' + dimFmt(r.measured) + '/' + (r.limit != null ? dimFmt(r.limit) : '—') : ''))));
+}
+function setSanityRows(rows) {
+  lastSanity = Array.isArray(rows) ? rows : [];
+  execState.sanity = lastSanity;
+  if (state.part) state.part.sanity = lastSanity;
+  renderExecPanel();
+  try { if (isCad()) renderCad(); } catch (e) { /* early render */ }
+  const ck = document.querySelector('#cchecks');
+  if (ck) { const old = ck.querySelector('#sanityChecks'); if (old) old.remove();
+    if (lastSanity.length) ck.append(h('ul', { id: 'sanityChecks', 'data-panel': 'sanity' }, ...sanityCheckLis())); }
+}
 function renderExecPanel() {
   if (!EXECUTOR_MODE) return;
   let el = document.querySelector('#execPanel');
@@ -20251,6 +20438,7 @@ function renderExecPanel() {
         h('button', { class: 'chip primary', 'data-idris-action': 'answer', onclick: () => execAnswer(q.k, inp.value) }, L('Answer', 'Jawab')))));
   });
   Object.keys(execState.answers || {}).forEach((k) => el.append(h('div', { 'data-answer': k }, k + ' = ' + execState.answers[k].value + ' · ' + execState.answers[k].origin.kind + ' (' + execState.answers[k].origin.source + ')')));
+  const sb = sanityBlock(execState.sanity || []); if (sb) el.append(sb);
 }
 function execSet(status, text, questions) { execState.status = status; execState.text = text; execState.questions = questions || []; renderExecPanel(); logAction('brief', status, text); }
 function execAnswer(k, value) {
@@ -20264,6 +20452,20 @@ function execAnswer(k, value) {
 function execDefaultWhy() { return L('not in the brief; the executor filled it as an assumption', 'tidak ada di brief; eksekutor mengisinya sebagai asumsi'); }
 function executorBrief(text) {
   const t = String(text || '').trim(); if (!t) return null;
+  execState.briefText = t;
+  /* D4: pre-build sanity through the shared module with the current recipe + origins; the brief is only context
+     for bearing/pocket, as on the server. No hand-written regex judge and no network/LLM call here. */
+  const sr = sanityPreRows(t);
+  const postRows = state.part ? lastSanityPost : [];
+  const allRows = sr.slice();
+  for (const r of postRows) if (!allRows.some((x) => x.id === r.id && x.state === r.state)) allRows.push(r);
+  if (sanityHasBad(allRows)) {
+    setSanityRows(allRows);
+    execSet('conflict', L('conflict: sanity check refused the values or measured shape; the given numbers are kept unchanged.', 'konflik: cek kewajaran menolak nilai atau bentuk terukur; angka given tidak diubah.'), []);
+    renderCad();
+    return Promise.resolve();
+  }
+  if (allRows.length) setSanityRows(allRows);
   /* B3: guards only. Gear -> needs_feature; motor mount without a bolt pattern -> needs_input;
    * motor mount with a pattern falls through to the normal chat path. Never build a part from brief keywords. */
   if (/\b(gear|gigi)\b/i.test(t) && !/gearbox/i.test(t) && !/gear_ratio|rasio/i.test(t)) {
@@ -20285,7 +20487,7 @@ function executorBrief(text) {
 { const ca = chatAI; chatAI = async function (text) { if (EXECUTOR_MODE) { const r = executorBrief(text); if (r) return r; } return ca.apply(this, arguments); }; }
 if (EXECUTOR_MODE) setTimeout(renderExecPanel, 0);
 
-window.__idris = { actionLog: () => actionLog.slice(), state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo, exec: { state: () => execState, answer: (k, v) => execAnswer(k, v), brief: (t) => executorBrief(t), originOf, dimFmt },
+const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo, exec: { state: () => execState, answer: (k, v) => execAnswer(k, v), brief: (t) => executorBrief(t), originOf, dimFmt, sanity: () => lastSanity.slice(), setSanity: (rows) => setSanityRows(rows) },
   /* read-only: the design-flow bar, so a spec checks the stages the job really sent */
   proc: () => ({ kind: procState.kind, rule: procState.rule, open: procState.open,
     rows: procRows().map((r) => `${r.stage}:${r.state}`) }),
@@ -20303,6 +20505,17 @@ window.__idris = { actionLog: () => actionLog.slice(), state, parseText, viewer,
     state: () => state.assy2, select: (cid) => { assySel = cid; renderCad(); }, tool: (k) => { asmTool = k; renderCad(); },
     run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), dfmPart, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
+/* D4: expose the API only after kernel/sanity.mjs (and its hashed catalog) has loaded, so every spec and door sees
+ * the same shared judge from the first call. */
+loadSanity().then(() => {
+  __idrisApi.sanityHash = sanityHash;
+  __idrisApi.sanityModule = sanityMod ? 'kernel/sanity.mjs' : null;
+  __idrisApi.sanityLoaded = () => ({ module: sanityMod ? 'kernel/sanity.mjs' : null, hash: sanityHash,
+    catalog: !!(sanityCatalog && sanityCatalog.bearings), error: sanityLoadError });
+  /* B1 spec reads these display helpers from the page; the app script is a closure, so expose them here. */
+  window.solverCards = solverCards; window.verdictInfo = verdictInfo; window.stClass = stClass;
+  window.__idris = __idrisApi;
+});
 
 /* ---- Bagian 3, PR 5: the work loop panel (inside the app's own scope) ---- */
 {
