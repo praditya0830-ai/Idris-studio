@@ -8852,7 +8852,9 @@ function nextPartName() { let i = 1; while (partNameTaken(`Part${i}`)) i++; retu
 function startPart(saved) {
   if (state.busy) return;
   if (state.variants.length || state.data) { resetAll(); }
-  state.part = saved ? { ...saved, name: uniquePartName(saved.name, saved.id) } : { name: nextPartName(), material: 'aluminium', features: [] }; partSel = null; partArm = null; partInfo = null;
+  if (saved) { saved.name = uniquePartName(saved.name, saved.id); state.part = saved; }
+  else state.part = { name: nextPartName(), material: 'aluminium', features: [] };
+  partSel = null; partArm = null; partInfo = null;
   if (!isCad()) setLayout('cad'); hideDock(true); renderTree(); renderCad(); if (!saved) setLpTab('tree');
   if (state.part.features.length) rebuildPart(true);
   else if (!state.part.gen) say(para(L('New part. Start with a primitive (Box, Cylinder, Tube, Sphere) or a Sketch from the toolbar; every step is kept in the feature tree and can be changed later. The CAD kernel (OpenCascade) loads on first use, ≈23 MB once.',
