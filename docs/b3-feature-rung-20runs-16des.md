@@ -40,31 +40,31 @@ for i in $(seq 1 20); do
 done
 ```
 
-Hasil: **20/20 lulus, 0 timeout, semua `ALL PASS`**.
+Hasil pada head final setelah merge `main` (termasuk #147–#151): **20/20 lulus, 0 timeout, semua `ALL PASS`**.
 
-- Median: **5,69 s**
-- Maksimum: **7,44 s**
-- Minimum: **5,21 s**
+- Median: **6,15 s** (6,152 s)
+- Maksimum: **8,31 s** (8,313 s)
+- Minimum: **5,25 s** (5,253 s)
 
 | run | waktu (s) | hasil |
 |---:|---:|---|
-| 1 | 6,27 | ALL PASS |
-| 2 | 6,09 | ALL PASS |
-| 3 | 6,20 | ALL PASS |
-| 4 | 6,75 | ALL PASS |
-| 5 | 6,97 | ALL PASS |
-| 6 | 7,44 | ALL PASS |
-| 7 | 6,10 | ALL PASS |
-| 8 | 5,73 | ALL PASS |
-| 9 | 5,54 | ALL PASS |
-| 10 | 5,31 | ALL PASS |
-| 11 | 5,24 | ALL PASS |
-| 12 | 5,59 | ALL PASS |
-| 13 | 5,45 | ALL PASS |
-| 14 | 5,33 | ALL PASS |
-| 15 | 5,21 | ALL PASS |
-| 16 | 5,48 | ALL PASS |
-| 17 | 5,66 | ALL PASS |
-| 18 | 5,60 | ALL PASS |
-| 19 | 6,07 | ALL PASS |
-| 20 | 6,15 | ALL PASS |
+| 1 | 5,25 | ALL PASS |
+| 2 | 5,49 | ALL PASS |
+| 3 | 5,42 | ALL PASS |
+| 4 | 6,48 | ALL PASS |
+| 5 | 8,31 | ALL PASS |
+| 6 | 8,31 | ALL PASS |
+| 7 | 7,65 | ALL PASS |
+| 8 | 7,59 | ALL PASS |
+| 9 | 7,69 | ALL PASS |
+| 10 | 6,93 | ALL PASS |
+| 11 | 6,68 | ALL PASS |
+| 12 | 6,68 | ALL PASS |
+| 13 | 6,85 | ALL PASS |
+| 14 | 5,80 | ALL PASS |
+| 15 | 5,82 | ALL PASS |
+| 16 | 5,51 | ALL PASS |
+| 17 | 5,45 | ALL PASS |
+| 18 | 5,55 | ALL PASS |
+| 19 | 5,62 | ALL PASS |
+| 20 | 5,30 | ALL PASS |
