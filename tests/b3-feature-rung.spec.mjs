@@ -9,6 +9,11 @@
  * builds one step the page holds only the steps built so far. A single read can land inside that window, so this
  * spec records every caption the page draws (MutationObserver), then checks the state that stands still: the whole
  * six-step tree after a finished rebuild, and a caption history whose first total is the recipe's six steps.
+ *
+ * F3 (16 Dec 2026): the spec opens the documented `?ws` deep link and waits for the app to be ready before typing.
+ * Without it, storeInit().finally() calls goHome() and focuses #homeAsk 60 ms later; if that lands while the spec
+ * presses Enter in #inp, the message is never sent and the badge wait times out (the same race L6 fixed in
+ * ai-code-step). The fixed sleeps for the live caption are replaced by waits on the state that must become true.
  */
 import { chromium } from 'playwright';
 
@@ -40,7 +45,6 @@ const check = (name, cond, extra) => {
   if (!cond) ok = false;
   console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond || extra == null ? '' : ' -> ' + extra));
 };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: W, height: H } });
@@ -87,15 +91,21 @@ const volume = async () => {
 };
 
 try {
-  await page.goto(BASE, { waitUntil: 'domcontentloaded' });
+  /* ?ws skips Home, so its delayed #homeAsk focus cannot take the Enter key away from #inp. */
+  const url = BASE + (BASE.includes('?') ? '&' : '?') + 'ws';
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => window.__idris && document.querySelector('#inp')
+    && !document.body.classList.contains('at-home'), null, { timeout: 30000, polling: 100 });
   await page.fill('#inp', 'design a mounting bracket plate 120x80x8 with 4 holes M8');
   await page.press('#inp', 'Enter');
 
-  await page.waitForSelector('#treeBadge [data-tree-badge="features"]', { timeout: 90000 });
+  /* Wait for the feature tree to stand still: badge, six rows and one finished rebuild. */
+  await page.waitForFunction(() => {
+    const lis = [...document.querySelectorAll('#cadLeft ol.pft li')];
+    return !!document.querySelector('#treeBadge [data-tree-badge="features"]') && lis.length === 6
+      && /Rebuild selesai/.test((document.querySelector('#doneMark') || {}).textContent || '');
+  }, null, { timeout: 90000, polling: 100 });
   check('badge: built with CAD features (editable)', /Built with CAD features/.test(await page.locator('#treeBadge').innerText()));
-  /* the state that stands still: the whole tree, after one rebuild has finished */
-  await page.waitForFunction(() => document.querySelectorAll('#cadLeft ol.pft li').length === 6
-    && /Rebuild selesai/.test((document.querySelector('#doneMark') || {}).textContent || ''), null, { timeout: 90000 });
   const tree = await page.evaluate(() => ({
     done: String((document.querySelector('#doneMark') || {}).textContent || ''),
     lis: [...document.querySelectorAll('#cadLeft ol.pft li')].map((li) => (li.hidden ? 'hidden: ' : 'shown: ')
@@ -107,13 +117,15 @@ try {
     && /^2\. Push/.test(names[1]) && names.slice(2).every((t, i) => new RegExp(`^${i + 3}\\. Hole`).test(t)),
     JSON.stringify(tree));
 
-  // live build: read the captions the page drew, not one instant of a running build
-  let seen = [];
-  for (let i = 0; i < 240; i++) {
-    seen = (await caps()).filter((s) => /^Step \d+\/\d+/.test(s.t));
-    if (seen.length && Number(seen[seen.length - 1].t.match(/^Step (\d+)\//)[1]) >= 3) break;   // skip while the build is still running
-    await sleep(140);
-  }
+  // live build: wait for the recorded captions to reach step 3 (or for the replay to end), never a fixed sleep
+  await page.waitForFunction(() => {
+    const got = ((window.__b3 && window.__b3.caps) || []).filter((s) => /^Step \d+\/\d+/.test(s.t));
+    if (!got.length) return false;
+    if (Number(got[got.length - 1].t.match(/^Step (\d+)\//)[1]) >= 3) return true;
+    const lis = [...document.querySelectorAll('#cadLeft ol.pft li')];
+    return !document.querySelector('#liveBox') && lis.length === 6 && lis.every((li) => !li.hidden);
+  }, null, { timeout: 90000, polling: 100 });
+  const seen = (await caps()).filter((s) => /^Step \d+\/\d+/.test(s.t));
   /* the caption names the recipe's total (6), even while the kernel holds only the built steps */
   const badTotal = seen.filter((s) => !/^Step \d+\/6\b/.test(s.t));
   check('live build: every caption counts the recipe\'s 6 steps', seen.length > 0 && !badTotal.length,
@@ -129,9 +141,19 @@ try {
   check('live build: the caption starts at step 1 of 6', seen[0] && seen[0].t.startsWith('Step 1/6'), seen[0] && seen[0].t);
 
   // Skip lands on the same solid: all six steps built by the kernel, nothing left hidden
-  // the live box is redrawn on every step, so the button is clicked directly instead of waiting for it to stand still
+  // the live box is redrawn on every step, so click the button as soon as it exists (or the replay already ended)
+  await page.waitForFunction(() => {
+    if (document.querySelector('[data-live-skip]')) return true;
+    const lis = [...document.querySelectorAll('#cadLeft ol.pft li')];
+    return !document.querySelector('#liveBox') && lis.length === 6 && lis.every((li) => !li.hidden);
+  }, null, { timeout: 30000, polling: 50 });
   await page.evaluate(() => { const b = document.querySelector('[data-live-skip]'); if (b) b.click(); });
-  await page.waitForFunction(() => !document.querySelector('#liveBox'), null, { timeout: 60000 });
+  /* Wait for the stable end state: live box gone, all six rows shown, and no rebuild still running. */
+  await page.waitForFunction(() => {
+    const lis = [...document.querySelectorAll('#cadLeft ol.pft li')];
+    return !document.querySelector('#liveBox') && lis.length === 6 && lis.every((li) => !li.hidden)
+      && !/^working/.test(String((document.querySelector('#doneMark') || {}).textContent || ''));
+  }, null, { timeout: 60000, polling: 100 });
   check('skip: every tree row is shown again', (await rows()) === 6);
 
   await page.click('#cadTabs button[data-ctab="check"]');
