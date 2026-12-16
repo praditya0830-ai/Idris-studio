@@ -10887,6 +10887,18 @@ function renderPartCad() {
         h('span', { class: 'cdot warn', 'aria-hidden': 'true' }), h('b', null, L('Strength — out of date', 'Kekuatan — basi')),
         h('span', null, L('run Part Stress again', 'jalankan Part Stress lagi')));
       return h('li', null, h('span', { class: 'cdot warn', 'aria-hidden': 'true' }), h('b', null, L('Strength', 'Kekuatan')), h('span', null, L('not checked: run Simulation · FEA → Part Stress', 'belum dicek: jalankan Simulation · FEA → Part Stress')));
+    })(),
+    (() => {
+      /* E7: the Checks bar always carries the DFM verdict: the dfm_part answer when it ran, or not_checked */
+      const d = p.dfm && p.dfm.proc ? p.dfm : null;
+      if (!d) return h('li', { 'data-dfm': 'not_checked' }, h('span', { class: 'cdot warn', 'aria-hidden': 'true' }), h('b', null, 'DFM'),
+        h('span', null, 'not_checked: proses belum dipilih / DFM belum dijalankan'));
+      const proc = ({ cnc: 'CNC machining', fdm: 'FDM 3D print', sls: 'SLS 3D print', sheet: 'Sheet metal', weld: 'Welded', cast: 'Casting' }[d.proc] || d.proc);
+      const vd = String(d.verdict || '').toUpperCase();
+      const dot = /FAIL|ERROR/.test(vd) ? 'bad' : /WARN/.test(vd) ? 'warn' : vd ? 'ok' : '';
+      const txt = [proc, vd || L('measured', 'terukur'), d.summary ? String(d.summary) : null].filter(Boolean).join(' · ');
+      return h('li', { 'data-dfm': vd ? 'checked' : 'ran', title: d.summary || txt }, h('span', { class: 'cdot ' + dot, 'aria-hidden': 'true' }), h('b', null, 'DFM'),
+        h('span', null, txt));
     })()),
     ...sanityCheckLis(), h('span', { class: 'u' }, 'mm · g'));
   requestAnimationFrame(() => { $('#viewport').style.setProperty('--ckH', ck.offsetHeight + 'px'); });
@@ -18119,7 +18131,7 @@ async function dfmPart(focus) {
     const res = await apiJSON('/dfm/part', body, 120000).catch((e) => ({ status: 0, d: { error: e.message } }));
     out.innerHTML = ''; const d = res.d || {}, o = d.outputs || d;
     if (!res.ok || !o.findings) return out.append(h('div', { class: 'warnbox bad' }, solverErr(res, 'POST /dfm/part')));
-    p.dfm = { proc: procSel.value, at: Date.now(), summary: o.summary || null }; savePart();
+    p.dfm = { proc: procSel.value, at: Date.now(), summary: o.summary || null }; savePart(); if (typeof renderCad === 'function') renderCad();
     const w = o.wall || {}, note = dfmWallNote(w);
     /* coarse when the solver says so, or when its cell is half the measured wall or bigger */
     const coarse = o.findings.some((x) => x.id === 'min_wall' && dfmIsCoarse(x)) || (note.known && note.resolution_mm != null && w.p5_mm != null && note.resolution_mm >= +w.p5_mm / 2);
@@ -18131,7 +18143,7 @@ async function dfmPart(focus) {
     const vd = String(d.verdict || '').toUpperCase();
     const warnRows = Array.isArray(o.verdict_warnings) ? o.verdict_warnings : [];
     if (vd) {
-      p.dfm.verdict = vd; savePart();
+      p.dfm.verdict = vd; savePart(); if (typeof renderCad === 'function') renderCad();
       out.append(h('div', { class: 'warnbox ' + (/FAIL|ERROR/.test(vd) ? 'bad' : /WARN/.test(vd) ? '' : 'ok'),
         id: 'dfmVerdict', 'data-verdict': vd },
         h('b', null, /WARN/.test(vd) ? L('OK with warnings — this is not a pass', 'OK dengan peringatan — ini bukan lulus')
