@@ -20221,8 +20221,12 @@ function execAnswer(k, value) {
 function execDefaultWhy() { return L('not in the brief; the executor filled it as an assumption', 'tidak ada di brief; eksekutor mengisinya sebagai asumsi'); }
 function executorBrief(text) {
   const t = String(text || '').trim(); if (!t) return null;
-  /* B3: motor mount guard only: without a bolt pattern stop with a structured question and build nothing;
-   * with a pattern let the normal chat path handle it; never build a part from keywords here. */
+  /* B3: guards only. Gear -> needs_feature; motor mount without a bolt pattern -> needs_input;
+   * motor mount with a pattern falls through to the normal chat path. Never build a part from brief keywords. */
+  if (/\b(gear|gigi)\b/i.test(t) && !/gearbox/i.test(t) && !/gear_ratio|rasio/i.test(t)) {
+    execSet('needs_feature', L('needs_feature: the gear action is not in the executor yet; no empty design was made and no pass is claimed.', 'needs_feature: aksi gear belum ada di eksekutor; tidak ada desain kosong dan tidak ada klaim lulus.'));
+    return Promise.resolve();
+  }
   if (/dudukan\s+motor|motor\s+mount|mount(ing)?\s+motor/i.test(t)) {
     const hasPattern = /(pola baut|bolt pattern|pcd|nema\s*(17|23|34)|\bm\d+(?:\.\d+)?\b|\d+\s*[x×]\s*m\d)/i.test(t);
     if (!hasPattern) {
