@@ -5,6 +5,8 @@
 <!-- Part 1 of 10 Dec 2026: kernel/builder.mjs is the server's own builder, copied byte for byte. Its `import * as R
      from "replicad"` is pointed at the kernel this page already loads, so the SAME file runs here. -->
 <script type="importmap">{"imports":{"replicad":"./kernel/replicad.js"}}</script>
+<!-- L5 of 15 Dec 2026: accounts stage 1. Inert unless GET /v1/account/config says enabled:true. -->
+<script src="account.js" defer></script>
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>IDRIS Design Studio</title>
@@ -242,7 +244,7 @@ body.cad .vempty{bottom:calc(var(--ckH,40px) + 14px)}
 .kv:last-child{border-bottom:0}
 .kv .k{color:var(--muted)} .kv .v{font-family:var(--mono);white-space:nowrap}
 .st{font-size:10px;font-weight:600;padding:1px 6px;border-radius:3px;letter-spacing:.3px}
-.st.pass{color:var(--ok);background:var(--ok-bg)} .st.marg{color:var(--warn);background:var(--warn-bg)} .st.fail{color:var(--bad);background:var(--bad-bg)}
+.st.pass{color:var(--ok);background:var(--ok-bg)} .st.marg{color:var(--warn);background:var(--warn-bg)} .st.fail{color:var(--bad);background:var(--bad-bg)} .st.muted{color:var(--muted,#8b949e);background:var(--bg2,#eef1f4)}
 .gauges{display:flex;gap:6px;justify-content:space-around;padding:4px 0 2px}
 .gauge{text-align:center;flex:1;min-width:0} .gauge svg{width:100%;max-width:120px}
 .gauge .gl{font-size:10.5px;color:var(--muted);margin-top:-2px}
@@ -5479,10 +5481,17 @@ function verdictInfo(x) {
   const v = x.verdict; if (v == null) return null;
   const o = typeof v === 'object' ? v : { status: v };
   const raw = String(o.status || o.result || o.label || o.verdict || '').toUpperCase();
-  const cls = /FAIL|REJECT|NOT|CRITICAL/.test(raw) ? 'fail' : /WARN|MARGIN|CAUTION|LOW/.test(raw) ? 'marg' : /PASS|OK|GOOD/.test(raw) ? 'pass' : 'marg';
+  const cls = /RAN_NOT_JUDGED|NOT_CHECKED|NOT_JUDGED|SCREENING/.test(raw) ? 'muted' : /FAIL|REJECT|NOT|CRITICAL/.test(raw) ? 'fail' : /WARN|MARGIN|CAUTION|LOW/.test(raw) ? 'marg' : /^(PASS|OK)$/.test(raw) ? 'pass' : 'muted';
   const list = (a) => (Array.isArray(a) ? a : a != null ? [a] : []).map((t) => (typeof t === 'object' ? (t.message || t.text || t.fix || JSON.stringify(t)) : String(t)));
   return { raw: raw || 'VERDICT', cls, reasons: list(o.reasons || o.reason || o.message || o.messages || o.why),
     fixes: list(o.suggestions || o.suggestion || o.fixes || o.fix || o.recommendations || o.recommendation || x.suggestions) };
+}
+function stClass(st) {
+  const t = String(st || '').toUpperCase();
+  if (/NOT_CHECKED|NOT_JUDGED|SCREENING/.test(t)) return 'muted';
+  if (/FAIL|REJECT|CRITICAL/.test(t)) return 'fail';
+  if (/WARN|MARG|CAUTION|LOW/.test(t)) return 'marg';
+  return /^(PASS|OK)$/.test(t) ? 'pass' : 'muted';
 }
 function checksList(x) {
   const c = x.checks; if (!c) return [];
@@ -5499,7 +5508,7 @@ function solverCards(x) {
     if (vi && vi.reasons.length) body.push(h('ul', { class: 'vlist2' }, vi.reasons.map((t) => h('li', null, t))));
     if (vi && vi.fixes.length) body.push(h('div', { class: 'fixes' }, h('b', null, 'Suggested fix'), h('ul', null, vi.fixes.map((t) => h('li', null, t)))));
     if (ck.length) body.push(h('div', null, ck.map((y) => h('div', { class: 'ckrow' }, h('span', { class: 'ck-n' }, y.name + (y.msg ? ' — ' + y.msg : '')),
-      y.st ? h('span', { class: 'st ' + (/FAIL/.test(y.st) ? 'fail' : /WARN|MARG/.test(y.st) ? 'marg' : 'pass') }, y.st) : null,
+      y.st ? h('span', { class: 'st ' + (stClass(y.st)) }, y.st) : null,
       y.val ? h('span', { class: 'ck-v' }, y.val) : null))));
     const c0 = card('Solver verdict', body.length ? body : [para('No further detail from the solver.', 'm')], vi ? h('span', { class: 'st ' + vi.cls }, vi.raw) : null);
     if (vi && vi.cls === 'fail') c0.classList.add('verdict-fail');
@@ -5960,17 +5969,39 @@ function cadTabGo(t, btn) {
   if (t === 'design') cadTab = 'design';
   renderCad();
 }
+/* P13 of 14 Dec 2026: a menu opened near the bottom of the window was cut off there. Every export menu is moved back
+ * inside the viewport after it is drawn, and an item that is not available stays visible with its reason. */
+function placeMenuInView(m) {
+  if (!m || !m.getBoundingClientRect) return m;
+  const r = m.getBoundingClientRect(), vw = window.innerWidth, vh = window.innerHeight, pad = 8;
+  let left = parseFloat(m.style.left || '0') || 0, top = parseFloat(m.style.top || '0') || 0;
+  if (r.right > vw - pad) left = Math.max(pad, left - (r.right - (vw - pad)));
+  if (r.bottom > vh - pad) top = Math.max(pad, top - (r.bottom - (vh - pad)));
+  m.style.left = left + 'px'; m.style.top = top + 'px';
+  m.style.maxHeight = Math.max(120, vh - top - pad) + 'px';
+  if (r.height > vh - top - pad) m.style.overflowY = 'auto';
+  return m;
+}
+const notAvailableWhy = (src) => {
+  if (src === '#cStl') return L('no mesh yet: build the part first', 'belum ada mesh: bangun part dulu');
+  if (src === '#cRep') return L('no report yet: build the part first', 'belum ada laporan: bangun part dulu');
+  return L('not available yet', 'belum tersedia');
+};
+try { window.__toggleCadExport = (b) => toggleCadExport(b); } catch (e) { /* no window */ }
 function toggleCadExport(btn) {
   const old = $('#cadExp'); if (old) { old.remove(); return; }
   const r = btn.getBoundingClientRect(), ar = document.querySelector('.app').getBoundingClientRect();
-  const item = (t, sub, src, fn) => h('button', { role: 'menuitem', disabled: src ? $(src).disabled : false, onclick: () => { $('#cadExp').remove(); fn ? fn() : $(src).click(); } }, t, h('span', null, sub));
+  const item = (t, sub, src, fn) => { const off = src ? $(src).disabled : false;
+    return h('button', { role: 'menuitem', disabled: off, title: off ? notAvailableWhy(src) : null,
+      onclick: () => { const m0 = $('#cadExp'); if (m0) m0.remove(); if (off) return; fn ? fn() : $(src).click(); } },
+      t, h('span', null, sub), off ? h('span', { class: 'na-why', style: 'display:block;font-size:11px;opacity:.85' }, notAvailableWhy(src)) : null); };
   const asmOk = !!(state.asm && state.asm.resp && (state.asm.resp.bom || state.asm.resp.drawings));
   const m = h('div', { class: 'cexp', id: 'cadExp', role: 'menu', style: `left:${Math.max(8, r.left - ar.left)}px;top:${r.bottom - ar.top + 6}px` },
     item(L('Shop files', 'File bengkel'), L('STEP, BOM and drawings from the engine', 'STEP, BOM, dan gambar kerja dari engine'), null, asmOk ? showShopFiles : null),
     item('STL', L('Mesh of the open variant', 'Mesh varian yang terbuka'), '#cStl'),
     item(L('Report', 'Laporan'), L('Printable summary with every number and its source', 'Ringkasan cetak dengan semua angka dan sumbernya'), '#cRep'));
   if (!asmOk) m.firstChild.disabled = true;
-  document.querySelector('.app').append(m); const f0 = m.querySelector('button:not(:disabled)'); if (f0) f0.focus();
+  document.querySelector('.app').append(placeMenuInView(m)); const f0 = m.querySelector('button:not(:disabled)'); if (f0) f0.focus();
 }
 $('#laySeg').querySelectorAll('button').forEach((b) => { b.onclick = () => setLayout(b.dataset.lay); });
 document.querySelectorAll('#cadTabs button').forEach((b) => { b.onclick = () => cadTabGo(b.dataset.ctab, b); });
@@ -6247,7 +6278,7 @@ function originValueText(v, unit, o) {
   if (o && o.native) return `${dimFmt(v)} ${u} (${o.native.text}, ${o.kind || 'computed'})`;
   return `${dimFmt(v)}${unit ? ' ' + unit : ''}`.trim();
 }
-function featureSourcesCard(p) {
+function featureSourcesRows(p) {
   const rows = [];
   (p.features || []).forEach((f) => { if (f.off) return; const def = FEAT[f.type]; if (!def || !def.fields) return;
     def.fields.forEach((x) => { if (x.show && !x.show(f.p)) return; const v = f.p ? f.p[x.k] : null;
@@ -6257,15 +6288,35 @@ function featureSourcesCard(p) {
         h('td', null, originValueText(v, x.unit, o)), h('td', { style: 'text-align:left' }, originSrcText(o)))); }); });
   if (p.material) rows.push(h('tr', { 'data-size': 'material', 'data-origin': matProv(p).kind }, h('td', { style: 'text-align:left' }, L('Material', 'Material')),
     h('td', null, pmatName(p.material)), h('td', { style: 'text-align:left' }, matProvLabel(p))));
-  /* S3-4 (15 Dec 2026): sanity rows are shown in the same sources/contract panel, in executor and normal mode. */
-  const srows = (lastSanity && lastSanity.length) ? lastSanity : ((state.part && state.part.sanity) || []);
-  const sblock = sanityBlock(srows);
-  if (!rows.length && !sblock) return null;
-  return h('div', { class: 'tree-src', id: 'featureSources', 'data-panel': 'sizes-and-sources' },
-    h('div', { class: 'lphdrow' }, h('span', null, L('Sizes and their sources', 'Ukuran dan sumbernya')), h('small', null, 'executor')),
-    rows.length ? h('table', { class: 'grid tree-num' }, h('tr', null, ...[L('Size', 'Ukuran'), L('Value', 'Nilai'), L('Source', 'Sumber')].map((t) => h('th', null, t))), ...rows) : null,
-    sblock);
+  return rows;
 }
+/* P9 of 14 Dec 2026 (Tim solver): when the brief names a material without a grade ("bronze", "steel plate"), the
+ * solver uses the nearest grade in its table and labels it `assumed`. Properties shows that label as a note, with the
+ * reason the solver wrote: a grade chosen for the engineer is never shown as the engineer's own word. */
+{ const jt = jobOpenTree; if (typeof jt === 'function') jobOpenTree = function (cad) {
+    const r = jt.apply(this, arguments); const p = state.part;
+    const res = cad && cad.material_resolved;
+    if (r && p && res && typeof res === 'object') {
+      if (res.provenance === 'assumed' || res.assumed_why) p.materialApprox = String(res.assumed_why || res.text || '');
+      else delete p.materialApprox;
+    }
+    return r; }; }
+{ const lp = lpProperties;
+  lpProperties = function () {
+    const w = lp.apply(this, arguments);
+    const p = state.part;
+    if (!p || !w || !w.querySelector) return w;
+    const res = p.materialResolved && typeof p.materialResolved === 'object' ? p.materialResolved : null;
+    const why = p.materialApprox || (res && (res.provenance === 'assumed' || res.assumed_why)
+      ? String(res.assumed_why || res.source || '') : '');
+    if (!why || w.querySelector('#matApprox')) return w;
+    w.setAttribute('data-props', 'p9');
+    const note = h('p', { class: 'lphint matapprox', id: 'matApprox' },
+      L('Approximate grade: ', 'Grade pendekatan: ') + String(why));
+    const cmat = w.querySelector('.cmat');
+    if (cmat) cmat.before(note); else w.append(note);
+    return w;
+  }; }
 /* P10 of 14 Dec 2026 (Tim solver): where the material on screen comes from.
  *
  * The Properties row labelled every material `standard`, including the one the Studio picks when the brief names no
@@ -10946,7 +10997,7 @@ async function exportPart(kind) {
       const m = h('div', { class: 'cwsmenu', id: 'cpexp', role: 'menu', style: `left:${r.left - ar.left}px;top:${r.bottom - ar.top + 4}px` },
         h('button', { class: 'cws-it', role: 'menuitem', onclick: () => { m.remove(); exportPart('step'); } }, h('b', null, 'STEP'), h('span', { class: 'tg' }, L('exact B-rep, opens in any CAD', 'B-rep eksak, bisa dibuka di CAD apa pun'))),
         h('button', { class: 'cws-it', role: 'menuitem', onclick: () => { m.remove(); exportPart('stl'); } }, h('b', null, 'STL'), h('span', { class: 'tg' }, L('mesh for 3D printing', 'mesh untuk cetak 3D'))));
-      document.querySelector('.app').append(m); setTimeout(() => document.addEventListener('click', (e) => { if (!m.contains(e.target)) m.remove(); }, { once: true }), 0); return; }
+      document.querySelector('.app').append(placeMenuInView(m)); setTimeout(() => document.addEventListener('click', (e) => { if (!m.contains(e.target)) m.remove(); }, { once: true }), 0); return; }
     cadTab = t; partArm = null; partSel = t === 'check' ? 'measure' : null; renderCad(); };
   const rs = recordStudy; recordStudy = function () { if (state.part) { savePart(); state.part = null; partShape = null; partInfo = null; } return rs.apply(this, arguments); };
   const ra = resetAll; resetAll = function () { if (state.part) { savePart(); state.part = null; partShape = null; partInfo = null; partSel = null; partArm = null; } return ra.apply(this, arguments); }; }
@@ -15654,24 +15705,81 @@ function treeStepsFromSolver(steps) {
   });
   return { steps: out, bad };
 }
-function treeSourcesCard(tree) {
-  const nums = Array.isArray(tree.numbers) ? tree.numbers : [];
-  const box = h('div', { class: 'tree-src', id: 'treeSources' },
+/* P8 of 14 Dec 2026 (Tim solver): the panel reads the contract rows of the variant, with each row's provenance.
+ *
+ * Since solver #159 every contract row carries `provenance` (`given`, `standard:<name>`, `catalog:<src>`, `assumed`,
+ * `computed`). The panel kept reading `tree.numbers`, which a chat result does not send, so on a chat design it was
+ * empty while the contract beside it was full. The numbers path stays for a tree that has no contract behind it. */
+function p8ContractItems(job) {
+  const r = (job && job.result) || {};
+  const cs = Array.isArray(r.concepts) ? r.concepts : (Array.isArray(r.variants) ? r.variants : []);
+  const fromVariant = cs.map((c) => c && c.contract).find((c) => c && typeof c === 'object');
+  const c = (job && job.contract && typeof job.contract === 'object') ? job.contract : (fromVariant || r.contract || null);
+  const items = c && Array.isArray(c.items) ? c.items : [];
+  return items.filter((it) => it && String(it.kind || '') !== 'language');
+}
+function p8ProvLabel(prov, why) {
+  const p = String(prov || '').trim();
+  if (!p) return L('no source', 'tanpa sumber');
+  if (p === 'given') return L('given in the brief', 'dari brief');
+  if (p === 'computed') return L('computed', 'dihitung');
+  if (p === 'conflict') return L('the brief holds two numbers that cannot both hold', 'brief memuat dua angka yang tak bisa benar bersama');
+  if (p.startsWith('standard:')) return 'standard: ' + p.slice(9).trim();
+  if (p === 'assumed' || p === 'catalog') return L('assumed', 'asumsi') + (why ? ' — ' + String(why) : '');
+  if (p.startsWith('catalog:')) return p + (why ? ' — ' + String(why) : '');
+  return p;
+}
+try { window.__setDesignJob = (j) => { designJob = j; }; } catch (e) { /* no window */ }
+/* One "Sizes and their sources" panel for both doors: P8 contract/tree rows and S2-1 feature-origin rows share the
+ * same card, never two twin panels. */
+function sourcesCard(p) {
+  const tree = p && p.tree && typeof p.tree === 'object' ? p.tree : null;
+  const frows = featureSourcesRows(p || {});
+  /* S3-4 (15 Dec 2026): sanity rows are shown in the same sources/contract panel, in executor and normal mode. */
+  const srows = (lastSanity && lastSanity.length) ? lastSanity : ((state.part && state.part.sanity) || []);
+  const sblock = sanityBlock(srows);
+  if (!tree && !frows.length && !sblock) return null;
+  const box = h('div', { class: 'tree-src', id: tree ? 'treeSources' : 'featureSources', 'data-panel': 'sizes-and-sources' },
     h('div', { class: 'lphdrow' }, h('span', null, L('Sizes and their sources', 'Ukuran dan sumbernya')),
-      h('small', null, String(tree.read_by || 'IDRIS feature recipe'))));
-  if (!nums.length) {
-    box.append(h('p', { class: 'hint' }, L('The solver sent no numbers with this tree, so there is nothing to label here.',
-      'Solver tidak mengirim angka dengan pohon ini, jadi tidak ada yang dilabeli di sini.')));
-    return box;
+      h('small', null, tree ? String(tree.read_by || 'IDRIS feature recipe') : 'executor')));
+  if (tree) {
+    const nums = Array.isArray(tree.numbers) ? tree.numbers : [];
+    /* the contract rows of the variant this part was opened from, with the provenance the solver stamped on each */
+    const items = p8ContractItems(typeof designJob !== 'undefined' ? designJob : null);
+    if (items.length) {
+      const rows = items.map((it) => {
+        const mm = it.value_mm != null ? it.value_mm : null;
+        const value = mm != null ? `${mm}${it.unit && it.unit !== 'mm' ? ' ' + it.unit : ' mm'}`
+          : (it.value != null ? `${it.value}${it.unit ? ' ' + it.unit : ''}` : '');
+        return { k: String(it.quote || it.id || it.kind || '').replace(/\s+/g, ' ').trim().slice(0, 60),
+          value, prov: it.provenance || it.label || '', why: it.assumed_why || '', id: String(it.id || '') };
+      }).filter((r) => r.k);
+      box.append(h('table', { class: 'grid tree-num', id: 'treeContractRows' },
+        h('tr', null, h('th', null, L('Size', 'Ukuran')), h('th', null, L('Value', 'Nilai')), h('th', null, L('Source', 'Sumber'))),
+        ...rows.map((r) => h('tr', { 'data-k': r.id || r.k, 'data-prov': r.prov }, h('td', { style: 'text-align:left' }, r.k),
+          h('td', null, r.value), h('td', { style: 'text-align:left' }, p8ProvLabel(r.prov, r.why))))));
+      const open = rows.filter((r) => !r.value);
+      if (open.length) box.append(h('p', { class: 'hint' }, L('Rows without a number are shown with the brief\u2019s words: ', 'Baris tanpa angka ditampilkan dengan kata-kata brief: ')
+        + open.map((r) => r.k).join('; ')));
+    } else if (!nums.length) {
+      box.append(h('p', { class: 'hint' }, L('The solver sent no numbers with this tree, so there is nothing to label here.',
+        'Solver tidak mengirim angka dengan pohon ini, jadi tidak ada yang dilabeli di sini.')));
+    } else {
+      box.append(h('table', { class: 'grid tree-num' },
+        h('tr', null, h('th', null, L('Size', 'Ukuran')), h('th', null, L('Value', 'Nilai')), h('th', null, L('Source', 'Sumber'))),
+        ...nums.map((n) => h('tr', { 'data-k': String(n.k) }, h('td', { style: 'text-align:left' }, String(n.k)),
+          h('td', null, `${n.value}${n.unit ? ' ' + n.unit : ''}`), h('td', { style: 'text-align:left' }, treeSourceLabel(n))))));
+    }
+    if (Array.isArray(tree.missing) && tree.missing.length) {
+      box.append(h('p', { class: 'hint' }, L('Still missing: ', 'Masih kurang: ')
+        + tree.missing.map((m) => m.question || m.k || m).join('; ')));
+    }
   }
-  box.append(h('table', { class: 'grid tree-num' },
-    h('tr', null, h('th', null, L('Size', 'Ukuran')), h('th', null, L('Value', 'Nilai')), h('th', null, L('Source', 'Sumber'))),
-    ...nums.map((n) => h('tr', { 'data-k': String(n.k) }, h('td', { style: 'text-align:left' }, String(n.k)),
-      h('td', null, `${n.value}${n.unit ? ' ' + n.unit : ''}`), h('td', { style: 'text-align:left' }, treeSourceLabel(n))))));
-  if (Array.isArray(tree.missing) && tree.missing.length) {
-    box.append(h('p', { class: 'hint' }, L('Still missing: ', 'Masih kurang: ')
-      + tree.missing.map((m) => m.question || m.k || m).join('; ')));
+  if (frows.length) {
+    box.append(h('table', { class: 'grid tree-num', id: 'featureOriginRows' },
+      h('tr', null, ...[L('Size', 'Ukuran'), L('Value', 'Nilai'), L('Source', 'Sumber')].map((t) => h('th', null, t))), ...frows));
   }
+  if (sblock) box.append(sblock);
   return box;
 }
 function treeFailedCard(p, bad) {
@@ -15708,10 +15816,10 @@ function treeFailedCard(p, bad) {
     const ol = lf.querySelector('ol.pft');
     const bad = (p.features || []).filter((f) => f.err && !f.off);
     if (bad.length) { const card = treeFailedCard(p, bad); if (ol) ol.before(card); else lf.prepend(card); }
-    if (tree) { const card = treeSourcesCard(tree); if (ol) ol.after(card); else lf.append(card); }
-    /* S2-1: the panel is also shown in executor mode, filled from every feature field's origin. */
-    const src = featureSourcesCard(p);
-    if (src) { const anchor = lf.querySelector('#featureSources'); if (anchor) anchor.remove(); if (ol) ol.after(src); else lf.append(src); }
+    /* one panel for P8 and S2-1: contract/tree rows and feature-origin rows are never two twin cards */
+    lf.querySelectorAll('#treeSources, #featureSources, [data-panel="sizes-and-sources"]').forEach((x) => x.remove());
+    const src = sourcesCard(p);
+    if (src) { if (ol) ol.after(src); else lf.append(src); }
     return r;
   }; }
 { const gfa = genFromAI; genFromAI = function (cad) {
@@ -18018,6 +18126,19 @@ async function dfmPart(focus) {
     out.append(h('ul', { class: 'gen-checks' }, o.findings.map((x) => h('li', null, h('span', { class: 'cdot ' + verdictDot(x.status), 'aria-hidden': 'true' }),
       h('div', null, h('b', null, `${x.check}` + (dfmFindingValue(x) ? ` · ${dfmFindingValue(x)}` : '') + (x.limit != null ? ` (${L('limit', 'batas')} ${f(x.limit, 3)} ${x.unit || ''})` : '') + ` · ${x.status === 'not_checked' ? L('not checked', 'tidak dicek') : x.status}`),
         h('span', null, x.message || ''), x.source ? h('span', { class: 'tool-src' }, `${L('Rule', 'Aturan')}: ${x.source}${x.source_status ? ` [${x.source_status}]` : ''}`) : null)))));
+    /* P12 of 14 Dec 2026 (Tim solver): the solver's own verdict, and a guideline that did not pass is shown as a
+     * warning with its numbers, never behind a plain OK. */
+    const vd = String(d.verdict || '').toUpperCase();
+    const warnRows = Array.isArray(o.verdict_warnings) ? o.verdict_warnings : [];
+    if (vd) {
+      p.dfm.verdict = vd; savePart();
+      out.append(h('div', { class: 'warnbox ' + (/FAIL|ERROR/.test(vd) ? 'bad' : /WARN/.test(vd) ? '' : 'ok'),
+        id: 'dfmVerdict', 'data-verdict': vd },
+        h('b', null, /WARN/.test(vd) ? L('OK with warnings — this is not a pass', 'OK dengan peringatan — ini bukan lulus')
+          : (/FAIL|ERROR/.test(vd) ? L('Not OK: ', 'Tidak OK: ') + vd
+            : L('OK — every rule that could be decided passed', 'OK — semua aturan yang bisa diputuskan lolos'))),
+        warnRows.length ? h('ul', { class: 'dfm-warn-rows' }, warnRows.map((w) => h('li', null, String(w)))) : null));
+    }
     /* S9: the method and its resolution are shown next to the number, never hidden behind it */
     if (coarse) out.append(h('div', { class: 'warnbox' }, L(`The minimum-wall check is NOT CHECKED: the solver measured on a ${note.resolution_mm != null ? f(note.resolution_mm, 2) : 'coarse'} mm grid, which is coarser than the ${w.p5_mm != null ? f(w.p5_mm, 2) : 'measured'} mm wall it is compared with (${note.text || 'method not given'}). The wall numbers below are a measurement ± one cell, not a pass.`, `Cek dinding minimum TIDAK DICEK: solver mengukur di grid ${note.resolution_mm != null ? f(note.resolution_mm, 2) : 'kasar'} mm, lebih kasar daripada dinding ${w.p5_mm != null ? f(w.p5_mm, 2) : 'terukur'} mm yang dibandingkan (${note.text || 'metode tidak disebut'}). Angka dinding di bawah adalah pengukuran ± satu sel, bukan lulus.`)));
     if (w.p5_mm != null) { const pm = note.resolution_mm != null ? `± ${f(note.resolution_mm, 3)} mm` : '';
