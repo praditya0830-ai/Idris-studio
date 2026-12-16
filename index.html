@@ -6364,13 +6364,20 @@ function lpProperties() {
         const o = originOf(sel, x.k);
         wrap.append(lpRow(L(x.en, x.id), originValueText(v, x.unit, o), originSrcText(o)));
       });
+      if (sel.type === 'gear') {
+        wrap.append(lpRow(L('Profile', 'Profil'), L('simple, not involute', 'sederhana, bukan involute')));
+        if (partInfo && !partInfo.surface) wrap.append(lpRow(L('Mass', 'Massa'), '≈ ' + f(partInfo.mass, 1) + ' g', L('simple gear profile, mass approximate', 'profil gear sederhana, massa perkiraan')));
+        wrap.append(lpRow(L('Strength check', 'Cek kekuatan'), L('not used for this simple profile', 'tidak dipakai untuk profil sederhana ini')));
+      }
       if (sel.note) wrap.append(h('p', { class: 'lphint' }, sel.note));
     } else {
       wrap.append(lpRow(L('Part', 'Part'), p.name), lpRow(L('Material', 'Material'), pmatName(p.material), matProvLabel(p)),
         lpRow(L('Feature steps', 'Langkah fitur'), p.features.length));
       if (partInfo && partInfo.surface) { wrap.append(lpRow(L('Surface area', 'Luas permukaan'), f(partInfo.area / 100, 2) + ' cm²'), lpRow(L('Size', 'Ukuran'), partInfo.size.map((x) => dimFmt(x)).join(' × ') + ' mm'));
         wrap.append(h('p', { class: 'lphint' }, L('A surface body has no volume or mass until you Thicken it (Surface → Thicken).', 'Body surface belum punya volume atau massa sampai ditebalkan (Surface → Thicken).'))); }
-      else if (partInfo) { wrap.append(lpRow(L('Mass', 'Massa'), f(partInfo.mass, 1) + ' g'), lpRow(L('Size', 'Ukuran'), partInfo.size.map((x) => dimFmt(x)).join(' × ') + ' mm'));
+      else if (partInfo) { const simpleGear = (p.features || []).some((ft) => ft && ft.type === 'gear');
+        wrap.append(lpRow(L('Mass', 'Massa'), (simpleGear ? '≈ ' : '') + f(partInfo.mass, 1) + ' g'), lpRow(L('Size', 'Ukuran'), partInfo.size.map((x) => dimFmt(x)).join(' × ') + ' mm'));
+        if (simpleGear) wrap.append(h('p', { class: 'lphint' }, L('Mass is approximate (≈) for a simple gear profile; the gear is not used for strength checks.', 'Massa perkiraan (≈) untuk profil gear sederhana; gear ini tidak dipakai untuk cek kekuatan.')));
         if (partInfo.weld) wrap.append(h('p', { class: 'lphint' }, weldMassNote(partInfo.weld))); }
       const g = p.gen;
       if (g && Array.isArray(g.params) && g.params.length) {
@@ -7282,6 +7289,14 @@ function resolveParams(p, scope, type) {
   return out;
 }
 const FEAT = {
+  gear: { en: 'Gear (simple profile, not involute)', id: 'Gear (profil sederhana, bukan involute)', fields: [
+      N('m', 'Module', 'Modul', 'mm', 2, { min: 0.1 }),
+      N('z', 'Teeth', 'Jumlah gigi', '', 20, { step: 1, min: 3 }),
+      N('b', 'Face width', 'Lebar muka', 'mm', 10, { min: 0.1 }),
+      N('bore', 'Bore', 'Bore', 'mm', 8, { min: 0 }),
+      N('x', 'Centre X', 'Pusat X', 'mm', 0), N('y', 'Centre Y', 'Pusat Y', 'mm', 0),
+      S('op', 'With the body', 'Terhadap body', OPS, 'add', { first: false })],
+    label: (p) => `Gear m${p.m} z${p.z} · Ø${+(p.m * p.z).toFixed(4)} / Ø${+(p.m * (p.z + 2)).toFixed(4)} · ${L('simple profile, not involute', 'profil sederhana, bukan involute')}` },
   shape: { en: 'Shape', id: 'Shape', fields: [S('kind', 'Shape', 'Bentuk', [['box', ['Box', 'Balok']], ['cyl', ['Cylinder', 'Silinder']], ['tube', ['Tube', 'Tabung']], ['sphere', ['Sphere', 'Bola']]], 'box'),
       N('L', 'Length X', 'Panjang X', 'mm', 100, { show: (p) => p.kind === 'box' }), N('W', 'Width Y', 'Lebar Y', 'mm', 60, { show: (p) => p.kind === 'box' }),
       N('D', 'Diameter', 'Diameter', 'mm', 40, { show: (p) => p.kind !== 'box' }), N('Di', 'Inner diameter', 'Diameter dalam', 'mm', 20, { show: (p) => p.kind === 'tube' }),
@@ -7931,6 +7946,33 @@ async function buildPart(pArg) {
           t = R.makeCylinder(pos(q.D) / 2, pos(q.H), [+q.x, +q.y, +q.z], [0, 0, 1]).cut(R.makeCylinder(pos(q.Di) / 2, +q.H + 2, [+q.x, +q.y, +q.z - 1], [0, 0, 1])); }
         else t = R.makeSphere(pos(q.D) / 2).translate([+q.x, +q.y, +q.z + +q.D / 2]);
         apply(t, body ? (q.op || 'add') : 'add');
+      } else if (ft.type === 'gear') {
+        /* S2-3 stage 2: spur gear action. Module and teeth set pitch Ø = m·z and tip Ø = m·(z+2);
+           the kernel builds the teeth outline and measures the body. */
+        const m = +q.m, z = Math.round(+q.z), bw = pos(q.b), bore = Math.max(0, +q.bore || 0);
+        if (!(m > 0)) throw new Error(L('Module must be above 0 mm.', 'Modul harus di atas 0 mm.'));
+        if (!(z >= 3)) throw new Error(L('Teeth must be a whole number, 3 or more.', 'Jumlah gigi harus bilangan bulat, 3 atau lebih.'));
+        const pitch = m * z, tip = m * (z + 2), root = m * Math.max(1, z - 2.5);
+        const tipR = tip / 2, rootR = root / 2;
+        if (bore >= 2 * rootR) throw new Error(L('Bore must fit inside the root diameter.', 'Bore harus muat di dalam diameter akar gigi.'));
+        const pts = [];
+        for (let i = 0; i < z; i++) {
+          const step = 2 * Math.PI / z, a0 = i * step;
+          [[-0.42, rootR], [0, tipR], [0.42, rootR]].forEach(([f, r]) => {
+            const a = a0 + f * step; pts.push([r * Math.cos(a), r * Math.sin(a)]);
+          });
+        }
+        let pen = R.draw().movePointerTo(pts[0]);
+        for (let i = 1; i < pts.length; i++) pen = pen.lineTo(pts[i]);
+        let t = pen.close().sketchOnPlane('XY', 0).extrude(bw);
+        if (bore > 0) t = t.cut(R.makeCylinder(bore / 2, bw + 2, [0, 0, -1], [0, 0, 1]));
+        t = t.translate(+q.x || 0, +q.y || 0, 0);
+        apply(t, body ? (q.op || 'add') : 'add');
+        ft.gear = { module_mm: m, teeth: z, face_width_mm: bw, bore_mm: bore,
+          pitch_diameter_mm: +pitch.toFixed(6), tip_diameter_mm: +tip.toFixed(6), outline_points: pts.length,
+          profile: 'simple straight-sided (not involute)', strength_check: false, mass_approximate: true };
+        ft.note = L(`Gear m${m} z${z}: pitch Ø ${dimFmt(pitch)} mm (m·z), tip Ø ${dimFmt(tip)} mm (m·(z+2)), face ${dimFmt(bw)} mm, bore Ø ${dimFmt(bore)} mm. Outline from ${pts.length} points, measured by the kernel. Simple straight-sided profile, not an involute; mass is approximate (≈) and this gear is not used for strength checks.`,
+          `Gear m${m} z${z}: pitch Ø ${dimFmt(pitch)} mm (m·z), kepala Ø ${dimFmt(tip)} mm (m·(z+2)), lebar muka ${dimFmt(bw)} mm, bore Ø ${dimFmt(bore)} mm. Profil dari ${pts.length} titik, diukur kernel. Profil sederhana bersisi lurus, bukan involute; massa perkiraan (≈) dan gear ini tidak dipakai untuk cek kekuatan.`);
       } else if (ft.type === 'sketch') {
         const driven = { ...q, ...(dims[ft.id] || {}) };
         /* S21: an ellipse or spline profile is checked here, so the tree marks the sketch step that is wrong, not
@@ -8929,7 +8971,7 @@ function partTool(k, preset, label) {
   if (k === 'measure') { partArm = null; partSel = 'measure'; cadTab = 'design'; renderCad(); return; }
   const first = !state.part.features.some((f) => f.type === 'shape' || f.type === 'push');
   /* Push/Pull, Revolve and Smart Dimension all work on a sketch before there is a body */
-  if (first && !['shape', 'sketch', 'text', 'push', 'revolve', 'refplane', 'refaxis', 'csys', 'sweep', 'loft', 'rib', 'dim', 'surfext', 'surfrev', 'surfloft', 'surfsweep', 'surfplane', 'surfoffset', 'surfknit', 'surfthick', 'member', 'gusset', 'weld',
+  if (first && !['shape', 'gear', 'sketch', 'text', 'push', 'revolve', 'refplane', 'refaxis', 'csys', 'sweep', 'loft', 'rib', 'dim', 'surfext', 'surfrev', 'surfloft', 'surfsweep', 'surfplane', 'surfoffset', 'surfknit', 'surfthick', 'member', 'gusset', 'weld',
     'smbase', 'smedge', 'smmiter', 'smbend', 'smunfold', 'smflatten', 'smrelief', 'smconvert'].includes(k)) { say(para(L(`${FEAT[k].en} needs a body first. Start with a primitive (Box, Cylinder…) or Sketch → Extruded Boss.`, `${FEAT[k].id} butuh body dulu. Mulai dengan primitive (Box, Cylinder…) atau Sketch → Extruded Boss.`), 'm')); k = 'shape'; preset = null; label = null; }
   if (k === 'push' && !state.part.features.some((f) => f.type === 'sketch')) { say(para(L('Extrude needs a sketch: draw one first.', 'Extrude butuh sketch: buat sketch dulu.'), 'm')); k = 'sketch'; preset = null; label = null; }
   if (k === 'revolve' && !state.part.features.some((f) => f.type === 'sketch')) { say(para(L('Revolve needs a sketch: draw the profile first.', 'Revolve butuh sketch: buat profilnya dulu.'), 'm')); k = 'sketch'; preset = null; label = null; }
@@ -18785,6 +18827,7 @@ async function exportSWMacro() {
   const grp = (tab, g) => { const T0 = RIBBON.find((r) => r[0] === tab); return T0 && T0[3].find((x) => x[0] === g); };
   const add = (tab, g, n, icon, act, en, id, alias) => { const G = grp(tab, g); if (!G) return; const base = G[1][0]; const nt = Object.assign(T(n, icon, 'on', en, id, alias, act), { tab, tabEn: base.tabEn, tabId: base.tabId, grp: g }); G[1].push(nt); RIB_ALL.push(nt); };
   add('manage', 'File', 'Export STEP AP242', 'step', 'expAP242', 'STEP AP242 with product names, colours, mm units and an assembly tree. Faceted faces.', 'STEP AP242 dengan nama produk, warna, satuan mm, dan pohon rakitan. Muka berupa facet.', 'Save As STEP 242');
+  add('feat', 'Primitives', 'Spur Gear', 'gear', P('gear'), 'Spur gear built by the kernel from module, teeth, face width and bore; pitch and tip diameters are checked from m·z and m·(z+2).', 'Gear lurus dibangun kernel dari modul, gigi, lebar muka, dan bore; diameter pitch dan kepala dicek dari m·z dan m·(z+2).', 'Spur Gear, Gear');
   add('manage', 'File', 'SolidWorks Macro', 'step', 'expSW', 'VBA macro that rebuilds the feature tree as parametric features in SolidWorks. Not run in SolidWorks by IDRIS.', 'Macro VBA yang membangun ulang pohon fitur sebagai fitur parametrik di SolidWorks. Tidak dijalankan di SolidWorks oleh IDRIS.', 'SLDPRT, Rebuild in SolidWorks');
 }
 try { renderRibbon(); } catch (e) { /* not drawn yet */ }
@@ -20224,7 +20267,7 @@ function executorBrief(text) {
   /* B3: guards only. Gear -> needs_feature; motor mount without a bolt pattern -> needs_input;
    * motor mount with a pattern falls through to the normal chat path. Never build a part from brief keywords. */
   if (/\b(gear|gigi)\b/i.test(t) && !/gearbox/i.test(t) && !/gear_ratio|rasio/i.test(t)) {
-    execSet('needs_feature', L('needs_feature: the gear action is not in the executor yet; no empty design was made and no pass is claimed.', 'needs_feature: aksi gear belum ada di eksekutor; tidak ada desain kosong dan tidak ada klaim lulus.'));
+    execSet('needs_feature', L('needs_feature: the gear action is not in the executor for a free-text brief yet (use Gear: module, teeth, face width, bore); no empty design was made and no pass is claimed.', 'needs_feature: aksi gear belum ada di eksekutor untuk brief bebas (pakai Gear: modul, gigi, lebar muka, bore); tidak ada desain kosong dan tidak ada klaim lulus.'));
     return Promise.resolve();
   }
   if (/dudukan\s+motor|motor\s+mount|mount(ing)?\s+motor/i.test(t)) {
