@@ -42,7 +42,15 @@ page.setDefaultTimeout(120000);
 const errors = [];
 const responses = [];
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text().slice(0, 200)); });
+page.on('console', (m) => {
+  if (m.type() !== 'error') return;
+  const text = m.text().slice(0, 200);
+  const loc = (typeof m.location === 'function' ? m.location() : null) || {};
+  // L5 (15 Dec 2026): the Studio asks GET /v1/account/config and fails closed. A solver without the accounts
+  // routes yet answers 404; that is the expected disabled state, not a page error.
+  if (/\/v1\/account\/config(?:\?|$)/.test(String(loc.url || '')) && /\b404\b/.test(text)) return;
+  errors.push('console: ' + text);
+});
 page.on('response', async (r) => {
   if (!/\/design\/job\/[^/]+(\?|$)/.test(r.url())) return;
   try { responses.push({ url: r.url(), body: await r.json() }); } catch (e) { /* a poll that was cut off */ }
