@@ -20210,16 +20210,35 @@ function renderExecPanel() {
   Object.keys(execState.answers || {}).forEach((k) => el.append(h('div', { 'data-answer': k }, k + ' = ' + execState.answers[k].value + ' · ' + execState.answers[k].origin.kind + ' (' + execState.answers[k].origin.source + ')')));
 }
 function execSet(status, text, questions) { execState.status = status; execState.text = text; execState.questions = questions || []; renderExecPanel(); logAction('brief', status, text); }
+function execAnswer(k, value) {
+  const v = String(value == null ? '' : value).trim();
+  if (!v) return;
+  execState.answers[k] = { value: v, origin: { kind: 'given', source: L('engineer answer', 'jawaban engineer'), why: L('answer to the executor question', 'jawaban atas pertanyaan eksekutor') } };
+  logAction('answer', 'given', k + ' = ' + v + ' · ' + L('engineer answer', 'jawaban engineer'));
+  execState.status = 'answered'; execState.text = L('Answer recorded as given (engineer answer).', 'Jawaban tercatat given (jawaban engineer).'); execState.questions = [];
+  renderExecPanel();
+}
 function execDefaultWhy() { return L('not in the brief; the executor filled it as an assumption', 'tidak ada di brief; eksekutor mengisinya sebagai asumsi'); }
 function executorBrief(text) {
-  /* B3: Studio does not build parts from brief keywords in executor mode. The outside brain or the engineer
-   * fills the Shape fields through data-idris-action / data-idris-field. This guard only returns null here. */
+  const t = String(text || '').trim(); if (!t) return null;
+  /* B3: motor mount guard only: without a bolt pattern stop with a structured question and build nothing;
+   * with a pattern let the normal chat path handle it; never build a part from keywords here. */
+  if (/dudukan\s+motor|motor\s+mount|mount(ing)?\s+motor/i.test(t)) {
+    const hasPattern = /(pola baut|bolt pattern|pcd|nema\s*(17|23|34)|\bm\d+(?:\.\d+)?\b|\d+\s*[x×]\s*m\d)/i.test(t);
+    if (!hasPattern) {
+      execSet('needs_input', L('needs_input: the motor bolt pattern is missing.', 'needs_input: pola baut motor belum disebut.'), [{
+        k: 'bolt_pattern', question: L('What bolt pattern or motor type does the mount use?', 'Pola baut atau tipe motor apa yang dipakai dudukan ini?'),
+        options: ['NEMA 17', 'NEMA 23', 'Sebutkan pola baut (mis. 4x M5, PCD 47.14)'],
+        why: L('The bolt pattern decides whether the part fits the motor. It is not invented and labelled given.', 'Pola baut menentukan kecocokan dengan motor. Tidak dikarang dan tidak dilabeli given.') }]);
+      return Promise.resolve();
+    }
+  }
   return null;
 }
 { const ca = chatAI; chatAI = async function (text) { if (EXECUTOR_MODE) { const r = executorBrief(text); if (r) return r; } return ca.apply(this, arguments); }; }
 if (EXECUTOR_MODE) setTimeout(renderExecPanel, 0);
 
-window.__idris = { actionLog: () => actionLog.slice(), state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo, exec: { state: () => execState, brief: (t) => executorBrief(t), originOf, dimFmt },
+window.__idris = { actionLog: () => actionLog.slice(), state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo, exec: { state: () => execState, answer: (k, v) => execAnswer(k, v), brief: (t) => executorBrief(t), originOf, dimFmt },
   /* read-only: the design-flow bar, so a spec checks the stages the job really sent */
   proc: () => ({ kind: procState.kind, rule: procState.rule, open: procState.open,
     rows: procRows().map((r) => `${r.stage}:${r.state}`) }),
