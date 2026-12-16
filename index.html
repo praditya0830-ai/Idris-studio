@@ -20512,6 +20512,8 @@ loadSanity().then(() => {
   __idrisApi.sanityModule = sanityMod ? 'kernel/sanity.mjs' : null;
   __idrisApi.sanityLoaded = () => ({ module: sanityMod ? 'kernel/sanity.mjs' : null, hash: sanityHash,
     catalog: !!(sanityCatalog && sanityCatalog.bearings), error: sanityLoadError });
+  /* B1 spec reads these display helpers from the page; the app script is a closure, so expose them here. */
+  window.solverCards = solverCards; window.verdictInfo = verdictInfo; window.stClass = stClass;
   window.__idris = __idrisApi;
 });
 
