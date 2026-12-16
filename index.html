@@ -6304,7 +6304,7 @@ function lpProperties() {
         lpRow(L('Feature steps', 'Langkah fitur'), p.features.length));
       if (partInfo && partInfo.surface) { wrap.append(lpRow(L('Surface area', 'Luas permukaan'), f(partInfo.area / 100, 2) + ' cm²'), lpRow(L('Size', 'Ukuran'), partInfo.size.map((x) => f(x, 1)).join(' × ') + ' mm'));
         wrap.append(h('p', { class: 'lphint' }, L('A surface body has no volume or mass until you Thicken it (Surface → Thicken).', 'Body surface belum punya volume atau massa sampai ditebalkan (Surface → Thicken).'))); }
-      else if (partInfo) { wrap.append(lpRow(L('Mass', 'Massa'), f(partInfo.mass, 1) + ' g'), lpRow(L('Size', 'Ukuran'), partInfo.size.map((x) => f(x, 1)).join(' × ') + ' mm'));
+      else if (partInfo) { wrap.append(lpRow(L('Mass', 'Massa'), partInfo.mass != null ? f(partInfo.mass, 1) + ' g' : 'not_checked'), lpRow(L('Size', 'Ukuran'), partInfo.size.map((x) => f(x, 1)).join(' × ') + ' mm'));
         if (partInfo.weld) wrap.append(h('p', { class: 'lphint' }, weldMassNote(partInfo.weld))); }
       const g = p.gen;
       if (g && Array.isArray(g.params) && g.params.length) {
@@ -6314,8 +6314,9 @@ function lpProperties() {
       }
     }
     wrap.append(h('div', { class: 'cmat', style: 'margin-top:6px' }, h('span', null, L('Material', 'Material')),
-      h('select', { onchange: (e) => { p.material = e.target.value; rebuildPart(); }, 'aria-label': L('Material', 'Material') },
-        Object.entries(PMAT).map(([k, [n, rho]]) => h('option', { value: k, selected: k === p.material }, `${n} · ${rho} g/cm³`))),
+      h('select', { onchange: (e) => { setPartMaterial(p, e.target.value); rebuildPart(); }, 'aria-label': L('Material', 'Material') },
+        [...(p.material && !Object.prototype.hasOwnProperty.call(PMAT, p.material) ? [h('option', { value: '', selected: true }, pmatName(p.material))] : []),
+          ...Object.entries(PMAT).map(([k, [n, rho]]) => h('option', { value: k, selected: k === p.material }, `${n} · ${rho} g/cm³`))]),
       partInfo && !partInfo.surface ? h('span', null, partInfo.weld ? L(`Mass ${f(partInfo.mass, 1)} g (kernel volume × 7.85 kg/dm³ steel) · ${weldMassNote(partInfo.weld)}`, `Massa ${f(partInfo.mass, 1)} g (volume kernel × 7,85 kg/dm³ baja) · ${weldMassNote(partInfo.weld)}`)
         : L(`Mass ${f(partInfo.mass, 1)} g (kernel volume × typical density)`, `Massa ${f(partInfo.mass, 1)} g (volume kernel × densitas tipikal)`)) : null));
     wrap.append(h('div', { class: 'pdoc' }, h('button', { class: 'linkbtn', onclick: () => renamePart() }, L('Rename part', 'Ganti nama part')), ' · ',
@@ -6883,9 +6884,105 @@ const PMAT_ALIAS = { 'X5CrNi18-10': 'stainless', '1.4301': 'stainless', 'AISI 30
 const PMAT_ALIAS_SRC = { 'X5CrNi18-10': 'EN 10088-1 / EN 10027-2: 1.4301 (AISI 304)', '1.4301': 'EN 10088-1 / EN 10027-2: X5CrNi18-10 (AISI 304)', '42CrMo4': 'EN 10083-3 / EN 10027-2: 1.7225 (AISI 4140)', '1.7225': 'EN 10083-3 / EN 10027-2: 42CrMo4 (AISI 4140)', 'AlMgSi1 F31': 'EN 573-3 / EN 515: EN AW-6082 T6 (temper F31 = T6)', 'EN AW-6082 T6': 'EN 573-3 / EN 515: AlMgSi1 F31', 'S235JRG1': 'EN 10025-2 S235JR with a guaranteed impact test', 'S235JR': 'EN 10025-2', 'S355J0': 'EN 10025-2 (355 MPa minimum yield; S235 values are not used)', 'S355J2': 'EN 10025-2' };
 function pmatKey(name) { const k = String(name == null ? '' : name); if (PMAT[k]) return k; const a = PMAT_ALIAS[k]; return a && PMAT[a] ? a : null; }
 function pmatName(name) { const k = pmatKey(name); if (k) return name && name !== k ? `${name} (${PMAT[k][0]})` : PMAT[k][0]; return name ? L(`unknown material (${name})`, `material tidak dikenal (${name})`) : L('no material', 'tanpa material'); }
-function pmatRho(name) { const k = pmatKey(name); return k ? PMAT[k][1] : null; }
+function pmatRho(name) { const k = String(name == null ? '' : name); return Object.prototype.hasOwnProperty.call(PMAT, k) ? PMAT[k][1] : null; }
 function pmatSrc(name) { if (PMAT_ALIAS_SRC[name]) return PMAT_ALIAS_SRC[name]; const k = pmatKey(name); return (k && PMAT_SRC && PMAT_SRC[k]) || null; }
 function pmatOptions() { return [...Object.entries(PMAT).map(([k, [n, rho]]) => [k, `${n} · ${rho} g/cm³`]), ...Object.entries(PMAT_ALIAS).map(([k]) => [k, `${k} · ${PMAT[PMAT_ALIAS[k]][0]} density · ${PMAT[PMAT_ALIAS[k]][1]} g/cm³`])]; }
+/* E6 of 16 Dec 2026: the catalog is PMAT only. A grade name that is another alloy (42CrMo4/4140, EN AW-6082 T6,
+ * S355, C45, bronze) is not silently taken as a catalog family. The mass is shown only when the material is in
+ * the catalog, or when the engineer / solver explicitly chose a substitute and labelled it assumed. */
+const MAT_SAME_GRADE = [
+  [/^(s235jr|s235jrg1|s235|structural steel s235)/i, 'steel'],
+  [/^(x5crni18-10|x5crni1810|1\.4301|aisi 304|304|stainless 304)/i, 'stainless'],
+  [/^(aluminium 6061-t6|al 6061-t6|al6061-t6|al_6061_t6)$/i, 'aluminium'],
+  [/^(ti-6al-4v|titanium)$/i, 'titanium'],
+  [/^(brass cw614n|cw614n)$/i, 'brass'],
+  [/^pla\b/i, 'pla'], [/^abs\b/i, 'abs'], [/^(nylon pa12|pa12)$/i, 'nylon'],
+  [/^(cast iron|cast_iron)/i, 'cast_iron']
+];
+function matCatalogKey(name) {
+  const k = String(name == null ? '' : name).trim();
+  if (!k) return null;
+  if (Object.prototype.hasOwnProperty.call(PMAT, k)) return k;
+  for (const [re, key] of MAT_SAME_GRADE) if (re.test(k)) return key;
+  return null;
+}
+function matShortName(name) {
+  const k = matCatalogKey(name) || String(name == null ? '' : name).trim();
+  const short = { steel: 'S235', aluminium: 'Aluminium 6061-T6', stainless: 'Stainless 304', titanium: 'Ti-6Al-4V',
+    brass: 'Brass CW614N', pla: 'PLA', abs: 'ABS', nylon: 'Nylon PA12', cast_iron: 'Cast iron GJL-250' };
+  if (short[k]) return short[k];
+  return String(name == null ? '' : name).split(' (')[0].trim() || k;
+}
+function matNotCheckedReason(what) {
+  const w = String(what == null ? '' : what).trim() || L('material', 'material');
+  return `belum dicek — material ${w} tidak ada di katalog; densitas bersumber tidak tersedia`;
+}
+function matStatus(p) {
+  const m = matResolved(p);
+  const rawMat = p && p.material != null ? String(p.material) : '';
+  if (m) {
+    const grade = m.grade || m.text || rawMat;
+    const orig = m.text || rawMat || grade;
+    const key = matCatalogKey(grade) || matCatalogKey(m.text) || matCatalogKey(rawMat);
+    const assumed = m.prov === 'assumed' || m.assumed;
+    const differs = !!orig && !!grade && String(orig).trim().toLowerCase() !== String(grade).split(' (')[0].trim().toLowerCase();
+    const sub = !!m.substitute || (assumed && differs);
+    if (sub) {
+      const target = matShortName(grade || key || orig);
+      const rho = m.rho != null ? m.rho : (key ? PMAT[key][1] * 1000 : null);
+      return { known: true, key, display: `${orig} → dihitung sebagai ${target} (assumed, pengganti)`, rho,
+        prov: 'assumed', provLabel: L('assumed — substitute', 'asumsi — pengganti'), source: m.rhoSrc, standard: m.standard,
+        notChecked: null, sub: true, orig, target, what: orig };
+    }
+    if (key && m.rho != null && m.known !== false) {
+      const prov = m.prov || 'given';
+      return { known: true, key, display: grade, rho: m.rho, prov,
+        provLabel: prov === 'assumed' ? L('assumed — ', 'asumsi — ') + (m.why || '') : (prov === 'given' ? L('given in the brief', 'dari brief') : prov),
+        source: m.rhoSrc, standard: m.standard, notChecked: null, sub: false };
+    }
+    const what = orig || grade || rawMat || L('material', 'material');
+    const prov = m.prov || 'given';
+    return { known: false, key, display: grade || rawMat || L('no material', 'tanpa material'), rho: null, prov,
+      provLabel: prov === 'given' ? L('given in the brief', 'dari brief') : (prov === 'assumed' ? L('assumed — ', 'asumsi — ') + (m.why || '') : prov),
+      source: null, standard: m.standard, notChecked: matNotCheckedReason(what), sub: false, what };
+  }
+  if (p && p.materialSub && p.materialSub.from) {
+    const key = matCatalogKey(rawMat) || matCatalogKey(p.materialSub.to);
+    const target = key ? matShortName(key) : String(p.materialSub.to || rawMat);
+    const rho = key ? PMAT[key][1] * 1000 : null;
+    return { known: true, key, display: `${p.materialSub.from} → dihitung sebagai ${target} (assumed, pengganti)`, rho,
+      prov: 'assumed', provLabel: L('assumed — substitute', 'asumsi — pengganti'), source: key ? pmatSrc(key) : null,
+      notChecked: null, sub: true, orig: p.materialSub.from, target };
+  }
+  const key = matCatalogKey(rawMat);
+  if (key && PMAT[key]) {
+    return { known: true, key, display: PMAT[key][0], rho: PMAT[key][1] * 1000,
+      prov: p && p.materialPicked ? 'given' : (typeof matProv === 'function' ? matProv(p).kind : 'assumed'),
+      provLabel: typeof matProvLabel === 'function' ? matProvLabel(p) : '', source: pmatSrc(key), notChecked: null, sub: false };
+  }
+  const what = rawMat || L('material', 'material');
+  return { known: false, key: null, display: rawMat ? pmatName(rawMat) : L('no material', 'tanpa material'), rho: null,
+    prov: typeof matProv === 'function' ? matProv(p).kind : 'assumed',
+    provLabel: typeof matProvLabel === 'function' ? matProvLabel(p) : '', source: null, notChecked: matNotCheckedReason(what), sub: false, what };
+}
+function setPartMaterial(p, v) {
+  if (!p || !v) return;
+  const prev = p.material != null ? String(p.material) : '';
+  const ms = matStatus(p);
+  const targetKey = Object.prototype.hasOwnProperty.call(PMAT, v) ? v : (PMAT_ALIAS[v] && PMAT[PMAT_ALIAS[v]] ? PMAT_ALIAS[v] : null);
+  if (targetKey && prev && targetKey !== prev && !ms.known) {
+    p.materialSub = { from: ms.orig || ms.what || ms.display || prev, to: targetKey };
+    p.material = targetKey;
+  } else if (targetKey && prev && targetKey !== prev && ms.known && !ms.sub) {
+    delete p.materialSub;
+    p.material = targetKey;
+  } else {
+    if (!targetKey) delete p.materialSub;
+    p.material = targetKey || v;
+  }
+  delete p.materialResolved;
+  delete p.materialApprox;
+}
 /* ---- P7 of 14 Dec 2026 (Tim solver): the material is the solver's, and a mass that was never measured is not 0.0 g
  *
  * Muse's chat test wrote "braket L dari pelat baja 3 mm" and Properties showed material "unknown" and "Massa 0.0 g".
@@ -6900,16 +6997,25 @@ function matResolved(p) {
   const r = p && p.materialResolved;
   if (!r || typeof r !== 'object') return null;
   const rho = r.density_kg_m3 != null && isFinite(+r.density_kg_m3) ? +r.density_kg_m3 : null;
+  const prov = String(r.provenance || '');
+  const assumed = !!(r.assumed || r.substitute || r.substitute_of || prov === 'assumed');
   return { text: String(r.text || '').trim(), grade: r.grade || r.name || null, known: !!r.known,
-    rho, rhoSrc: r.density_source || r.source || null, prov: String(r.provenance || ''), why: r.assumed_why || null,
-    standard: r.standard || null };
+    rho, rhoSrc: r.density_source || r.source || null, prov, why: r.assumed_why || null,
+    standard: r.standard || null, assumed,
+    substitute: !!(r.substitute || r.substitute_of || (assumed && r.substitute !== false && String(r.text || '').trim() !== String(r.grade || r.name || '').split(' (')[0].trim())) };
 }
-const matMassG = (p, info) => { const m = matResolved(p);
-  return m && m.rho != null && info && info.vol != null ? info.vol * m.rho / 1e6 : null; };
+const matMassG = (p, info) => { const ms = matStatus(p);
+  return ms.rho != null && info && info.vol != null ? info.vol * ms.rho / 1e6 : null; };
 { const jt = jobOpenTree; if (typeof jt === 'function') jobOpenTree = function (cad) {
     const r = jt.apply(this, arguments); const p = state.part;
-    const res = cad && cad.material_resolved;
-    if (r && p && res && typeof res === 'object') p.materialResolved = res;
+    if (r && p && typeof materialInitFromCad === 'function') {
+      const init = materialInitFromCad(cad);
+      if (init.mr) p.materialResolved = init.mr;
+      if (init.mat && init.mat !== 'aluminium') p.material = init.mat;
+    } else {
+      const res = cad && cad.material_resolved;
+      if (r && p && res && typeof res === 'object') p.materialResolved = res;
+    }
     return r; }; }
 { const lp = lpProperties;
   lpProperties = function () {
@@ -6917,48 +7023,44 @@ const matMassG = (p, info) => { const m = matResolved(p);
     const p = state.part;
     if (!p || !wrap || !wrap.querySelectorAll) return wrap;
     wrap.setAttribute('data-props', 'p7');
-    const m = matResolved(p);
-    const g = matMassG(p, partInfo);
-    /* the kernel's own mass is the volume times a density: with no sourced density there is no mass, not zero */
-    if (g != null && partInfo && !partInfo.surface) { partInfo.mass = g; partInfo.rho = m.rho / 1000; }
+    const ms = matStatus(p);
+    const g = partInfo && !partInfo.surface && partInfo.vol != null && ms.rho != null ? partInfo.vol * ms.rho / 1e6 : null;
+    /* the kernel's own mass is the volume times a sourced density: with no catalog material there is no mass, not zero */
+    if (partInfo && !partInfo.surface) { partInfo.mass = g; partInfo.rho = g != null ? ms.rho / 1000 : null; }
     const rows = [...wrap.querySelectorAll('.lprow')];
     const lab = (r) => (((r.querySelector('b') || {}).textContent) || '').trim();
     const put = (el, txt) => { if (el) el.textContent = txt; };
     const matRow = rows.find((r) => /^(Material|Bahan)$/i.test(lab(r)));
     const massRow = rows.find((r) => /^(Mass|Massa)$/i.test(lab(r)));
-    if (m && matRow) {
-      put(matRow.querySelector('span'), m.grade || m.text || pmatName(p.material));
-      const src = [typeof matProvLabel === 'function' ? matProvLabel(p) : (m.prov || 'assumed'),
-        m.rho != null ? `${f(m.rho / 1000, 3)} g/cm³` : L('no sourced density', 'tanpa densitas bersumber'),
-        m.standard || null].filter(Boolean).join(' · ');
+    if (matRow) {
+      put(matRow.querySelector('span'), ms.display || pmatName(p.material));
+      const src = [ms.provLabel || ms.prov || 'assumed',
+        ms.rho != null ? `${f(ms.rho / 1000, 3)} g/cm³` : L('no sourced density', 'tanpa densitas bersumber'),
+        ms.standard || null].filter(Boolean).join(' · ');
       put(matRow.querySelector('em'), src);
-      matRow.setAttribute('data-material', m.known ? 'known' : 'unknown');
+      matRow.setAttribute('data-material', ms.known ? 'known' : 'unknown');
     }
     if (massRow) {
       if (partInfo && partInfo.surface) { /* a surface has no volume and no mass: the row is already honest */ }
       else if (g != null) {
         put(massRow.querySelector('span'), f(g, 1) + ' g');
-        put(massRow.querySelector('em'), L(`kernel volume ${f(partInfo.vol / 1000, 2)} cm³ × ${f(m.rho / 1000, 3)} g/cm³ (${m.rhoSrc || 'source not given'})`,
-          `volume kernel ${f(partInfo.vol / 1000, 2)} cm³ × ${f(m.rho / 1000, 3)} g/cm³ (${m.rhoSrc || 'sumber tidak disebut'})`));
+        put(massRow.querySelector('em'), L(`kernel volume ${f(partInfo.vol / 1000, 2)} cm³ × ${f(ms.rho / 1000, 3)} g/cm³ (${ms.source || 'source not given'})`,
+          `volume kernel ${f(partInfo.vol / 1000, 2)} cm³ × ${f(ms.rho / 1000, 3)} g/cm³ (${ms.source || 'sumber tidak disebut'})`));
         massRow.setAttribute('data-mass', 'ok');
       } else {
-        const what = (m && (m.text || m.grade)) || String(p.material || '');
-        put(massRow.querySelector('span'), L('not checked', 'belum dicek'));
-        /* the reason needs a place on the row: a row drawn without one gets it now */
+        put(massRow.querySelector('span'), 'not_checked');
         let why = massRow.querySelector('em');
         if (!why) { why = document.createElement('em'); massRow.append(why); }
-        put(why, what
-          ? L(`Massa: belum dicek. Material ‘${what}’ tidak ada di tabel material`, `Massa: belum dicek. Material ‘${what}’ tidak ada di tabel material`)
-          : L('Mass: not checked. The part has no material with a sourced density.', 'Massa: belum dicek. Part ini tidak punya material dengan densitas bersumber.'));
+        put(why, ms.notChecked || matNotCheckedReason(ms.what || ms.display || p.material));
         massRow.setAttribute('data-mass', 'not_checked');
       }
     }
     /* the caption under the material list used to say "× typical density" over a number nobody could source */
     const cap = wrap.querySelector('.cmat span:last-child');
-    if (cap && g != null) put(cap, L(`Mass ${f(g, 1)} g (kernel volume × ${f(m.rho / 1000, 3)} g/cm³, ${m.rhoSrc || 'source not given'})`,
-      `Massa ${f(g, 1)} g (volume kernel × ${f(m.rho / 1000, 3)} g/cm³, ${m.rhoSrc || 'sumber tidak disebut'})`));
-    else if (cap) put(cap, L('Mass not shown: no material with a sourced density (choose one in the list only if you accept it).',
-      'Massa tidak ditampilkan: belum ada material dengan densitas bersumber (pilih dari daftar hanya bila kamu menerimanya).'));
+    if (cap && g != null) put(cap, L(`Mass ${f(g, 1)} g (kernel volume × ${f(ms.rho / 1000, 3)} g/cm³, ${ms.source || 'source not given'})`,
+      `Massa ${f(g, 1)} g (volume kernel × ${f(ms.rho / 1000, 3)} g/cm³, ${ms.source || 'sumber tidak disebut'})`));
+    else if (cap) put(cap, L('Mass not shown: ' + (ms.notChecked || 'no material in the catalog'),
+      'Massa tidak ditampilkan: ' + (ms.notChecked || 'material tidak ada di katalog')));
     return wrap;
   }; }
 /* ISO 261 coarse threads → common tap-drill sizes (ISO 2306) */
@@ -10783,18 +10885,22 @@ function renderPartCad() {
       featForm(fsel.type, edit, () => { fsel.p = { ...edit }; if (narrow()) setChat(false); setLpTab('tree'); rebuildPart(); }, L('Update & rebuild', 'Perbarui & bangun ulang'), () => { partSel = null; renderCad(); setLpTab('tree'); }));
   } else if (partSel === 'mass') {
     /* S11-B3: Mass Properties has its own panel: kernel volume and area, mass = volume × density, and where the density comes from. */
-    const mat = pmatKey(state.part.material) ? [pmatName(state.part.material), pmatRho(state.part.material)] : [pmatName(state.part.material), null];
-    const src = pmatSrc(state.part.material) || L('IDRIS material table (typical value, not a certified lot)', 'Tabel material IDRIS (nilai tipikal, bukan sertifikat lot)');
+    const ms = matStatus(state.part);
+    const mat = [ms.display, ms.rho];
+    const src = ms.source || L('IDRIS material table (typical value, not a certified lot)', 'Tabel material IDRIS (nilai tipikal, bukan sertifikat lot)');
     pr.append(h('h2', null, h('span', null, L('Mass Properties', 'Properti Massa')), h('span', { class: 'phd' }, h('small', null, 'OpenCascade'))));
     if (I && I.surface) pr.append(kvs([[L('Surface area', 'Luas permukaan'), `${f(I.area / 100, 2)} cm²`],
       [L('Size X × Y × Z', 'Ukuran X × Y × Z'), I.size.map((x) => f(x, 2)).join(' × ') + ' mm']]),
       h('p', { class: 'hint' }, L('This is a surface body: the kernel gives an area, not a volume. Thicken it (Surface → Thicken) to get a solid with a mass.', 'Ini body surface: kernel memberi luas, bukan volume. Tebalkan (Surface → Thicken) untuk mendapat solid dengan massa.')));
-    else if (I) pr.append(kvs([[L('Volume', 'Volume'), `${f(I.vol / 1000, 2)} cm³`], [L('Surface area', 'Luas permukaan'), `${f(I.area / 100, 2)} cm²`],
-      [L('Size X × Y × Z', 'Ukuran X × Y × Z'), I.size.map((x) => f(x, 2)).join(' × ') + ' mm'], [L('Density', 'Densitas'), `${I.rho != null ? I.rho : mat[1]} g/cm³ · ${I.rho === 7.85 ? L('steel (structural members)', 'baja (structural member)') : mat[0]}`], [L('Mass', 'Massa'), `${f(I.vol / 1000 * (I.rho != null ? I.rho : mat[1]), 1)} g`]]),
-      I.weld ? h('p', { class: 'hint' }, weldMassNote(I.weld)) : document.createTextNode(''),
-      h('div', { class: 'pform' }, h('label', null, h('span', null, L('Material (drives the density)', 'Material (menentukan densitas)')),
-        h('select', { onchange: (e) => { state.part.material = e.target.value; rebuildPart(); }, 'aria-label': L('Material', 'Material') }, [{ value: '', label: pmatKey(state.part.material) ? null : pmatName(state.part.material) }, ...pmatOptions().map(([k, label]) => ({ value: k, label }))].map((o) => o.label == null ? null : h('option', { value: o.value, selected: o.value === state.part.material }, o.label))))),
-      h('p', { class: 'hint' }, L('Volume and area come from the OpenCascade kernel in this browser. Mass = volume × density. Density source: ', 'Volume dan luas dari kernel OpenCascade di browser ini. Massa = volume × densitas. Sumber densitas: ') + src + '.'));
+    else if (I) { const mg = ms.rho != null ? I.vol * ms.rho / 1e6 : null;
+      pr.append(kvs([[L('Volume', 'Volume'), `${f(I.vol / 1000, 2)} cm³`], [L('Surface area', 'Luas permukaan'), `${f(I.area / 100, 2)} cm²`],
+        [L('Size X × Y × Z', 'Ukuran X × Y × Z'), I.size.map((x) => f(x, 2)).join(' × ') + ' mm'],
+        [L('Density', 'Densitas'), ms.rho != null ? `${f(ms.rho / 1000, 3)} g/cm³ · ${mat[0]}` : 'not_checked'],
+        [L('Mass', 'Massa'), mg != null ? `${f(mg, 1)} g` : `not_checked · ${ms.notChecked || matNotCheckedReason(ms.what || mat[0])}`]]),
+        I.weld ? h('p', { class: 'hint' }, weldMassNote(I.weld)) : document.createTextNode(''),
+        h('div', { class: 'pform' }, h('label', null, h('span', null, L('Material (drives the density)', 'Material (menentukan densitas)')),
+          h('select', { onchange: (e) => { setPartMaterial(state.part, e.target.value); rebuildPart(); }, 'aria-label': L('Material', 'Material') }, [{ value: '', label: pmatKey(state.part.material) ? null : pmatName(state.part.material) }, ...pmatOptions().map(([k, label]) => ({ value: k, label }))].map((o) => o.label == null ? null : h('option', { value: o.value, selected: o.value === state.part.material }, o.label))))),
+        h('p', { class: 'hint' }, L('Volume and area come from the OpenCascade kernel in this browser. Mass = volume × density. Density source: ', 'Volume dan luas dari kernel OpenCascade di browser ini. Massa = volume × densitas. Sumber densitas: ') + src + '.')); }
     else pr.append(para(L('Build a body first.', 'Bangun body dulu.'), 'm'));
   } else if (partSel === 'measure' || cadTab === 'check') {
     pr.append(h('h2', null, h('span', null, L('Measure', 'Ukur')), h('span', { class: 'phd' }, h('small', null, 'OpenCascade'))));
@@ -11580,7 +11686,7 @@ function genChecks0(p, r) {
   if (!rec && g.kind === 'interface') out.push(['warn', L('Strength', 'Kekuatan'), L('Not checked. Safety part.', 'Belum dicek. Bagian keselamatan.')]);
   return out;
 }
-function genMass(p, r) { const rho = pmatRho(p.material); return rho && r ? r.vol / 1000 * rho : null; }
+function genMass(p, r) { const rho = pmatRho(p.material); const rr = rho != null ? rho : (p && p.materialResolved ? matStatus(p).rho / 1000 : null); return rr != null && r ? r.vol / 1000 * rr : null; }
 function renderGenCad() {
   const p = state.part, g = p.gen, r = genRes, kd = GEN_KIND[g.kind] || GEN_KIND.functional, cr = $('#cadCrumb'); cr.innerHTML = '';
   cr.append(h('b', null, 'IDRIS'), h('span', { class: 'sl' }, '/'), h('span', { class: 'pj' }, p.name), h('span', { class: 'sl' }, '/'), h('b', null, L(kd[0], kd[1])));
@@ -11607,8 +11713,11 @@ function renderGenCad() {
     /* S11-ACE-3: sizes live in the Parameters panel on the right, not mixed into this tree. */
     h('details', { class: 'gen-code' }, h('summary', null, L('Show the CAD code', 'Lihat kode CAD')), h('pre', null, g.code)));
   if (g.kind !== 'styling') lf.append(h('div', { class: 'cmat' }, h('span', null, L('Material', 'Material')),
-    h('select', { onchange: (e) => { p.material = e.target.value; savePart(); renderCad(); }, 'aria-label': L('Material', 'Material') }, [{ value: '', label: pmatKey(p.material) ? null : pmatName(p.material) }, ...pmatOptions().map(([k, label]) => ({ value: k, label }))].map((o) => o.label == null ? null : h('option', { value: o.value, selected: o.value === p.material }, o.label))),
-    r ? h('span', null, L(`Mass ${f(genMass(p, r), 1)} g${g.process === 'fdm' ? ' at 100 % infill (a normal print weighs less)' : ''} — kernel volume × typical density`, `Massa ${f(genMass(p, r), 1)} g${g.process === 'fdm' ? ' pada infill 100 % (cetakan biasa lebih ringan)' : ''} — volume kernel × densitas tipikal`)) : null));
+    h('select', { onchange: (e) => { setPartMaterial(p, e.target.value); savePart(); renderCad(); }, 'aria-label': L('Material', 'Material') }, [{ value: '', label: pmatKey(p.material) ? null : pmatName(p.material) }, ...pmatOptions().map(([k, label]) => ({ value: k, label }))].map((o) => o.label == null ? null : h('option', { value: o.value, selected: o.value === p.material }, o.label))),
+    r ? (() => { const ms = matStatus(p), mg = genMass(p, r);
+      return h('span', null, mg != null
+        ? L(`Mass ${f(mg, 1)} g${g.process === 'fdm' ? ' at 100 % infill (a normal print weighs less)' : ''} — kernel volume × ${f(ms.rho / 1000, 3)} g/cm³`, `Massa ${f(mg, 1)} g${g.process === 'fdm' ? ' pada infill 100 % (cetakan biasa lebih ringan)' : ''} — volume kernel × ${f(ms.rho / 1000, 3)} g/cm³`)
+        : `Mass not checked: ${ms.notChecked || matNotCheckedReason(ms.what || p.material)}`); })() : null));
   lf.append(h('div', { class: 'pdoc' }, h('button', { class: 'linkbtn', onclick: () => renamePart() }, L('Rename part', 'Ganti nama part')), ' · ', h('button', { class: 'linkbtn', onclick: () => leavePart() }, L('Close part', 'Tutup part'))));
   /* right: parameters, checks, export */
   const pr = propsEl(); pr.innerHTML = '';
@@ -11675,6 +11784,24 @@ function genAsk(rk, have) {
     chips([{ label: L(`Use an example: ${rec.example}`, `Pakai contoh: ${rec.example}`), text: rec.example }]));
 }
 /* AI path: the solver's /chat may attach { cad: { title, kind, process, material, params, code, missing, expect, read_by } } */
+function materialInitFromCad(cad) {
+  cad = cad && typeof cad === 'object' ? cad : {};
+  let mat = cad.material != null && String(cad.material).trim() ? String(cad.material).trim() : '';
+  let mr = cad.material_resolved && typeof cad.material_resolved === 'object' ? cad.material_resolved : null;
+  const grade = cad.material_grade != null && String(cad.material_grade).trim() ? String(cad.material_grade).trim() : '';
+  if (!mr && grade) {
+    const prov = String(cad.material_provenance || (cad.material_assumed ? 'assumed' : 'given'));
+    const assumed = prov === 'assumed' || !!cad.material_assumed;
+    const texto = String(cad.material_text || cad.material_original || (assumed ? grade : (mat || grade))).slice(0, 120);
+    mr = { text: texto, known: cad.material_known !== false, grade, standard: cad.material_standard || null,
+      source: cad.material_source || null, density_kg_m3: cad.material_density_kg_m3 != null && isFinite(+cad.material_density_kg_m3) ? +cad.material_density_kg_m3 : null,
+      density_source: cad.material_density_source || null, provenance: assumed ? 'assumed' : prov,
+      assumed_why: cad.material_assumed_why || null, substitute: !!cad.material_substitute };
+  }
+  if (mr && grade && !matCatalogKey(grade) && !matCatalogKey(mr.text)) mat = grade;
+  else if (mr && !mat && mr.grade) mat = String(mr.grade);
+  return { mat: mat || 'aluminium', mr };
+}
 function genFromAI(cad) {
   const params = (Array.isArray(cad.params) ? cad.params : []).filter((q) => q && /^[A-Za-z_]\w*$/.test(q.k || '') && isFinite(+q.value)).map((q) => ({
     k: q.k, en: String(q.label || q.k), id: String(q.label_id || q.label || q.k), unit: String(q.unit || ''), min: q.min != null ? +q.min : undefined, max: q.max != null ? +q.max : undefined,
@@ -11685,8 +11812,10 @@ function genFromAI(cad) {
   if (typeof cad.code !== 'string' || !cad.code.trim()) return say(para(L('The AI sent no CAD code.', 'AI tidak mengirim kode CAD.')));
   genPending = null;
   const kind = GEN_KIND[cad.kind] ? cad.kind : 'functional';
-  const np = { id: Date.now().toString(36) + 'a', name: String(cad.title || 'AI part').slice(0, 60), material: cad.material || 'aluminium', features: [],
+  const init = materialInitFromCad(cad);
+  const np = { id: Date.now().toString(36) + 'a', name: String(cad.title || 'AI part').slice(0, 60), material: init.mat, features: [],
     gen: { recipe: null, kind, process: cad.process === 'fdm' ? 'fdm' : cad.process || null, code: cad.code, params, read_by: String(cad.read_by || 'AI'), expect: Array.isArray(cad.expect) ? cad.expect : [] } };
+  if (init.mr) np.materialResolved = init.mr;
   if (state.part) savePart();
   startPart(np);
 }
