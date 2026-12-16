@@ -8887,6 +8887,9 @@ async function rebuildPart(fit) {
     renderCad(); renderTree(); return;
   }
   partBusy = true; renderCad(); const seq = ++partSeq; const _t0 = performance.now(); setDoneWorking(0, (state.part.features || []).length || 1);
+  /* S3-5 of 15 Dec 2026: a rebuild that throws must never be logged or toasted as done. The kernel's real
+     exception is shown and logged, and the misleading "kernel could not load" message is gone. */
+  let rebuildErr = null;
   try {
     const out = await buildPart(); if (seq !== partSeq || !state.part) return;
     partShape = out.body; const parts = [];
@@ -8917,10 +8920,19 @@ async function rebuildPart(fit) {
     setSanityRows(allRows);
     if (EXECUTOR_MODE && sanityHasBad(postRows)) execSet('conflict', L('conflict: sanity post-build refused the measured shape; the kernel measurement is kept as evidence.', 'konflik: cek kewajaran pasca-bangun menolak bentuk terukur; pengukuran kernel disimpan sebagai bukti.'), []);
   } catch (e) {
-    partInfo = null; say(h('div', { class: 'warnbox bad' }, h('b', null, L('The CAD kernel could not load', 'Kernel CAD tidak bisa dimuat')),
-      para(L(`The part tools need the kernel files in a kernel/ (or Kernel/) folder next to index.html (${kernelErrText(e).slice(0, 120)}).`, `Alat part butuh file kernel di folder kernel/ (atau Kernel/) di samping index.html (${kernelErrText(e).slice(0, 120)}).`))));
+    rebuildErr = e;
+    partInfo = null;
+    const msg = kernelErrText(e);
+    const pname = state.part ? state.part.name : 'Part';
+    say(h('div', { class: 'warnbox bad', id: 'rebuildError' }, h('b', null, L('The rebuild failed', 'Rebuild gagal')),
+      para(L(`The kernel refused the geometry: ${msg}`, `Kernel menolak geometrinya: ${msg}`))));
+    logAction('rebuild', 'fail', pname + ' · ' + msg.slice(0, 180));
+    const dm = document.querySelector('#doneMark');
+    if (dm) dm.textContent = L('Rebuild failed', 'Rebuild gagal') + ' · ' + pname + ' · ' + msg.slice(0, 100);
   } finally {
-    partBusy = false; logRebuild(state.part ? state.part.name : 'Part', 1, _t0);
+    partBusy = false;
+    /* Only a rebuild with no exception and no failed feature reaches the "Rebuild selesai" toast. */
+    if (!rebuildErr) logRebuild(state.part ? state.part.name : 'Part', 1, _t0);
     /* Bagian 4: an edit is a different tree than the one the job was built from. The first build of an opened
      * variant is the baseline; every later one is an edit, and it is sent to the server to be built, measured and
      * judged against the locked contract. */
@@ -20492,6 +20504,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
   proc: () => ({ kind: procState.kind, rule: procState.rule, open: procState.open,
     rows: procRows().map((r) => `${r.stage}:${r.state}`) }),
   /* the design job the panel is showing, and a way to start one from a spec or the console */
+  rebuild: () => rebuildPart(true),
   design: { job: () => designJob, start: (m, n) => startDesignJob(m, null, n), render: () => renderJob(), stop: () => jobStop(designJob),
     buildPreview: (i) => jobBuildPreview(designJob, i), highlight: (fid) => jobHighlightFeature(fid),
     queue: (t) => { if (designJob) { (designJob.queue = designJob.queue || []).push(t); renderJob(); } } },
