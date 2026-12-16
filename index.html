@@ -8852,7 +8852,7 @@ function nextPartName() { let i = 1; while (partNameTaken(`Part${i}`)) i++; retu
 function startPart(saved) {
   if (state.busy) return;
   if (state.variants.length || state.data) { resetAll(); }
-  state.part = saved || { name: nextPartName(), material: 'aluminium', features: [] }; partSel = null; partArm = null; partInfo = null;
+  state.part = saved ? { ...saved, name: uniquePartName(saved.name, saved.id) } : { name: nextPartName(), material: 'aluminium', features: [] }; partSel = null; partArm = null; partInfo = null;
   if (!isCad()) setLayout('cad'); hideDock(true); renderTree(); renderCad(); if (!saved) setLpTab('tree');
   if (state.part.features.length) rebuildPart(true);
   else if (!state.part.gen) say(para(L('New part. Start with a primitive (Box, Cylinder, Tube, Sphere) or a Sketch from the toolbar; every step is kept in the feature tree and can be changed later. The CAD kernel (OpenCascade) loads on first use, ≈23 MB once.',
@@ -11667,7 +11667,7 @@ function genStart(rk, vals) {
   const bad = params.find((q) => q.opts ? !q.opts.includes(+q.v) : (+q.v < q.min || +q.v > q.max));
   if (bad) { say(para(bad.opts ? L(`${bad.en}: choose ${bad.opts.join(' or ')} ${bad.unit}.`, `${bad.id}: pilih ${bad.opts.join(' atau ')} ${bad.unit}.`) : L(`${bad.en} must be between ${bad.min} and ${bad.max} ${bad.unit} (you gave ${f(+bad.v, 1)}).`, `${bad.id} harus antara ${bad.min} dan ${bad.max} ${bad.unit} (kamu memberi ${f(+bad.v, 1)}).`))); genPending = { rk, vals: Object.fromEntries(Object.entries(vals).filter(([k]) => k !== bad.k)) }; return; }
   genPending = null;
-  const np = { id: Date.now().toString(36) + 'g', name: uniquePartName(L(rec.en, rec.id)), material: rec.mat || 'aluminium', features: [],
+  const np = { id: Date.now().toString(36) + 'g', name: L(rec.en, rec.id), material: rec.mat || 'aluminium', features: [],
     gen: { recipe: rk, kind: rec.kind, process: rec.process, code: rec.code, params, read_by: 'recipe', probeLabel: rec.probeLabel, showProbe: !rec.probeHidden } };
   if (state.part) savePart();
   startPart(np);
@@ -11693,7 +11693,7 @@ function genFromAI(cad) {
   if (typeof cad.code !== 'string' || !cad.code.trim()) return say(para(L('The AI sent no CAD code.', 'AI tidak mengirim kode CAD.')));
   genPending = null;
   const kind = GEN_KIND[cad.kind] ? cad.kind : 'functional';
-  const np = { id: Date.now().toString(36) + 'a', name: uniquePartName(String(cad.title || 'AI part').slice(0, 60)), material: cad.material || 'aluminium', features: [],
+  const np = { id: Date.now().toString(36) + 'a', name: String(cad.title || 'AI part').slice(0, 60), material: cad.material || 'aluminium', features: [],
     gen: { recipe: null, kind, process: cad.process === 'fdm' ? 'fdm' : cad.process || null, code: cad.code, params, read_by: String(cad.read_by || 'AI'), expect: Array.isArray(cad.expect) ? cad.expect : [] } };
   if (state.part) savePart();
   startPart(np);
