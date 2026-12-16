@@ -18759,8 +18759,11 @@ function bomRows() {
       const material = c.src === 'part' ? mat(c.part.material)[0] : L('standard part (catalog)', 'part standar (katalog)');
       const mass = c.src === 'part' && inf && inf.ok ? inf.vol / 1000 * mat(c.part.material)[1] : null;
       const conf = c.src === 'part' && c.part && c.part.config ? String(c.part.config) : '';
-      const key = c.name + '|' + material, r = rows.get(key) || { name: c.name, qty: 0, material, mass: 0, allMass: true, config: conf, mixed: false };
-      if (conf !== r.config) r.mixed = true;
+      /* E8: quantity only counts copies with the same geometry (and material); different geometry stays its own row */
+      const geo = c.src === 'part' && c.part
+        ? JSON.stringify([c.part.features || [], c.part.gen && c.part.gen.code, c.part.gen && c.part.gen.params, c.part.params, conf, c.mir || null])
+        : JSON.stringify([c.src, c.bolt || c.nut || c.washer || null, c.mir || null]);
+      const key = [c.name, material, geo].join('|'), r = rows.get(key) || { name: c.name, qty: 0, material, mass: 0, allMass: true, config: conf, mixed: false };
       r.qty++; if (mass == null) r.allMass = false; else r.mass += mass; rows.set(key, r); }
     const list = [...rows.values()].map((r) => ({ ...r, config: r.mixed ? '' : r.config }));
     return { source: L('the open assembly, measured by OpenCascade in this browser', 'assembly yang terbuka, diukur OpenCascade di browser ini'), rows: list, hasConfig: list.some((r) => r.config) };
