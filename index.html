@@ -2284,6 +2284,25 @@ const icon = (id) => { const s = document.createElementNS('http://www.w3.org/200
   const u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', '#i-' + id); s.append(u); return s; };
 const f = (n, d = 1) => (n == null || isNaN(n)) ? '–' : Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 const fi = (n) => f(n, 0);
+/* S2-5 (15 Dec 2026): one dimension formatter for Checks, Properties and Measure. Two decimals by default, up to
+ * four when the kernel value really has them (9.525, 7.9375); a value that still had to be rounded is marked ≈. */
+const DIM_IN = 25.4;
+function dimFmt(v) {
+  if (v == null || isNaN(v)) return '–';
+  const n = Number(v), r = +n.toFixed(4), s = String(r);
+  return Math.abs(n - r) > 1e-9 ? '≈' + s : s;
+}
+/** S2-1: a length typed as "2 in" is converted exactly (× 25.4) and keeps its native value and formula. */
+function parseDimInput(raw) {
+  if (typeof raw === 'string') {
+    const s = raw.trim(), m = /^([-+]?(?:\d+\.?\d*|\.\d+))\s*(in|inch|inches|"|”)\s*$/i.exec(s);
+    if (m) {
+      const n = Number(m[1]), mm = +(n * DIM_IN).toFixed(6);
+      return { mm, native: { value: n, unit: 'in', text: `${m[1]} in` }, formula: `${m[1]} in × 25.4 = ${dimFmt(mm)} mm` };
+    }
+  }
+  return { mm: raw === '' ? '' : Number(raw), native: null, formula: null };
+}
 
 /* ---------------------------------------------------------------- state */
 const state = {
@@ -6222,6 +6241,52 @@ function toggleDocMenu() {
   setTimeout(() => document.addEventListener('pointerdown', (e) => { if (!m.contains(e.target) && !b.contains(e.target)) { m.remove(); b.setAttribute('aria-expanded', 'false'); } }, { once: true }), 0);
 }
 const lpRow = (label, value, src) => h('div', { class: 'lprow' }, h('b', null, label), h('span', null, String(value)), src ? h('em', null, src) : null);
+/* S2-1 (15 Dec 2026): every feature value carries its origin. `given` belongs only to a number the engineer
+ * typed. In executor mode a value entered by an agent without a stated origin is `assumed`, because the agent is
+ * not the user. Allowed kinds: given, assumed, computed, standard:<name>, catalog:<name>. */
+const ORIGIN_KINDS = ['given', 'assumed', 'computed'];
+function normOriginKind(k) {
+  const s = String(k == null ? '' : k).trim();
+  if (/^standard:/i.test(s)) return 'standard: ' + s.slice(9).trim();
+  if (/^catalog:/i.test(s)) return 'catalog: ' + s.slice(8).trim();
+  if (s === 'user' || s === 'you') return 'assumed';
+  return ORIGIN_KINDS.includes(s) ? s : 'assumed';
+}
+function defaultAssumedWhy() {
+  return (typeof L === 'function' ? L('not entered by the engineer; assumed from the IDRIS default', 'bukan dari engineer; diasumsikan dari bawaan IDRIS') : 'not entered by the engineer; assumed from the IDRIS default');
+}
+function originOf(f, k) {
+  const o = f && f.origins && f.origins[k];
+  if (o && o.kind) return o;
+  return { kind: 'assumed', why: defaultAssumedWhy() };
+}
+function originSrcText(o) {
+  const k = String(o && o.kind || 'assumed');
+  if (k === 'assumed') return L('assumed — ', 'asumsi — ') + (o && o.why ? o.why : L('reason not given', 'alasan tidak disebut'));
+  if (k === 'given') return L('given', 'dari pengguna');
+  if (k === 'computed') return L('computed', 'dihitung') + (o && o.formula ? ' — ' + o.formula : '');
+  if (k.startsWith('standard:')) return k;
+  if (k.startsWith('catalog:')) return k;
+  return k;
+}
+/** "50.8 mm (2 in, computed)" when the input was in inches; otherwise the value with its unit. */
+function originValueText(v, unit, o) {
+  const u = unit || 'mm';
+  if (o && o.native) return `${dimFmt(v)} ${u} (${o.native.text}, ${o.kind || 'computed'})`;
+  return `${dimFmt(v)}${unit ? ' ' + unit : ''}`.trim();
+}
+function featureSourcesRows(p) {
+  const rows = [];
+  (p.features || []).forEach((f) => { if (f.off) return; const def = FEAT[f.type]; if (!def || !def.fields) return;
+    def.fields.forEach((x) => { if (x.show && !x.show(f.p)) return; const v = f.p ? f.p[x.k] : null;
+      if (v === '' || v == null || typeof v === 'string') return;
+      const o = originOf(f, x.k);
+      rows.push(h('tr', { 'data-size': x.k, 'data-origin': o.kind }, h('td', { style: 'text-align:left' }, L(x.en, x.id)),
+        h('td', null, originValueText(v, x.unit, o)), h('td', { style: 'text-align:left' }, originSrcText(o)))); }); });
+  if (p.material) rows.push(h('tr', { 'data-size': 'material', 'data-origin': matProv(p).kind }, h('td', { style: 'text-align:left' }, L('Material', 'Material')),
+    h('td', null, pmatName(p.material)), h('td', { style: 'text-align:left' }, matProvLabel(p))));
+  return rows;
+}
 /* P9 of 14 Dec 2026 (Tim solver): when the brief names a material without a grade ("bronze", "steel plate"), the
  * solver uses the nearest grade in its table and labels it `assumed`. Properties shows that label as a note, with the
  * reason the solver wrote: a grade chosen for the engineer is never shown as the engineer's own word. */
@@ -6296,15 +6361,16 @@ function lpProperties() {
       else (FEAT[sel.type].fields || []).forEach((x) => {
         const v = sel.p[x.k];
         if (v === '' || v == null || (x.show && !x.show(sel.p))) return;
-        wrap.append(lpRow(L(x.en, x.id), `${v}${x.unit ? ' ' + x.unit : ''}`.trim(), L('user', 'user')));
+        const o = originOf(sel, x.k);
+        wrap.append(lpRow(L(x.en, x.id), originValueText(v, x.unit, o), originSrcText(o)));
       });
       if (sel.note) wrap.append(h('p', { class: 'lphint' }, sel.note));
     } else {
       wrap.append(lpRow(L('Part', 'Part'), p.name), lpRow(L('Material', 'Material'), pmatName(p.material), matProvLabel(p)),
         lpRow(L('Feature steps', 'Langkah fitur'), p.features.length));
-      if (partInfo && partInfo.surface) { wrap.append(lpRow(L('Surface area', 'Luas permukaan'), f(partInfo.area / 100, 2) + ' cm²'), lpRow(L('Size', 'Ukuran'), partInfo.size.map((x) => f(x, 1)).join(' × ') + ' mm'));
+      if (partInfo && partInfo.surface) { wrap.append(lpRow(L('Surface area', 'Luas permukaan'), f(partInfo.area / 100, 2) + ' cm²'), lpRow(L('Size', 'Ukuran'), partInfo.size.map((x) => dimFmt(x)).join(' × ') + ' mm'));
         wrap.append(h('p', { class: 'lphint' }, L('A surface body has no volume or mass until you Thicken it (Surface → Thicken).', 'Body surface belum punya volume atau massa sampai ditebalkan (Surface → Thicken).'))); }
-      else if (partInfo) { wrap.append(lpRow(L('Mass', 'Massa'), f(partInfo.mass, 1) + ' g'), lpRow(L('Size', 'Ukuran'), partInfo.size.map((x) => f(x, 1)).join(' × ') + ' mm'));
+      else if (partInfo) { wrap.append(lpRow(L('Mass', 'Massa'), f(partInfo.mass, 1) + ' g'), lpRow(L('Size', 'Ukuran'), partInfo.size.map((x) => dimFmt(x)).join(' × ') + ' mm'));
         if (partInfo.weld) wrap.append(h('p', { class: 'lphint' }, weldMassNote(partInfo.weld))); }
       const g = p.gen;
       if (g && Array.isArray(g.params) && g.params.length) {
@@ -8888,9 +8954,26 @@ function pform(type, p, onOk, okLabel, onCancel) {
     FEAT[type].fields.forEach((x) => { if (x.show && !x.show(p)) return; if (x.first === false && !state.part.features.some((f) => f.type === 'shape' || f.type === 'push') && !partSel) return;
       const lab = h('label', null, h('span', null, L(x.en, x.id)));
       if (x.t === 'num') lab.append(h('span', { class: 'pnum' }, h('input', { type: 'text', inputmode: 'decimal', value: p[x.k], step: x.step || 'any', 'data-k': x.k, 'data-idris-field': x.k,
-        title: L('A number, or a parameter name / expression (t, t*2, L-10)', 'Angka, atau nama parameter / ekspresi (t, t*2, L-10)'),
-        oninput: (e) => { const v = e.target.value; p[x.k] = v === '' ? '' : (isFinite(+v) || !/[A-Za-z_]/.test(v) ? Number(v) : v); ghost(); } }), x.unit ? h('em', null, x.unit) : null));
-      else lab.append(h('select', { 'data-k': x.k, 'data-idris-field': x.k, onchange: (e) => { p[x.k] = e.target.value; draw(); ghost(); } }, x.opts.map(([v, t]) => h('option', { value: v, selected: v === p[x.k] }, L(...t)))));
+        title: L('A number, a parameter name / expression (t, t*2, L-10), or inches (2 in)', 'Angka, nama parameter / ekspresi (t, t*2, L-10), atau inch (2 in)'),
+        oninput: (e) => { const raw = e.target.value, parsed = parseDimInput(raw);
+          const inch = !!parsed.native;
+          p[x.k] = raw === '' ? '' : (inch ? parsed.mm : (isFinite(+raw) || !/[A-Za-z_]/.test(raw) ? Number(raw) : raw));
+          const stated = e.target.getAttribute('data-idris-origin');
+          const why = e.target.getAttribute('data-idris-origin-why');
+          const formula = e.target.getAttribute('data-idris-origin-formula');
+          const orig = (p.__origins = p.__origins || {});
+          if (inch) orig[x.k] = { kind: 'computed', formula: parsed.formula, native: parsed.native };
+          else if (stated) orig[x.k] = { kind: normOriginKind(stated), why: why || null, formula: formula || null };
+          else if (EXECUTOR_MODE) orig[x.k] = { kind: 'assumed', why: why || L('value entered by the executor without a stated origin; the executor is not the engineer', 'nilai dimasukkan eksekutor tanpa asal yang dinyatakan; eksekutor bukan engineer') };
+          else orig[x.k] = { kind: 'given', why: null };
+          ghost(); } }), x.unit ? h('em', null, x.unit) : null));
+      else lab.append(h('select', { 'data-k': x.k, 'data-idris-field': x.k, onchange: (e) => { p[x.k] = e.target.value;
+        const stated = e.target.getAttribute('data-idris-origin'), why = e.target.getAttribute('data-idris-origin-why');
+        const orig = (p.__origins = p.__origins || {});
+        if (stated) orig[x.k] = { kind: normOriginKind(stated), why: why || null };
+        else if (EXECUTOR_MODE) orig[x.k] = { kind: 'assumed', why: why || L('value entered by the executor without a stated origin; the executor is not the engineer', 'nilai dimasukkan eksekutor tanpa asal yang dinyatakan; eksekutor bukan engineer') };
+        else orig[x.k] = { kind: 'given', why: null };
+        draw(); ghost(); } }, x.opts.map(([v, t]) => h('option', { value: v, selected: v === p[x.k] }, L(...t)))));
       box.append(lab); });
     box.append(h('div', { class: 'pact' }, h('span', { class: 'skp', id: 'skPrev', hidden: true }),
       h('button', { class: 'chip primary', 'data-idris-action': 'form-ok', disabled: partBusy, onclick: onOk }, okLabel), onCancel ? h('button', { class: 'chip', onclick: onCancel }, L('Cancel', 'Batal')) : null)); };
@@ -10707,7 +10790,7 @@ function renderPartCad() {
   ck.append(h('b', null, L('Checks', 'Cek')), h('ul', null,
     h('li', null, h('span', { class: 'cdot ' + (partBusy ? 'run' : bad.length ? 'bad' : I ? 'ok' : ''), 'aria-hidden': 'true' }), h('b', null, L('Model', 'Model')),
       h('span', null, partBusy ? L('rebuilding…', 'membangun ulang…') : bad.length ? L(`${bad.length} feature(s) failed — see the tree`, `${bad.length} fitur gagal — lihat pohon`) : I ? (I.surface ? L(`surface · ${p.features.filter((f) => !f.off).length} features · no volume yet`, `surface · ${p.features.filter((f) => !f.off).length} fitur · belum ada volume`) : L(`solid · ${p.features.filter((f) => !f.off).length} features`, `solid · ${p.features.filter((f) => !f.off).length} fitur`)) : L('empty', 'kosong'))),
-    I ? h('li', null, h('span', { class: 'cdot ok', 'aria-hidden': 'true' }), h('b', null, L('Size', 'Ukuran')), h('span', null, I.size.map((x) => f(x, 1)).join(' × ') + ' mm')) : null,
+    I ? h('li', null, h('span', { class: 'cdot ok', 'aria-hidden': 'true' }), h('b', null, L('Size', 'Ukuran')), h('span', null, I.size.map((x) => dimFmt(x)).join(' × ') + ' mm')) : null,
     (() => {
       /* a strength result keeps its provenance (when, where, which loads) and is never shown as a pass once the
          part or the load case has changed under it */
@@ -10765,7 +10848,7 @@ function renderPartCad() {
   else if (partArm) {
     pr.append(h('h2', null, h('span', null, partArm.n || L(`New ${FEAT[partArm.type].en}`, `${FEAT[partArm.type].id} baru`)), h('span', { class: 'phd' }, h('small', null, 'OpenCascade'))),
       h('p', { class: 'hint' }, partArm.d && partArm.d.en ? L(partArm.d.en, partArm.d.id) : (TOOL_GROUPS.find((g) => g[0] === partArm.type) || [null, null, ''])[2]),
-      pform(partArm.type, partArm.p, () => { p.features.push({ id: Date.now().toString(36), type: partArm.type, p: { ...partArm.p } }); partSel = p.features.length - 1; const fit = p.features.length === 1; partArm = null; viewer.setPreview(null); hideSkLabel(); if (narrow()) setChat(false); setLpTab('tree'); rebuildPart(fit); },
+      pform(partArm.type, partArm.p, () => { const p0 = { ...partArm.p }; const org = { ...(p0.__origins || {}) }; delete p0.__origins; p.features.push({ id: Date.now().toString(36), type: partArm.type, p: p0, origins: org }); partSel = p.features.length - 1; const fit = p.features.length === 1; partArm = null; viewer.setPreview(null); hideSkLabel(); if (narrow()) setChat(false); setLpTab('tree'); rebuildPart(fit); },
         L('Add & build', 'Tambah & bangun'), () => { partArm = null; viewer.setPreview(null); hideSkLabel(); renderCad(); setLpTab('tree'); }));
   } else if (fsel && fsel.type === 'sketch' && fsel.p.prof === 'ents') {
     /* P1a: a lines-and-arcs sketch keeps its entities: show them, and reopen the session to change them */
@@ -10780,17 +10863,17 @@ function renderPartCad() {
     pr.append(h('h2', null, h('span', null, `${partSel + 1}. ${featName(fsel)}`), h('span', { class: 'phd' }, h('small', null, featOf(fsel).label(fsel.p)))),
       ...[fsel.err ? h('div', { class: 'warnbox bad' }, h('b', null, L('This step failed', 'Langkah ini gagal')), h('div', null, fsel.err)) : null,
         fsel.note ? h('p', { class: 'hint' }, fsel.note) : null].filter(Boolean),
-      featForm(fsel.type, edit, () => { fsel.p = { ...edit }; if (narrow()) setChat(false); setLpTab('tree'); rebuildPart(); }, L('Update & rebuild', 'Perbarui & bangun ulang'), () => { partSel = null; renderCad(); setLpTab('tree'); }));
+      featForm(fsel.type, edit, () => { const org = { ...(fsel.origins || {}), ...(edit.__origins || {}) }; delete edit.__origins; fsel.p = { ...edit }; fsel.origins = org; if (narrow()) setChat(false); setLpTab('tree'); rebuildPart(); }, L('Update & rebuild', 'Perbarui & bangun ulang'), () => { partSel = null; renderCad(); setLpTab('tree'); }));
   } else if (partSel === 'mass') {
     /* S11-B3: Mass Properties has its own panel: kernel volume and area, mass = volume × density, and where the density comes from. */
     const mat = pmatKey(state.part.material) ? [pmatName(state.part.material), pmatRho(state.part.material)] : [pmatName(state.part.material), null];
     const src = pmatSrc(state.part.material) || L('IDRIS material table (typical value, not a certified lot)', 'Tabel material IDRIS (nilai tipikal, bukan sertifikat lot)');
     pr.append(h('h2', null, h('span', null, L('Mass Properties', 'Properti Massa')), h('span', { class: 'phd' }, h('small', null, 'OpenCascade'))));
     if (I && I.surface) pr.append(kvs([[L('Surface area', 'Luas permukaan'), `${f(I.area / 100, 2)} cm²`],
-      [L('Size X × Y × Z', 'Ukuran X × Y × Z'), I.size.map((x) => f(x, 2)).join(' × ') + ' mm']]),
+      [L('Size X × Y × Z', 'Ukuran X × Y × Z'), I.size.map((x) => dimFmt(x)).join(' × ') + ' mm']]),
       h('p', { class: 'hint' }, L('This is a surface body: the kernel gives an area, not a volume. Thicken it (Surface → Thicken) to get a solid with a mass.', 'Ini body surface: kernel memberi luas, bukan volume. Tebalkan (Surface → Thicken) untuk mendapat solid dengan massa.')));
     else if (I) pr.append(kvs([[L('Volume', 'Volume'), `${f(I.vol / 1000, 2)} cm³`], [L('Surface area', 'Luas permukaan'), `${f(I.area / 100, 2)} cm²`],
-      [L('Size X × Y × Z', 'Ukuran X × Y × Z'), I.size.map((x) => f(x, 2)).join(' × ') + ' mm'], [L('Density', 'Densitas'), `${I.rho != null ? I.rho : mat[1]} g/cm³ · ${I.rho === 7.85 ? L('steel (structural members)', 'baja (structural member)') : mat[0]}`], [L('Mass', 'Massa'), `${f(I.vol / 1000 * (I.rho != null ? I.rho : mat[1]), 1)} g`]]),
+      [L('Size X × Y × Z', 'Ukuran X × Y × Z'), I.size.map((x) => dimFmt(x)).join(' × ') + ' mm'], [L('Density', 'Densitas'), `${I.rho != null ? I.rho : mat[1]} g/cm³ · ${I.rho === 7.85 ? L('steel (structural members)', 'baja (structural member)') : mat[0]}`], [L('Mass', 'Massa'), `${f(I.vol / 1000 * (I.rho != null ? I.rho : mat[1]), 1)} g`]]),
       I.weld ? h('p', { class: 'hint' }, weldMassNote(I.weld)) : document.createTextNode(''),
       h('div', { class: 'pform' }, h('label', null, h('span', null, L('Material (drives the density)', 'Material (menentukan densitas)')),
         h('select', { onchange: (e) => { state.part.material = e.target.value; rebuildPart(); }, 'aria-label': L('Material', 'Material') }, [{ value: '', label: pmatKey(state.part.material) ? null : pmatName(state.part.material) }, ...pmatOptions().map(([k, label]) => ({ value: k, label }))].map((o) => o.label == null ? null : h('option', { value: o.value, selected: o.value === state.part.material }, o.label))))),
@@ -10799,10 +10882,10 @@ function renderPartCad() {
   } else if (partSel === 'measure' || cadTab === 'check') {
     pr.append(h('h2', null, h('span', null, L('Measure', 'Ukur')), h('span', { class: 'phd' }, h('small', null, 'OpenCascade'))));
     if (I && I.surface) pr.append(kvs([[L('Surface area', 'Luas permukaan'), `${f(I.area / 100, 2)} cm²`],
-      [L('Size X × Y × Z', 'Ukuran X × Y × Z'), I.size.map((x) => f(x, 2)).join(' × ') + ' mm']]),
+      [L('Size X × Y × Z', 'Ukuran X × Y × Z'), I.size.map((x) => dimFmt(x)).join(' × ') + ' mm']]),
       h('p', { class: 'hint' }, L('A surface body has no volume and no mass; the area above is measured by the kernel.', 'Body surface tidak punya volume dan massa; luas di atas diukur kernel.')));
     else if (I) pr.append(kvs([[L('Volume', 'Volume'), `${f(I.vol / 1000, 2)} cm³`], [L('Surface area', 'Luas permukaan'), `${f(I.area / 100, 2)} cm²`],
-      [L('Size X × Y × Z', 'Ukuran X × Y × Z'), I.size.map((x) => f(x, 2)).join(' × ') + ' mm'], [L('Mass', 'Massa'), `${f(I.mass, 1)} g`], [L('Density used', 'Densitas dipakai'), `${I.rho != null ? I.rho : I.mat[1]} g/cm³ (${I.rho === 7.85 ? L('steel, structural members', 'baja, structural member') : I.mat[0] + ', ' + L('typical', 'tipikal')})`]]),
+      [L('Size X × Y × Z', 'Ukuran X × Y × Z'), I.size.map((x) => dimFmt(x)).join(' × ') + ' mm'], [L('Mass', 'Massa'), `${f(I.mass, 1)} g`], [L('Density used', 'Densitas dipakai'), `${I.rho != null ? I.rho : I.mat[1]} g/cm³ (${I.rho === 7.85 ? L('steel, structural members', 'baja, structural member') : I.mat[0] + ', ' + L('typical', 'tipikal')})`]]),
       I.weld ? h('p', { class: 'hint' }, weldMassNote(I.weld)) : document.createTextNode(''),
       h('p', { class: 'hint' }, L('Volume, area and size come from the OpenCascade kernel in this browser. Mass uses a typical density, not a certified material value. No strength check has been run for this part.', 'Volume, luas, dan ukuran berasal dari kernel OpenCascade di browser ini. Massa memakai densitas tipikal, bukan nilai material bersertifikat. Belum ada cek kekuatan untuk part ini.')));
     else pr.append(h('p', { class: 'hint' }, L('Build a body first.', 'Bangun body dulu.')));
@@ -11590,7 +11673,7 @@ function renderGenCad() {
   const ck = $('#cchecks'); ck.innerHTML = '';
   ck.append(h('b', null, L('Checks', 'Cek')), h('ul', null,
     h('li', null, h('span', { class: 'cdot ' + (genBusy ? 'run' : g.err ? 'bad' : r ? 'ok' : ''), 'aria-hidden': 'true' }), h('b', null, L('Model', 'Model')),
-      h('span', null, genBusy ? L('building in the kernel…', 'membangun di kernel…') : g.err ? L('the code failed — see the left panel', 'kodenya gagal — lihat panel kiri') : r ? `${r.bounds[1].map((x, k) => f(x - r.bounds[0][k], 1)).join(' × ')} mm` : '—')),
+      h('span', null, genBusy ? L('building in the kernel…', 'membangun di kernel…') : g.err ? L('the code failed — see the left panel', 'kodenya gagal — lihat panel kiri') : r ? `${r.bounds[1].map((x, k) => dimFmt(x - r.bounds[0][k])).join(' × ')} mm` : '—')),
     ...checks.filter((c) => c[0] !== 'ok').slice(0, 2).map(([c, t, d]) => h('li', { title: d }, h('span', { class: 'cdot ' + c, 'aria-hidden': 'true' }), h('b', null, t), h('span', null, d))),
     checks.length ? h('li', null, h('span', { class: 'cdot ok', 'aria-hidden': 'true' }), h('b', null, `${checks.filter((c) => c[0] === 'ok').length}/${checks.length}`), h('span', null, L('checks passed', 'cek lolos'))) : null),
     h('span', { class: 'u' }, 'mm · g'));
@@ -11617,7 +11700,7 @@ function renderGenCad() {
     if (bad) { say(para(L(`${bad.en} must be between ${bad.min} and ${bad.max} ${bad.unit}.`, `${bad.id} harus antara ${bad.min} dan ${bad.max} ${bad.unit}.`), 'm')); return; }
     g.params.forEach((q) => { if (+edit[q.k] !== +q.v) { q.v = +edit[q.k]; q.src = 'user'; } }); if (narrow()) setChat(false); rebuildGen(false); };
   const form = h('div', { class: 'pform gen-params' }, g.params.map((q) => h('label', null,
-      h('span', { class: 'plab' }, h('span', null, L(q.en, q.id)), h('em', { class: 'psrc' + (q.src === 'user' ? ' you' : ''), title: q.src === 'user' ? L('you changed this', 'kamu yang mengubah ini') : L('IDRIS default — not from you; change it if needed', 'bawaan IDRIS — bukan dari kamu; ubah kalau perlu') }, q.src === 'user' ? L('you', 'kamu') : L('default', 'bawaan'))),
+      h('span', { class: 'plab' }, h('span', null, L(q.en, q.id)), h('em', { class: 'psrc' + (!EXECUTOR_MODE && q.src === 'user' ? ' you' : ''), title: EXECUTOR_MODE ? (q.why || 'assumed') : (q.src === 'user' ? L('you changed this', 'kamu yang mengubah ini') : L('IDRIS default — not from you; change it if needed', 'bawaan IDRIS — bukan dari kamu; ubah kalau perlu')) }, EXECUTOR_MODE ? L('assumed', 'asumsi') : (q.src === 'user' ? L('you', 'kamu') : L('default', 'bawaan')))),
       q.opts ? h('select', { onchange: (e) => { edit[q.k] = +e.target.value; } }, q.opts.map((o) => h('option', { value: o, selected: +o === +q.v }, `${o} ${q.unit}`)))
         : h('span', { class: 'pnum' }, h('input', { type: 'number', inputmode: 'decimal', value: q.v, step: q.step || 'any', min: q.min, max: q.max, oninput: (e) => { edit[q.k] = e.target.value; } }), q.unit ? h('em', null, q.unit) : null))),
     h('div', { class: 'pact' }, h('button', { class: 'chip primary', disabled: genBusy, onclick: apply }, L('Rebuild', 'Bangun ulang'))));
@@ -11678,7 +11761,8 @@ function genAsk(rk, have) {
 function genFromAI(cad) {
   const params = (Array.isArray(cad.params) ? cad.params : []).filter((q) => q && /^[A-Za-z_]\w*$/.test(q.k || '') && isFinite(+q.value)).map((q) => ({
     k: q.k, en: String(q.label || q.k), id: String(q.label_id || q.label || q.k), unit: String(q.unit || ''), min: q.min != null ? +q.min : undefined, max: q.max != null ? +q.max : undefined,
-    v: +q.value, src: q.source === 'user' ? 'user' : 'default', wall: !!q.wall }));
+    v: +q.value, src: (!EXECUTOR_MODE && q.source === 'user') ? 'user' : 'default', wall: !!q.wall,
+    why: EXECUTOR_MODE ? L('value from the agent without a stated origin; the agent is not the user', 'nilai dari agen tanpa asal yang dinyatakan; agen bukan pengguna') : null }));
   if (Array.isArray(cad.missing) && cad.missing.length) { genPending = { ai: true, title: cad.title || 'part', missing: cad.missing };
     if (genAnswered) return;
     return say(para(L(`To build “${cad.title || 'it'}” I still need: ${cad.missing.map((m) => m.question || m.label || m.k || m).join('; ')}. I don't guess sizes.`, `Untuk membangun “${cad.title || 'part ini'}” aku masih butuh: ${cad.missing.map((m) => m.question || m.label || m.k || m).join('; ')}. Aku tidak menebak ukuran.`))); }
@@ -15567,42 +15651,51 @@ function p8ProvLabel(prov, why) {
   return p;
 }
 try { window.__setDesignJob = (j) => { designJob = j; }; } catch (e) { /* no window */ }
-function treeSourcesCard(tree) {
-  const nums = Array.isArray(tree.numbers) ? tree.numbers : [];
-  const box = h('div', { class: 'tree-src', id: 'treeSources' },
+/* One "Sizes and their sources" panel for both doors: P8 contract/tree rows and S2-1 feature-origin rows share the
+ * same card, never two twin panels. */
+function sourcesCard(p) {
+  const tree = p && p.tree && typeof p.tree === 'object' ? p.tree : null;
+  const frows = featureSourcesRows(p || {});
+  if (!tree && !frows.length) return null;
+  const box = h('div', { class: 'tree-src', id: tree ? 'treeSources' : 'featureSources', 'data-panel': 'sizes-and-sources' },
     h('div', { class: 'lphdrow' }, h('span', null, L('Sizes and their sources', 'Ukuran dan sumbernya')),
-      h('small', null, String(tree.read_by || 'IDRIS feature recipe'))));
-  /* the contract rows of the variant this part was opened from, with the provenance the solver stamped on each */
-  const items = p8ContractItems(typeof designJob !== 'undefined' ? designJob : null);
-  if (items.length) {
-    const rows = items.map((it) => {
-      const mm = it.value_mm != null ? it.value_mm : null;
-      const value = mm != null ? `${mm}${it.unit && it.unit !== 'mm' ? ' ' + it.unit : ' mm'}`
-        : (it.value != null ? `${it.value}${it.unit ? ' ' + it.unit : ''}` : '');
-      return { k: String(it.quote || it.id || it.kind || '').replace(/\s+/g, ' ').trim().slice(0, 60),
-        value, prov: it.provenance || it.label || '', why: it.assumed_why || '', id: String(it.id || '') };
-    }).filter((r) => r.k);
-    box.append(h('table', { class: 'grid tree-num', id: 'treeContractRows' },
-      h('tr', null, h('th', null, L('Size', 'Ukuran')), h('th', null, L('Value', 'Nilai')), h('th', null, L('Source', 'Sumber'))),
-      ...rows.map((r) => h('tr', { 'data-k': r.id || r.k, 'data-prov': r.prov }, h('td', { style: 'text-align:left' }, r.k),
-        h('td', null, r.value), h('td', { style: 'text-align:left' }, p8ProvLabel(r.prov, r.why))))));
-    const open = rows.filter((r) => !r.value);
-    if (open.length) box.append(h('p', { class: 'hint' }, L('Rows without a number are shown with the brief\u2019s words: ', 'Baris tanpa angka ditampilkan dengan kata-kata brief: ')
-      + open.map((r) => r.k).join('; ')));
-    return box;
+      h('small', null, tree ? String(tree.read_by || 'IDRIS feature recipe') : 'executor')));
+  if (tree) {
+    const nums = Array.isArray(tree.numbers) ? tree.numbers : [];
+    /* the contract rows of the variant this part was opened from, with the provenance the solver stamped on each */
+    const items = p8ContractItems(typeof designJob !== 'undefined' ? designJob : null);
+    if (items.length) {
+      const rows = items.map((it) => {
+        const mm = it.value_mm != null ? it.value_mm : null;
+        const value = mm != null ? `${mm}${it.unit && it.unit !== 'mm' ? ' ' + it.unit : ' mm'}`
+          : (it.value != null ? `${it.value}${it.unit ? ' ' + it.unit : ''}` : '');
+        return { k: String(it.quote || it.id || it.kind || '').replace(/\s+/g, ' ').trim().slice(0, 60),
+          value, prov: it.provenance || it.label || '', why: it.assumed_why || '', id: String(it.id || '') };
+      }).filter((r) => r.k);
+      box.append(h('table', { class: 'grid tree-num', id: 'treeContractRows' },
+        h('tr', null, h('th', null, L('Size', 'Ukuran')), h('th', null, L('Value', 'Nilai')), h('th', null, L('Source', 'Sumber'))),
+        ...rows.map((r) => h('tr', { 'data-k': r.id || r.k, 'data-prov': r.prov }, h('td', { style: 'text-align:left' }, r.k),
+          h('td', null, r.value), h('td', { style: 'text-align:left' }, p8ProvLabel(r.prov, r.why))))));
+      const open = rows.filter((r) => !r.value);
+      if (open.length) box.append(h('p', { class: 'hint' }, L('Rows without a number are shown with the brief\u2019s words: ', 'Baris tanpa angka ditampilkan dengan kata-kata brief: ')
+        + open.map((r) => r.k).join('; ')));
+    } else if (!nums.length) {
+      box.append(h('p', { class: 'hint' }, L('The solver sent no numbers with this tree, so there is nothing to label here.',
+        'Solver tidak mengirim angka dengan pohon ini, jadi tidak ada yang dilabeli di sini.')));
+    } else {
+      box.append(h('table', { class: 'grid tree-num' },
+        h('tr', null, h('th', null, L('Size', 'Ukuran')), h('th', null, L('Value', 'Nilai')), h('th', null, L('Source', 'Sumber'))),
+        ...nums.map((n) => h('tr', { 'data-k': String(n.k) }, h('td', { style: 'text-align:left' }, String(n.k)),
+          h('td', null, `${n.value}${n.unit ? ' ' + n.unit : ''}`), h('td', { style: 'text-align:left' }, treeSourceLabel(n))))));
+    }
+    if (Array.isArray(tree.missing) && tree.missing.length) {
+      box.append(h('p', { class: 'hint' }, L('Still missing: ', 'Masih kurang: ')
+        + tree.missing.map((m) => m.question || m.k || m).join('; ')));
+    }
   }
-  if (!nums.length) {
-    box.append(h('p', { class: 'hint' }, L('The solver sent no numbers with this tree, so there is nothing to label here.',
-      'Solver tidak mengirim angka dengan pohon ini, jadi tidak ada yang dilabeli di sini.')));
-    return box;
-  }
-  box.append(h('table', { class: 'grid tree-num' },
-    h('tr', null, h('th', null, L('Size', 'Ukuran')), h('th', null, L('Value', 'Nilai')), h('th', null, L('Source', 'Sumber'))),
-    ...nums.map((n) => h('tr', { 'data-k': String(n.k) }, h('td', { style: 'text-align:left' }, String(n.k)),
-      h('td', null, `${n.value}${n.unit ? ' ' + n.unit : ''}`), h('td', { style: 'text-align:left' }, treeSourceLabel(n))))));
-  if (Array.isArray(tree.missing) && tree.missing.length) {
-    box.append(h('p', { class: 'hint' }, L('Still missing: ', 'Masih kurang: ')
-      + tree.missing.map((m) => m.question || m.k || m).join('; ')));
+  if (frows.length) {
+    box.append(h('table', { class: 'grid tree-num', id: 'featureOriginRows' },
+      h('tr', null, ...[L('Size', 'Ukuran'), L('Value', 'Nilai'), L('Source', 'Sumber')].map((t) => h('th', null, t))), ...frows));
   }
   return box;
 }
@@ -15640,7 +15733,10 @@ function treeFailedCard(p, bad) {
     const ol = lf.querySelector('ol.pft');
     const bad = (p.features || []).filter((f) => f.err && !f.off);
     if (bad.length) { const card = treeFailedCard(p, bad); if (ol) ol.before(card); else lf.prepend(card); }
-    if (tree) { const card = treeSourcesCard(tree); if (ol) ol.after(card); else lf.append(card); }
+    /* one panel for P8 and S2-1: contract/tree rows and feature-origin rows are never two twin cards */
+    lf.querySelectorAll('#treeSources, #featureSources, [data-panel="sizes-and-sources"]').forEach((x) => x.remove());
+    const src = sourcesCard(p);
+    if (src) { if (ol) ol.after(src); else lf.append(src); }
     return r;
   }; }
 { const gfa = genFromAI; genFromAI = function (cad) {
@@ -20091,7 +20187,39 @@ const sayLogText = (t) => {
   if (dm && vp) { if (dm.parentElement !== vp) vp.append(dm);
     dm.style.cssText = 'position:absolute;left:12px;bottom:12px;z-index:5;background:rgba(20,24,32,.85);color:#fff;padding:4px 10px;border-radius:6px;font-size:12px;pointer-events:none;max-width:calc(100% - 24px)'; } }
 
-window.__idris = { actionLog: () => actionLog.slice(), state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo,
+/* S2-1 / S2-4 / S2-3 (tahap 1): executor brief layer. A brief the executor can answer locally is handled here:
+ * status, structured questions and answers are shown in #execPanel and written to the action log. An agent value
+ * without a stated origin is assumed (the agent is not the user). No live call is made for these briefs. */
+const execState = { status: EXECUTOR_MODE ? 'idle' : null, text: EXECUTOR_MODE ? L('Executor ready.', 'Eksekutor siap.') : '', questions: [], answers: {} };
+function renderExecPanel() {
+  if (!EXECUTOR_MODE) return;
+  let el = document.querySelector('#execPanel');
+  if (!el) { el = document.createElement('div'); el.id = 'execPanel'; el.setAttribute('data-panel', 'executor-status');
+    el.style.cssText = 'position:fixed;right:12px;bottom:52px;z-index:60;max-width:420px;background:var(--glass,#fff);border:1px solid var(--line,#ccd);border-radius:10px;padding:8px 12px;font-size:12px;box-shadow:0 6px 18px rgba(0,0,0,.12)';
+    document.body.append(el); }
+  el.setAttribute('data-status', execState.status || 'idle');
+  el.innerHTML = '';
+  el.append(h('b', null, L('Executor status', 'Status eksekutor') + ': '), h('span', { id: 'execStatusText' }, execState.text || ''));
+  (execState.questions || []).forEach((q) => {
+    const inp = h('input', { type: 'text', 'data-exec-answer': q.k, placeholder: (q.options || []).join(' / '), 'aria-label': q.question });
+    el.append(h('div', { 'data-question': q.k, style: 'margin-top:6px' }, h('div', null, q.question),
+      q.why ? h('small', { class: 'hint' }, q.why) : null,
+      h('div', { style: 'display:flex;gap:6px;margin-top:4px' }, inp,
+        h('button', { class: 'chip primary', 'data-idris-action': 'answer', onclick: () => execAnswer(q.k, inp.value) }, L('Answer', 'Jawab')))));
+  });
+  Object.keys(execState.answers || {}).forEach((k) => el.append(h('div', { 'data-answer': k }, k + ' = ' + execState.answers[k].value + ' · ' + execState.answers[k].origin.kind + ' (' + execState.answers[k].origin.source + ')')));
+}
+function execSet(status, text, questions) { execState.status = status; execState.text = text; execState.questions = questions || []; renderExecPanel(); logAction('brief', status, text); }
+function execDefaultWhy() { return L('not in the brief; the executor filled it as an assumption', 'tidak ada di brief; eksekutor mengisinya sebagai asumsi'); }
+function executorBrief(text) {
+  /* B3: Studio does not build parts from brief keywords in executor mode. The outside brain or the engineer
+   * fills the Shape fields through data-idris-action / data-idris-field. This guard only returns null here. */
+  return null;
+}
+{ const ca = chatAI; chatAI = async function (text) { if (EXECUTOR_MODE) { const r = executorBrief(text); if (r) return r; } return ca.apply(this, arguments); }; }
+if (EXECUTOR_MODE) setTimeout(renderExecPanel, 0);
+
+window.__idris = { actionLog: () => actionLog.slice(), state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo, exec: { state: () => execState, brief: (t) => executorBrief(t), originOf, dimFmt },
   /* read-only: the design-flow bar, so a spec checks the stages the job really sent */
   proc: () => ({ kind: procState.kind, rule: procState.rule, open: procState.open,
     rows: procRows().map((r) => `${r.stage}:${r.state}`) }),
