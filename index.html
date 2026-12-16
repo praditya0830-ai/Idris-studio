@@ -12168,7 +12168,15 @@ async function assyRebuild(fit) {
   /* E2: a component inserted from a saved part is linked to it by id: the rebuild uses the part as it is saved now,
      so changing the source changes every copy. Each distinct source is built once and cloned for its copies. */
   const saved = new Map(loadParts().map((x) => [x.id, x])), built = new Map(); let unique = 0;
-  const srcOf = (c) => { if (c.link && saved.has(c.link)) c.part = JSON.parse(JSON.stringify(saved.get(c.link))); return c.part; };
+  const sigPart = (p) => JSON.stringify([(p && p.features) || [], p && p.gen && p.gen.code, p && p.gen && p.gen.params, p && p.params, p && p.config]);
+  const srcOf = (c) => { if (c.link && saved.has(c.link)) { const sp = saved.get(c.link), ss = sigPart(sp), cur = c.part ? sigPart(c.part) : null;
+      if (!c.linkSig) c.linkSig = cur == null ? ss : cur;
+      if (ss !== c.linkSig && ss !== cur) { c.part = JSON.parse(JSON.stringify(sp)); c.linkSig = ss; }
+      else if (cur !== c.linkSig) c.linkSig = cur; }
+    return c.part; };
+  const syncPattern = (c) => { if (c.src !== 'part' || !c.patternOf) return;
+    const src = a.comps.find((x) => x.cid === c.patternOf); if (!src || src.src !== 'part' || !src.part) return;
+    c.part = JSON.parse(JSON.stringify(src.part)); };
   const keyOf = (c) => c.src === 'part' ? 'part:' + JSON.stringify([c.part.features, c.part.gen && c.part.gen.code, c.part.gen && c.part.gen.params, c.part.params, c.part.config])
     : c.src + ':' + JSON.stringify(c[c.src]);
   const shapeFor = async (R, c) => { const k = keyOf(c); if (!built.has(k)) { unique++;
@@ -12177,7 +12185,7 @@ async function assyRebuild(fit) {
   try { const R = await kernel();
     for (const [i, c] of a.comps.entries()) {
       setDoneWorking(i + 1, a.comps.length); if (!assyLiveSkip) { assyBuildCaption(i + 1, a.comps.length, c, false); await liveSleep(hold); }
-      if (c.src === 'part') srcOf(c);
+      if (c.src === 'part') { srcOf(c); syncPattern(c); }
       try { let sh = await shapeFor(R, c);
         if (c.rz) sh = sh.rotate(c.rz, [0, 0, 0], [0, 0, 1]); sh = sh.translate(c.t);
         /* S19: a mirrored component is the mirror of its source where the source already is */
@@ -12350,14 +12358,25 @@ function asmPatternPlaces(sh, o) {
   const dx = +((o && o.dx) || 0), dy = +((o && o.dy) || 0), cx = +((o && o.cx) || 0), cy = +((o && o.cy) || 0);
   const pitch = Math.hypot(dx, dy);
   if (kind === 'linear' && !(pitch > 1e-9)) return { refuse: 'pitch', pitch };
+  const grid = kind === 'linear' && Math.abs(dx) > 1e-9 && Math.abs(dy) > 1e-9;
+  const nx = grid ? Math.ceil(Math.sqrt(count)) : count;
+  const ny = grid ? Math.ceil(count / nx) : 1;
   const places = [];
-  for (let i = 1; i < count; i++) {
+  if (grid) {
+    /* E8: a pitch in both X and Y makes a grid (2 x 2 for 4 copies), not a diagonal line */
+    let idx = 0;
+    for (let j = 0; j < ny && places.length < count - 1; j++) for (let i = 0; i < nx && places.length < count - 1; i++) {
+      if (i === 0 && j === 0) continue;
+      idx++; const t = [i * dx, j * dy, 0], c = sh.clone().translate(t);
+      places.push({ i: idx, angle: 0, t, grid: { i, j }, shape: c, box: asmBoxOf(c) });
+    }
+  } else for (let i = 1; i < count; i++) {
     let c, angle = 0, t = null;
     if (kind === 'circular') { angle = 360 * i / count; c = sh.clone().translate([-cx, -cy, 0]).rotate(angle, [0, 0, 0], [0, 0, 1]).translate([cx, cy, 0]); }
     else { t = [i * dx, i * dy, 0]; c = sh.clone().translate(t); }
     places.push({ i, angle, t, shape: c, box: asmBoxOf(c) });
   }
-  return { kind, count, pitch: kind === 'circular' ? 360 / count : pitch, places, env: asmEnvelope([asmBoxOf(sh)].concat(places.map((q) => q.box))) };
+  return { kind, count, grid, nx, ny, pitchX: Math.abs(dx), pitchY: Math.abs(dy), pitch: kind === 'circular' ? 360 / count : pitch, places, env: asmEnvelope([asmBoxOf(sh)].concat(places.map((q) => q.box))) };
 }
 function asmPairVolumes(R, items) {
   const out = [];
@@ -12444,6 +12463,8 @@ async function asmPatternRun() {
   const cs = [];
   for (const q of res.places) {
     const c = JSON.parse(JSON.stringify(p.c)); c.cid = assyNextId(); c.name = `${p.c.name} ${q.i + 1}`; c.manual = true;
+    /* E8: a pattern copy follows its source part: editing the source updates every copy on the next rebuild */
+    c.patternOf = p.c.cid; c.patternOffset = q.t ? q.t.slice() : null; delete c.link;
     if (res.kind === 'circular') { const r = q.angle * Math.PI / 180, ax = p.c.t[0] - ASM_ARGS.pattern.cx, ay = p.c.t[1] - ASM_ARGS.pattern.cy;
       c.t = [ASM_ARGS.pattern.cx + ax * Math.cos(r) - ay * Math.sin(r), ASM_ARGS.pattern.cy + ax * Math.sin(r) + ay * Math.cos(r), p.c.t[2]]; }
     else c.t = [p.c.t[0] + q.t[0], p.c.t[1] + q.t[1], p.c.t[2]];
@@ -12452,9 +12473,15 @@ async function asmPatternRun() {
   await assyRebuild(false);
   const boxes = cs.map((cid) => assyInfo(cid)).filter((x) => x && x.ok).map((x) => x.bounds);
   const env = asmEnvelope([p.inf.bounds].concat(boxes));
-  a.pattern = { kind: res.kind, count: res.count, boxes: boxes.length };
-  say(para(L(`${res.kind === 'circular' ? 'Circular' : 'Linear'} pattern: ${res.count} copies (${res.kind === 'circular' ? `pitch ${f(res.pitch, 2)}\u00b0` : `pitch ${f(res.pitch, 2)} mm`}), ${boxes.length} built by the kernel, envelope ${env.span.map((x) => f(x, 2)).join(' \u00d7 ')} mm, copies overlap 0.00 mm\u00b3 (OpenCascade common volume).`,
-    `Pola ${res.kind === 'circular' ? 'melingkar' : 'linear'}: ${res.count} salinan (${res.kind === 'circular' ? `pitch ${f(res.pitch, 2)}\u00b0` : `jarak ${f(res.pitch, 2)} mm`}), ${boxes.length} dibangun kernel, selubung ${env.span.map((x) => f(x, 2)).join(' \u00d7 ')} mm, salinan bertumpuk 0,00 mm\u00b3 (volume irisan OpenCascade).`)));
+  a.pattern = { kind: res.kind, count: res.count, boxes: boxes.length, grid: !!res.grid, nx: res.nx, ny: res.ny };
+  const head = res.grid
+    ? L(`Grid pattern: ${res.count} copies (pitch X ${f(res.pitchX, 2)} mm, pitch Y ${f(res.pitchY, 2)} mm, ${res.nx} \u00d7 ${res.ny})`, `Pola grid: ${res.count} salinan (jarak X ${f(res.pitchX, 2)} mm, jarak Y ${f(res.pitchY, 2)} mm, ${res.nx} \u00d7 ${res.ny})`)
+    : (res.kind === 'circular'
+      ? L(`Circular pattern: ${res.count} copies (pitch ${f(res.pitch, 2)}\u00b0)`, `Pola melingkar: ${res.count} salinan (pitch ${f(res.pitch, 2)}\u00b0)`)
+      : L(`Linear pattern: ${res.count} copies (pitch ${f(res.pitch, 2)} mm)`, `Pola linear: ${res.count} salinan (jarak ${f(res.pitch, 2)} mm)`));
+  const tailMsg = L(`, ${boxes.length} built by the kernel, envelope ${env.span.map((x) => f(x, 2)).join(' \u00d7 ')} mm, copies overlap 0.00 mm\u00b3 (OpenCascade common volume).`,
+    `, ${boxes.length} dibangun kernel, selubung ${env.span.map((x) => f(x, 2)).join(' \u00d7 ')} mm, salinan bertumpuk 0,00 mm\u00b3 (volume irisan OpenCascade).`);
+  say(para(head + tailMsg));
 }
 async function asmMirrorRun() {
   const p = asmPickComp(); if (p.refuse) return asmRefuse(p);
