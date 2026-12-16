@@ -8986,10 +8986,20 @@ function kernelErrText(e) {
     const d = document.querySelector('#doneMark');
     if (d) d.textContent = L('Rebuild failed', 'Rebuild gagal') + ' · ' + name + ' · ' + step + ' · ' + secs + ' s';
   }; }
+function partNameTaken(name, exceptId) { return loadParts().some((x) => x && x.name === name && (!exceptId || x.id !== exceptId)); }
+function uniquePartName(base, exceptId) {
+  const b = String(base || 'Part').trim().slice(0, 56) || 'Part';
+  if (!partNameTaken(b, exceptId)) return b;
+  let i = 2; while (partNameTaken(`${b} ${i}`, exceptId)) i++;
+  return `${b} ${i}`;
+}
+function nextPartName() { let i = 1; while (partNameTaken(`Part${i}`)) i++; return `Part${i}`; }
 function startPart(saved) {
   if (state.busy) return;
   if (state.variants.length || state.data) { resetAll(); }
-  state.part = saved || { name: 'Part1', material: 'aluminium', features: [] }; partSel = null; partArm = null; partInfo = null;
+  if (saved) { saved.name = uniquePartName(saved.name, saved.id); state.part = saved; }
+  else state.part = { name: nextPartName(), material: 'aluminium', features: [] };
+  partSel = null; partArm = null; partInfo = null;
   if (!isCad()) setLayout('cad'); hideDock(true); renderTree(); renderCad(); if (!saved) setLpTab('tree');
   if (state.part.features.length) rebuildPart(true);
   else if (!state.part.gen) say(para(L('New part. Start with a primitive (Box, Cylinder, Tube, Sphere) or a Sketch from the toolbar; every step is kept in the feature tree and can be changed later. The CAD kernel (OpenCascade) loads on first use, ≈23 MB once.',
@@ -12112,7 +12122,13 @@ function assyStart() {
 }
 function assyLeave() { saveAssy(); state.assy2 = null; assySel = null; assyMesh = null; viewer.clear(); $('#vempty').classList.remove('hide'); renderCad(); renderTree(); }
 function assyNextId() { const a = state.assy2; let i = a.comps.length + 1; while (a.comps.some((c) => c.cid === 'c' + i)) i++; return 'c' + i; }
-function assyInsertPart(part) { const a = state.assy2; const c = { cid: assyNextId(), src: 'part', part: JSON.parse(JSON.stringify(part)), name: part.name, t: [0, 0, 0], rz: 0, ...(part.id && loadParts().some((x) => x.id === part.id) ? { link: part.id } : {}) };
+function assyInsertPart(part) { const a = state.assy2; const base = String(part.name || 'Part').slice(0, 60);
+  const geoKey = JSON.stringify([part.features || [], part.gen && part.gen.code, part.gen && part.gen.params, part.params, part.config]);
+  const geoOf = (x) => JSON.stringify([(x.part && x.part.features) || [], x.part && x.part.gen && x.part.gen.code, x.part && x.part.gen && x.part.gen.params, x.part && x.part.params, x.part && x.part.config]);
+  let name = base, k = 1;
+  for (; ;) { const cand = k === 1 ? base : `${base} ${k}`, same = a.comps.filter((x) => x.src === 'part' && x.name === cand);
+    if (!same.length || same.every((x) => geoOf(x) === geoKey)) { name = cand; break; } k++; }
+  const c = { cid: assyNextId(), src: 'part', part: JSON.parse(JSON.stringify(part)), name, t: [0, 0, 0], rz: 0, ...(part.id && loadParts().some((x) => x.id === part.id) ? { link: part.id } : {}) };
   const top = a.info ? Math.max(0, ...a.info.filter((x) => x.ok).map((x) => x.bounds[1][2])) : 0; c.t[2] = top; a.comps.push(c); assySel = c.cid; assyRebuild(true); }
 async function assyInsertBolt(M, len, at) { const a = state.assy2;
   try { const dm = await catBoltDims(M); const Ls = len || dm.lengths[Math.floor(dm.lengths.length / 3)];
@@ -12665,6 +12681,28 @@ function assyGroup(list) {
   const out = []; rest.forEach((x) => { const same = out.find((y) => y.message === x.message && y.fix === x.fix); if (same) same.count = (same.count || 1) + 1; else out.push({ ...x, count: 1 }); });
   return out;
 }
+function assyRenameDialog(kind) {
+  const old = $('#assyRenameDlg'); if (old) old.remove();
+  const a = state.assy2; if (!a) return;
+  const c = kind === 'comp' ? a.comps.find((x) => x.cid === assySel) : null;
+  if (kind === 'comp' && !c) return say(para(L('Select a component in the assembly tree first.', 'Pilih komponen di pohon assembly dulu.'), 'm'));
+  const cur = c ? c.name : a.name;
+  const inp = h('input', { type: 'text', id: 'assyRenameInput', value: String(cur || ''), maxlength: '60', autocomplete: 'off' });
+  const dlg = h('div', { class: 'libdlg', id: 'assyRenameDlg', role: 'dialog', 'aria-modal': 'true', 'aria-label': c ? L('Rename component', 'Ganti nama komponen') : L('Assembly name', 'Nama assembly'), onclick: (e) => { if (e.target === dlg) dlg.remove(); } });
+  const save = () => {
+    const v = inp.value.trim().slice(0, 60); if (!v) { inp.focus(); return; }
+    if (c) { c.name = v; say(para(L(`Component renamed to ${v}.`, `Komponen diganti nama menjadi ${v}.`), 'm')); }
+    else { a.name = v; say(para(L(`Assembly renamed to ${v}.`, `Assembly diganti nama menjadi ${v}.`), 'm')); }
+    dlg.remove(); saveAssy(); renderCad(); renderTree();
+  };
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); else if (e.key === 'Escape') dlg.remove(); });
+  dlg.append(h('div', { class: 'lib-in' }, h('div', { class: 'lib-h' }, h('b', null, c ? L('Rename component', 'Ganti nama komponen') : L('Rename assembly', 'Ganti nama assembly')),
+    h('button', { class: 'x', 'aria-label': L('Close', 'Tutup'), onclick: () => dlg.remove() }, '✕')),
+    h('div', { class: 'pform' }, h('label', null, h('span', null, L('Name', 'Nama')), inp)),
+    h('div', { class: 'pact' }, h('button', { class: 'chip primary', id: 'assyRenameSave', onclick: save }, L('Save', 'Simpan')),
+      h('button', { class: 'chip', onclick: () => dlg.remove() }, L('Cancel', 'Batal')))));
+  document.body.append(dlg); inp.focus(); inp.select();
+}
 function renderAssyCad() {
   const a = state.assy2, cr = $('#cadCrumb'); cr.innerHTML = '';
   cr.append(h('b', null, 'IDRIS'), h('span', { class: 'sl' }, '/'), h('span', { class: 'pj' }, a.name), h('span', { class: 'sl' }, '/'), h('b', null, L('Assembly', 'Assembly')));
@@ -12690,12 +12728,13 @@ function renderAssyCad() {
     (a.joints || []).length ? h('div', { class: 'gen-src' }, h('b', null, L('Mates (kernel probe)', 'Mate (probe kernel)')), ...(a.joints).map((m) => h('p', { class: 'hint' }, L(`${(a.comps.find((c) => c.cid === m.upper) || {}).name || m.upper} \u2192 ${(a.comps.find((c) => c.cid === m.lower) || {}).name || m.lower} \u00b7 ${m.d ? `\u00d8${f(m.d, 1)} concentric, faces flush \u00b7 probe ${f(m.clear, 2)} mm\u00b3 clear, ${f(m.wall, 2)} mm\u00b3 material` : 'faces flush'} \u00b7 gap ${f(m.gap, 3)} mm`,
       `${(a.comps.find((c) => c.cid === m.upper) || {}).name || m.upper} \u2192 ${(a.comps.find((c) => c.cid === m.lower) || {}).name || m.lower} \u00b7 ${m.d ? `\u00d8${f(m.d, 1)} konsentris, muka rata \u00b7 probe ${f(m.clear, 2)} mm\u00b3 bebas, ${f(m.wall, 2)} mm\u00b3 material` : 'muka rata'} \u00b7 celah ${f(m.gap, 3)} mm`)))) : '',
     asmToolPanel(),
-    h('div', { class: 'pdoc' }, h('button', { class: 'linkbtn', onclick: () => { const n = prompt(L('Assembly name', 'Nama assembly'), a.name); if (n) { a.name = n.slice(0, 60); saveAssy(); renderCad(); } } }, L('Rename', 'Ganti nama')), ' · ', h('button', { class: 'linkbtn', onclick: assyLeave }, L('Close assembly', 'Tutup assembly'))));
+    h('div', { class: 'pdoc' }, h('button', { class: 'linkbtn', id: 'assyRenameBtn', onclick: () => assyRenameDialog('asm') }, L('Rename', 'Ganti nama')), ' · ', h('button', { class: 'linkbtn', onclick: assyLeave }, L('Close assembly', 'Tutup assembly'))));
   const pr = propsEl(); pr.innerHTML = '';
   const c = a.comps.find((x) => x.cid === assySel);
   if (c) { const inf = info.find((x) => x.cid === c.cid), ed = { x: c.t[0], y: c.t[1], z: c.t[2], rz: c.rz };
     const num = (k, lab) => h('label', null, h('span', null, lab), h('span', { class: 'pnum' }, h('input', { type: 'number', value: +(+ed[k]).toFixed(3), step: 'any', oninput: (e) => { ed[k] = +e.target.value; } }), h('em', null, k === 'rz' ? '°' : 'mm')));
     pr.append(...[h('h2', null, h('span', null, c.name), h('span', { class: 'phd' }, h('small', null, c.src === 'bolt' ? 'ISO 4762' : L('Component', 'Komponen')))),
+      h('div', { class: 'pdoc' }, h('button', { class: 'linkbtn', id: 'assyCompRename', onclick: () => assyRenameDialog('comp') }, L('Rename component', 'Ganti nama komponen'))),
       inf && !inf.ok ? h('div', { class: 'warnbox bad' }, inf.err) : null,
       /* E2: a linked component follows its saved source part; Unlink keeps this copy as it is now */
       c.src === 'part' ? (c.link ? h('p', { class: 'm', 'data-idris-field': 'assy.link' }, L(`Linked to the saved part “${c.part.name}”: change and save that part and every linked copy follows on the next rebuild. `, `Terhubung ke part tersimpan “${c.part.name}”: ubah dan simpan part itu, maka semua salinan yang terhubung ikut berubah saat rebuild berikutnya. `),
@@ -20233,7 +20272,7 @@ function assyMass() {
       if (act === 'mass') return assyMass();
       if (act === 'sectionAny' || act === 'dwgSection') return say(h('div', { class: 'warnbox' }, L('Section View cuts one part, not an assembly yet. Open the part from the Library (or Close assembly) to cut it; for the assembly use Interference Detection or Exploded View.', 'Section View memotong satu part, belum assembly. Buka part-nya dari Library (atau Tutup assembly) untuk memotongnya; untuk assembly pakai Interference Detection atau Exploded View.')));
       if (act === 'expPdf' || act === 'drawingAny' || act === 'drawing') return say(h('div', { class: 'warnbox' }, L('Drawings (A3 sheet, PDF / DXF) are made for one part, not an assembly yet. Open the part from the Library to draw it; the assembly exports as STEP or STL (Manage).', 'Gambar kerja (lembar A3, PDF / DXF) dibuat untuk satu part, belum assembly. Buka part-nya dari Library untuk digambar; assembly bisa diekspor sebagai STEP atau STL (Manage).')));
-      if (act === 'rename') { const a = state.assy2, n = prompt(L('Assembly name', 'Nama assembly'), a.name); if (n && n.trim()) { a.name = n.trim().slice(0, 60); saveAssy(); renderCad(); renderTree(); say(para(L(`Assembly renamed to ${a.name}.`, `Assembly diganti nama menjadi ${a.name}.`), 'm')); } return; }
+      if (act === 'rename') { return assyRenameDialog(state.assy2 && state.assy2.comps.some((x) => x.cid === assySel) ? 'comp' : 'asm'); }
     }
     return rf.apply(this, arguments); }; }
 /* ---- P6 (14 Dec 2026, Tim solver): five small dishonest spots in the Studio's own furniture.
