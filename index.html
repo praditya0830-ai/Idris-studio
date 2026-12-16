@@ -20034,10 +20034,12 @@ function assyMass() {
       + L(` Envelope ${hi.map((v, k) => f(v - lo[k], 1)).join(' × ')} mm.`, ` Selubung ${hi.map((v, k) => f(v - lo[k], 1)).join(' × ')} mm.`)),
     kvs(rows.slice(0, 40)), rows.length > 40 ? para(L(`… and ${rows.length - 40} more.`, `… dan ${rows.length - 40} lagi.`), 'm') : null, bad.length ? para(assySkipped(bad)) : null));
 }
-{ const ep = exportPart; exportPart = function (kind) { if (state.assy2 && !state.part) return assyExport(kind === 'step' ? 'step' : 'stl'); return ep.apply(this, arguments); };
-  const ea = exportAP242; exportAP242 = function (assembly) { if (state.assy2 && !state.part) return assyAP242(); return ea.apply(this, arguments); };
+{ const ep = exportPart; exportPart = function (kind) { if (state.assy2) return assyExport(kind === 'step' ? 'step' : 'stl'); return ep.apply(this, arguments); };
+  const ea = exportAP242; exportAP242 = function (assembly) { if (state.assy2) return assyAP242(); return ea.apply(this, arguments); };
   const rf = ribAct; ribAct = function (act) {
-    if (state.assy2 && !state.part) {
+    if (state.assy2) {
+      /* E8: Manage -> Export STEP/STL always exports the open assembly, even on a fresh page with no part shape */
+      if (act === 'expStep' || act === 'expStl') return assyExport(act === 'expStep' ? 'step' : 'stl');
       if (act === 'mass') return assyMass();
       if (act === 'sectionAny' || act === 'dwgSection') return say(h('div', { class: 'warnbox' }, L('Section View cuts one part, not an assembly yet. Open the part from the Library (or Close assembly) to cut it; for the assembly use Interference Detection or Exploded View.', 'Section View memotong satu part, belum assembly. Buka part-nya dari Library (atau Tutup assembly) untuk memotongnya; untuk assembly pakai Interference Detection atau Exploded View.')));
       if (act === 'expPdf' || act === 'drawingAny' || act === 'drawing') return say(h('div', { class: 'warnbox' }, L('Drawings (A3 sheet, PDF / DXF) are made for one part, not an assembly yet. Open the part from the Library to draw it; the assembly exports as STEP or STL (Manage).', 'Gambar kerja (lembar A3, PDF / DXF) dibuat untuk satu part, belum assembly. Buka part-nya dari Library untuk digambar; assembly bisa diekspor sebagai STEP atau STL (Manage).')));
