@@ -2284,6 +2284,25 @@ const icon = (id) => { const s = document.createElementNS('http://www.w3.org/200
   const u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', '#i-' + id); s.append(u); return s; };
 const f = (n, d = 1) => (n == null || isNaN(n)) ? '–' : Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 const fi = (n) => f(n, 0);
+/* S2-5 (15 Dec 2026): one dimension formatter for Checks, Properties and Measure. Two decimals by default, up to
+ * four when the kernel value really has them (9.525, 7.9375); a value that still had to be rounded is marked ≈. */
+const DIM_IN = 25.4;
+function dimFmt(v) {
+  if (v == null || isNaN(v)) return '–';
+  const n = Number(v), r = +n.toFixed(4), s = String(r);
+  return Math.abs(n - r) > 1e-9 ? '≈' + s : s;
+}
+/** S2-1: a length typed as "2 in" is converted exactly (× 25.4) and keeps its native value and formula. */
+function parseDimInput(raw) {
+  if (typeof raw === 'string') {
+    const s = raw.trim(), m = /^([-+]?(?:\d+\.?\d*|\.\d+))\s*(in|inch|inches|"|”)\s*$/i.exec(s);
+    if (m) {
+      const n = Number(m[1]), mm = +(n * DIM_IN).toFixed(6);
+      return { mm, native: { value: n, unit: 'in', text: `${m[1]} in` }, formula: `${m[1]} in × 25.4 = ${dimFmt(mm)} mm` };
+    }
+  }
+  return { mm: raw === '' ? '' : Number(raw), native: null, formula: null };
+}
 
 /* ---------------------------------------------------------------- state */
 const state = {
@@ -2301,7 +2320,9 @@ const panelPrefs = (() => { try { return JSON.parse(localStorage.getItem(PANELS_
 const savePanels = () => { try { localStorage.setItem(PANELS_KEY, JSON.stringify(panelPrefs)); } catch (e) { /* in-memory only */ } };
 const wideTree = () => !matchMedia('(max-width:700px)').matches;
 const resizeSoon = () => setTimeout(() => { if (typeof viewer !== 'undefined') viewer.resize(); }, 220);
-/* G3 executor mode (display only): ?mode=executor keeps the AI panel and Work loop popup from opening themselves. */ const EXECUTOR_MODE = qs.get('mode') === 'executor'; if (EXECUTOR_MODE) document.body.classList.add('executor'); function setChat(on, user) {
+/* G3 executor mode (display only): ?mode=executor keeps the AI panel and Work loop popup from opening themselves. */ const EXECUTOR_MODE = qs.get('mode') === 'executor'; if (EXECUTOR_MODE) document.body.classList.add('executor');
+/* S3-4 (15 Dec 2026): sanity rows shown in Checks and the contract panel (initialized before first render). */
+let lastSanity = []; function setChat(on, user) {
   if (EXECUTOR_MODE && on && !user) return;   /* G3: in executor mode only a click that asks for the chat opens it */
   if (!narrow()) { document.body.classList.toggle('hide-chat', !on); panelPrefs.chat = !!on; savePanels(); $('#cAi').classList.toggle('on', on); if (on) $('#edgeChat').classList.remove('unread'); resizeSoon(); return; }
   document.body.classList.toggle('chat-open', on); $('#cAi').classList.toggle('on', on); if (on && !wideTree()) setTree(false);   // only the phone tree is a flyout
@@ -5817,7 +5838,7 @@ function renderCad() {
   const ck = $('#cchecks'); ck.innerHTML = '';
   let st = null; if (v) { try { st = plainStatus(v); } catch (e) { st = null; } }
   ck.append(h('b', null, L('Checks', 'Cek')), st ? h('ul', null, st.map(([c, t, d]) => h('li', { title: d }, h('span', { class: 'cdot ' + c, 'aria-hidden': 'true' }), h('b', null, t), h('span', null, String(d)))))
-    : h('span', { class: 'u', style: 'margin-left:0;font-family:var(--sans)' }, L('Open a variant to see its checks.', 'Buka sebuah varian untuk melihat hasil ceknya.')), h('span', { class: 'u' }, 'mm · kg · s'));
+    : h('span', { class: 'u', style: 'margin-left:0;font-family:var(--sans)' }, L('Open a variant to see its checks.', 'Buka sebuah varian untuk melihat hasil ceknya.')), ...sanityCheckLis(), h('span', { class: 'u' }, 'mm · kg · s'));
   const hist = renderHistory(); if (hist) ck.prepend(hist);
   requestAnimationFrame(() => { $('#viewport').style.setProperty('--ckH', ck.offsetHeight + 'px'); });
   /* left: variants, feature tree note, material + mass */
@@ -5828,6 +5849,7 @@ function renderCad() {
   lf.append(h('div', { class: 'lphdrow' }, h('span', null, L('Feature tree', 'Pohon fitur')), h('small', null, v ? v.name : '')));
   lf.append(h('div', { class: 'cpend', style: 'padding:0 12px 4px' }, L('Feature steps (Sketch → Extrude → Hole → Fillet) appear here once the solver sends the feature tree. Today a design is built from its parameters: change them on the right or ask IDRIS.',
     'Langkah fitur (Sketch → Extrude → Hole → Fillet) muncul di sini setelah solver mengirim pohon fitur. Untuk sekarang desain dibangun dari parameternya: ubah di kanan atau minta IDRIS.')));
+  const sbv = sanityBlock(lastSanity || []); if (sbv) lf.append(sbv);
   if (v) { const r = (state.data && state.data.requirements) || {}, hm = (v.materials && v.materials.housing) || r.housing_material, gm = (v.materials && v.materials.gear) || r.gear_material;
     lf.append(h('div', { class: 'cmat', style: 'margin:0 12px' }, h('span', null, L('Material', 'Material')), h('b', null, [hm && `${L('Housing', 'Housing')} ${hm}`, gm && `${L('Gears', 'Gear')} ${gm}`].filter(Boolean).join(' · ') || '—'),
       v.mass_kg && isFinite(v.mass_kg.total) ? h('span', null, L(`Total mass ${f(v.mass_kg.total, 2)} kg`, `Massa total ${f(v.mass_kg.total, 2)} kg`)) : null)); }
@@ -6222,6 +6244,52 @@ function toggleDocMenu() {
   setTimeout(() => document.addEventListener('pointerdown', (e) => { if (!m.contains(e.target) && !b.contains(e.target)) { m.remove(); b.setAttribute('aria-expanded', 'false'); } }, { once: true }), 0);
 }
 const lpRow = (label, value, src) => h('div', { class: 'lprow' }, h('b', null, label), h('span', null, String(value)), src ? h('em', null, src) : null);
+/* S2-1 (15 Dec 2026): every feature value carries its origin. `given` belongs only to a number the engineer
+ * typed. In executor mode a value entered by an agent without a stated origin is `assumed`, because the agent is
+ * not the user. Allowed kinds: given, assumed, computed, standard:<name>, catalog:<name>. */
+const ORIGIN_KINDS = ['given', 'assumed', 'computed'];
+function normOriginKind(k) {
+  const s = String(k == null ? '' : k).trim();
+  if (/^standard:/i.test(s)) return 'standard: ' + s.slice(9).trim();
+  if (/^catalog:/i.test(s)) return 'catalog: ' + s.slice(8).trim();
+  if (s === 'user' || s === 'you') return 'assumed';
+  return ORIGIN_KINDS.includes(s) ? s : 'assumed';
+}
+function defaultAssumedWhy() {
+  return (typeof L === 'function' ? L('not entered by the engineer; assumed from the IDRIS default', 'bukan dari engineer; diasumsikan dari bawaan IDRIS') : 'not entered by the engineer; assumed from the IDRIS default');
+}
+function originOf(f, k) {
+  const o = f && f.origins && f.origins[k];
+  if (o && o.kind) return o;
+  return { kind: 'assumed', why: defaultAssumedWhy() };
+}
+function originSrcText(o) {
+  const k = String(o && o.kind || 'assumed');
+  if (k === 'assumed') return L('assumed — ', 'asumsi — ') + (o && o.why ? o.why : L('reason not given', 'alasan tidak disebut'));
+  if (k === 'given') return L('given', 'dari pengguna');
+  if (k === 'computed') return L('computed', 'dihitung') + (o && o.formula ? ' — ' + o.formula : '');
+  if (k.startsWith('standard:')) return k;
+  if (k.startsWith('catalog:')) return k;
+  return k;
+}
+/** "50.8 mm (2 in, computed)" when the input was in inches; otherwise the value with its unit. */
+function originValueText(v, unit, o) {
+  const u = unit || 'mm';
+  if (o && o.native) return `${dimFmt(v)} ${u} (${o.native.text}, ${o.kind || 'computed'})`;
+  return `${dimFmt(v)}${unit ? ' ' + unit : ''}`.trim();
+}
+function featureSourcesRows(p) {
+  const rows = [];
+  (p.features || []).forEach((f) => { if (f.off) return; const def = FEAT[f.type]; if (!def || !def.fields) return;
+    def.fields.forEach((x) => { if (x.show && !x.show(f.p)) return; const v = f.p ? f.p[x.k] : null;
+      if (v === '' || v == null || typeof v === 'string') return;
+      const o = originOf(f, x.k);
+      rows.push(h('tr', { 'data-size': x.k, 'data-origin': o.kind }, h('td', { style: 'text-align:left' }, L(x.en, x.id)),
+        h('td', null, originValueText(v, x.unit, o)), h('td', { style: 'text-align:left' }, originSrcText(o)))); }); });
+  if (p.material) rows.push(h('tr', { 'data-size': 'material', 'data-origin': matProv(p).kind }, h('td', { style: 'text-align:left' }, L('Material', 'Material')),
+    h('td', null, pmatName(p.material)), h('td', { style: 'text-align:left' }, matProvLabel(p))));
+  return rows;
+}
 /* P9 of 14 Dec 2026 (Tim solver): when the brief names a material without a grade ("bronze", "steel plate"), the
  * solver uses the nearest grade in its table and labels it `assumed`. Properties shows that label as a note, with the
  * reason the solver wrote: a grade chosen for the engineer is never shown as the engineer's own word. */
@@ -6296,15 +6364,23 @@ function lpProperties() {
       else (FEAT[sel.type].fields || []).forEach((x) => {
         const v = sel.p[x.k];
         if (v === '' || v == null || (x.show && !x.show(sel.p))) return;
-        wrap.append(lpRow(L(x.en, x.id), `${v}${x.unit ? ' ' + x.unit : ''}`.trim(), L('user', 'user')));
+        const o = originOf(sel, x.k);
+        wrap.append(lpRow(L(x.en, x.id), originValueText(v, x.unit, o), originSrcText(o)));
       });
+      if (sel.type === 'gear') {
+        wrap.append(lpRow(L('Profile', 'Profil'), L('simple, not involute', 'sederhana, bukan involute')));
+        if (partInfo && !partInfo.surface) wrap.append(lpRow(L('Mass', 'Massa'), '≈ ' + f(partInfo.mass, 1) + ' g', L('simple gear profile, mass approximate', 'profil gear sederhana, massa perkiraan')));
+        wrap.append(lpRow(L('Strength check', 'Cek kekuatan'), L('not used for this simple profile', 'tidak dipakai untuk profil sederhana ini')));
+      }
       if (sel.note) wrap.append(h('p', { class: 'lphint' }, sel.note));
     } else {
       wrap.append(lpRow(L('Part', 'Part'), p.name), lpRow(L('Material', 'Material'), pmatName(p.material), matProvLabel(p)),
         lpRow(L('Feature steps', 'Langkah fitur'), p.features.length));
-      if (partInfo && partInfo.surface) { wrap.append(lpRow(L('Surface area', 'Luas permukaan'), f(partInfo.area / 100, 2) + ' cm²'), lpRow(L('Size', 'Ukuran'), partInfo.size.map((x) => f(x, 1)).join(' × ') + ' mm'));
+      if (partInfo && partInfo.surface) { wrap.append(lpRow(L('Surface area', 'Luas permukaan'), f(partInfo.area / 100, 2) + ' cm²'), lpRow(L('Size', 'Ukuran'), partInfo.size.map((x) => dimFmt(x)).join(' × ') + ' mm'));
         wrap.append(h('p', { class: 'lphint' }, L('A surface body has no volume or mass until you Thicken it (Surface → Thicken).', 'Body surface belum punya volume atau massa sampai ditebalkan (Surface → Thicken).'))); }
-      else if (partInfo) { wrap.append(lpRow(L('Mass', 'Massa'), partInfo.mass != null ? f(partInfo.mass, 1) + ' g' : 'not_checked'), lpRow(L('Size', 'Ukuran'), partInfo.size.map((x) => f(x, 1)).join(' × ') + ' mm'));
+      else if (partInfo) { const simpleGear = (p.features || []).some((ft) => ft && ft.type === 'gear');
+        wrap.append(lpRow(L('Mass', 'Massa'), partInfo.mass != null ? (simpleGear ? '≈ ' : '') + f(partInfo.mass, 1) + ' g' : 'not_checked'), lpRow(L('Size', 'Ukuran'), partInfo.size.map((x) => dimFmt(x)).join(' × ') + ' mm'));
+        if (simpleGear && partInfo.mass != null) wrap.append(h('p', { class: 'lphint' }, L('Mass is approximate (≈) for a simple gear profile; the gear is not used for strength checks.', 'Massa perkiraan (≈) untuk profil gear sederhana; gear ini tidak dipakai untuk cek kekuatan.')));
         if (partInfo.weld) wrap.append(h('p', { class: 'lphint' }, weldMassNote(partInfo.weld))); }
       const g = p.gen;
       if (g && Array.isArray(g.params) && g.params.length) {
@@ -7318,6 +7394,14 @@ function resolveParams(p, scope, type) {
   return out;
 }
 const FEAT = {
+  gear: { en: 'Gear (simple profile, not involute)', id: 'Gear (profil sederhana, bukan involute)', fields: [
+      N('m', 'Module', 'Modul', 'mm', 2, { min: 0.1 }),
+      N('z', 'Teeth', 'Jumlah gigi', '', 20, { step: 1, min: 3 }),
+      N('b', 'Face width', 'Lebar muka', 'mm', 10, { min: 0.1 }),
+      N('bore', 'Bore', 'Bore', 'mm', 8, { min: 0 }),
+      N('x', 'Centre X', 'Pusat X', 'mm', 0), N('y', 'Centre Y', 'Pusat Y', 'mm', 0),
+      S('op', 'With the body', 'Terhadap body', OPS, 'add', { first: false })],
+    label: (p) => `Gear m${p.m} z${p.z} · Ø${+(p.m * p.z).toFixed(4)} / Ø${+(p.m * (p.z + 2)).toFixed(4)} · ${L('simple profile, not involute', 'profil sederhana, bukan involute')}` },
   shape: { en: 'Shape', id: 'Shape', fields: [S('kind', 'Shape', 'Bentuk', [['box', ['Box', 'Balok']], ['cyl', ['Cylinder', 'Silinder']], ['tube', ['Tube', 'Tabung']], ['sphere', ['Sphere', 'Bola']]], 'box'),
       N('L', 'Length X', 'Panjang X', 'mm', 100, { show: (p) => p.kind === 'box' }), N('W', 'Width Y', 'Lebar Y', 'mm', 60, { show: (p) => p.kind === 'box' }),
       N('D', 'Diameter', 'Diameter', 'mm', 40, { show: (p) => p.kind !== 'box' }), N('Di', 'Inner diameter', 'Diameter dalam', 'mm', 20, { show: (p) => p.kind === 'tube' }),
@@ -7967,6 +8051,33 @@ async function buildPart(pArg) {
           t = R.makeCylinder(pos(q.D) / 2, pos(q.H), [+q.x, +q.y, +q.z], [0, 0, 1]).cut(R.makeCylinder(pos(q.Di) / 2, +q.H + 2, [+q.x, +q.y, +q.z - 1], [0, 0, 1])); }
         else t = R.makeSphere(pos(q.D) / 2).translate([+q.x, +q.y, +q.z + +q.D / 2]);
         apply(t, body ? (q.op || 'add') : 'add');
+      } else if (ft.type === 'gear') {
+        /* S2-3 stage 2: spur gear action. Module and teeth set pitch Ø = m·z and tip Ø = m·(z+2);
+           the kernel builds the teeth outline and measures the body. */
+        const m = +q.m, z = Math.round(+q.z), bw = pos(q.b), bore = Math.max(0, +q.bore || 0);
+        if (!(m > 0)) throw new Error(L('Module must be above 0 mm.', 'Modul harus di atas 0 mm.'));
+        if (!(z >= 3)) throw new Error(L('Teeth must be a whole number, 3 or more.', 'Jumlah gigi harus bilangan bulat, 3 atau lebih.'));
+        const pitch = m * z, tip = m * (z + 2), root = m * Math.max(1, z - 2.5);
+        const tipR = tip / 2, rootR = root / 2;
+        if (bore >= 2 * rootR) throw new Error(L('Bore must fit inside the root diameter.', 'Bore harus muat di dalam diameter akar gigi.'));
+        const pts = [];
+        for (let i = 0; i < z; i++) {
+          const step = 2 * Math.PI / z, a0 = i * step;
+          [[-0.42, rootR], [0, tipR], [0.42, rootR]].forEach(([f, r]) => {
+            const a = a0 + f * step; pts.push([r * Math.cos(a), r * Math.sin(a)]);
+          });
+        }
+        let pen = R.draw().movePointerTo(pts[0]);
+        for (let i = 1; i < pts.length; i++) pen = pen.lineTo(pts[i]);
+        let t = pen.close().sketchOnPlane('XY', 0).extrude(bw);
+        if (bore > 0) t = t.cut(R.makeCylinder(bore / 2, bw + 2, [0, 0, -1], [0, 0, 1]));
+        t = t.translate(+q.x || 0, +q.y || 0, 0);
+        apply(t, body ? (q.op || 'add') : 'add');
+        ft.gear = { module_mm: m, teeth: z, face_width_mm: bw, bore_mm: bore,
+          pitch_diameter_mm: +pitch.toFixed(6), tip_diameter_mm: +tip.toFixed(6), outline_points: pts.length,
+          profile: 'simple straight-sided (not involute)', strength_check: false, mass_approximate: true };
+        ft.note = L(`Gear m${m} z${z}: pitch Ø ${dimFmt(pitch)} mm (m·z), tip Ø ${dimFmt(tip)} mm (m·(z+2)), face ${dimFmt(bw)} mm, bore Ø ${dimFmt(bore)} mm. Outline from ${pts.length} points, measured by the kernel. Simple straight-sided profile, not an involute; mass is approximate (≈) and this gear is not used for strength checks.`,
+          `Gear m${m} z${z}: pitch Ø ${dimFmt(pitch)} mm (m·z), kepala Ø ${dimFmt(tip)} mm (m·(z+2)), lebar muka ${dimFmt(bw)} mm, bore Ø ${dimFmt(bore)} mm. Profil dari ${pts.length} titik, diukur kernel. Profil sederhana bersisi lurus, bukan involute; massa perkiraan (≈) dan gear ini tidak dipakai untuk cek kekuatan.`);
       } else if (ft.type === 'sketch') {
         const driven = { ...q, ...(dims[ft.id] || {}) };
         /* S21: an ellipse or spline profile is checked here, so the tree marks the sketch step that is wrong, not
@@ -8862,7 +8973,25 @@ function meshToSTL(m) {
 const zUp = (m) => { const v = Float32Array.from(m.vertices); for (let i = 0; i < v.length; i += 3) { const y = v[i + 1]; v[i + 1] = v[i + 2]; v[i + 2] = -y; } return { vertices: v, triangles: m.triangles }; };
 let partShape = null;
 async function rebuildPart(fit) {
-  if (!state.part) return; partBusy = true; renderCad(); const seq = ++partSeq; const _t0 = performance.now(); setDoneWorking(0, (state.part.features || []).length || 1);
+  if (!state.part) return;
+  /* D4: deterministic pre-build sanity from the recipe + origins before the kernel is called. A conflict/fail blocks
+   * the kernel; warnings pass through and stay visible in Checks and the contract panel. */
+  const preRows = sanityPreRows(execState.briefText || '');
+  if (sanityHasBad(preRows)) {
+    lastSanityPost = []; setSanityRows(preRows);
+    const bad = preRows.filter((r) => r.state === 'conflict' || r.state === 'fail');
+    const reason = bad.map((r) => `${r.check || r.id}${r.reason ? ': ' + r.reason : ''}`).join('; ').slice(0, 140) || 'pre-build sanity';
+    const pname = state.part ? state.part.name : 'Part';
+    logAction('rebuild', 'fail', `${pname} · sanity pre-build: ${reason} (kernel not run)`);
+    const dm = document.querySelector('#doneMark');
+    if (dm) dm.textContent = L('Rebuild failed', 'Rebuild gagal') + ' · ' + pname + ' · ' + reason.slice(0, 100);
+    if (EXECUTOR_MODE) execSet('conflict', L('conflict: sanity pre-build refused the feature values; the kernel was not run.', 'konflik: cek kewajaran pra-bangun menolak nilai fitur; kernel tidak dijalankan.'), []);
+    renderCad(); renderTree(); return;
+  }
+  partBusy = true; renderCad(); const seq = ++partSeq; const _t0 = performance.now(); setDoneWorking(0, (state.part.features || []).length || 1);
+  /* S3-5 of 15 Dec 2026: a rebuild that throws must never be logged or toasted as done. The kernel's real
+     exception is shown and logged, and the misleading "kernel could not load" message is gone. */
+  let rebuildErr = null;
   try {
     const out = await buildPart(); if (seq !== partSeq || !state.part) return;
     partShape = out.body; const parts = [];
@@ -8885,11 +9014,27 @@ async function rebuildPart(fit) {
       : (out.surfs && out.surfs.length ? (() => { const R = out.R, area = out.surfs.reduce((a, x) => a + R.measureArea(x), 0), b = out.surfs[0].boundingBox.bounds, mat = pmatKey(state.part.material) ? [pmatName(state.part.material), pmatRho(state.part.material)] : [pmatName(state.part.material), null];
         /* a surface has an area, not a volume: reporting 0 cm3 and 0 g would be numbers that are not true */
         return { surface: true, area, size: [0, 1, 2].map((k) => b[1][k] - b[0][k]), vol: null, mass: null, rho: mat[1], mat, sheet: null }; })() : null);
+    /* D4: deterministic post-build sanity from the kernel's own measurements (bodies, volume, bounds, holes, gear). */
+    const postRows = sanityPostRows(out, execState.briefText || '');
+    lastSanityPost = postRows;
+    const postIds = new Set(postRows.map((r) => r.id));
+    const allRows = preRows.filter((r) => !postIds.has(r.id)).concat(postRows);
+    setSanityRows(allRows);
+    if (EXECUTOR_MODE && sanityHasBad(postRows)) execSet('conflict', L('conflict: sanity post-build refused the measured shape; the kernel measurement is kept as evidence.', 'konflik: cek kewajaran pasca-bangun menolak bentuk terukur; pengukuran kernel disimpan sebagai bukti.'), []);
   } catch (e) {
-    partInfo = null; say(h('div', { class: 'warnbox bad' }, h('b', null, L('The CAD kernel could not load', 'Kernel CAD tidak bisa dimuat')),
-      para(L(`The part tools need the kernel files in a kernel/ (or Kernel/) folder next to index.html (${kernelErrText(e).slice(0, 120)}).`, `Alat part butuh file kernel di folder kernel/ (atau Kernel/) di samping index.html (${kernelErrText(e).slice(0, 120)}).`))));
+    rebuildErr = e;
+    partInfo = null;
+    const msg = kernelErrText(e);
+    const pname = state.part ? state.part.name : 'Part';
+    say(h('div', { class: 'warnbox bad', id: 'rebuildError' }, h('b', null, L('The rebuild failed', 'Rebuild gagal')),
+      para(L(`The kernel refused the geometry: ${msg}`, `Kernel menolak geometrinya: ${msg}`))));
+    logAction('rebuild', 'fail', pname + ' · ' + msg.slice(0, 180));
+    const dm = document.querySelector('#doneMark');
+    if (dm) dm.textContent = L('Rebuild failed', 'Rebuild gagal') + ' · ' + pname + ' · ' + msg.slice(0, 100);
   } finally {
-    partBusy = false; logRebuild(state.part ? state.part.name : 'Part', 1, _t0);
+    partBusy = false;
+    /* Only a rebuild with no exception and no failed feature reaches the "Rebuild selesai" toast. */
+    if (!rebuildErr) logRebuild(state.part ? state.part.name : 'Part', 1, _t0);
     /* Bagian 4: an edit is a different tree than the one the job was built from. The first build of an opened
      * variant is the baseline; every later one is an edit, and it is sent to the server to be built, measured and
      * judged against the locked contract. */
@@ -8943,10 +9088,20 @@ function kernelErrText(e) {
     const d = document.querySelector('#doneMark');
     if (d) d.textContent = L('Rebuild failed', 'Rebuild gagal') + ' · ' + name + ' · ' + step + ' · ' + secs + ' s';
   }; }
+function partNameTaken(name, exceptId) { return loadParts().some((x) => x && x.name === name && (!exceptId || x.id !== exceptId)); }
+function uniquePartName(base, exceptId) {
+  const b = String(base || 'Part').trim().slice(0, 56) || 'Part';
+  if (!partNameTaken(b, exceptId)) return b;
+  let i = 2; while (partNameTaken(`${b} ${i}`, exceptId)) i++;
+  return `${b} ${i}`;
+}
+function nextPartName() { let i = 1; while (partNameTaken(`Part${i}`)) i++; return `Part${i}`; }
 function startPart(saved) {
   if (state.busy) return;
   if (state.variants.length || state.data) { resetAll(); }
-  state.part = saved || { name: 'Part1', material: 'aluminium', features: [] }; partSel = null; partArm = null; partInfo = null;
+  if (saved) { saved.name = uniquePartName(saved.name, saved.id); state.part = saved; }
+  else state.part = { name: nextPartName(), material: 'aluminium', features: [] };
+  partSel = null; partArm = null; partInfo = null;
   if (!isCad()) setLayout('cad'); hideDock(true); renderTree(); renderCad(); if (!saved) setLpTab('tree');
   if (state.part.features.length) rebuildPart(true);
   else if (!state.part.gen) say(para(L('New part. Start with a primitive (Box, Cylinder, Tube, Sphere) or a Sketch from the toolbar; every step is kept in the feature tree and can be changed later. The CAD kernel (OpenCascade) loads on first use, ≈23 MB once.',
@@ -8965,7 +9120,7 @@ function partTool(k, preset, label) {
   if (k === 'measure') { partArm = null; partSel = 'measure'; cadTab = 'design'; renderCad(); return; }
   const first = !state.part.features.some((f) => f.type === 'shape' || f.type === 'push');
   /* Push/Pull, Revolve and Smart Dimension all work on a sketch before there is a body */
-  if (first && !['shape', 'sketch', 'text', 'push', 'revolve', 'refplane', 'refaxis', 'csys', 'sweep', 'loft', 'rib', 'dim', 'surfext', 'surfrev', 'surfloft', 'surfsweep', 'surfplane', 'surfoffset', 'surfknit', 'surfthick', 'member', 'gusset', 'weld',
+  if (first && !['shape', 'gear', 'sketch', 'text', 'push', 'revolve', 'refplane', 'refaxis', 'csys', 'sweep', 'loft', 'rib', 'dim', 'surfext', 'surfrev', 'surfloft', 'surfsweep', 'surfplane', 'surfoffset', 'surfknit', 'surfthick', 'member', 'gusset', 'weld',
     'smbase', 'smedge', 'smmiter', 'smbend', 'smunfold', 'smflatten', 'smrelief', 'smconvert'].includes(k)) { say(para(L(`${FEAT[k].en} needs a body first. Start with a primitive (Box, Cylinder…) or Sketch → Extruded Boss.`, `${FEAT[k].id} butuh body dulu. Mulai dengan primitive (Box, Cylinder…) atau Sketch → Extruded Boss.`), 'm')); k = 'shape'; preset = null; label = null; }
   if (k === 'push' && !state.part.features.some((f) => f.type === 'sketch')) { say(para(L('Extrude needs a sketch: draw one first.', 'Extrude butuh sketch: buat sketch dulu.'), 'm')); k = 'sketch'; preset = null; label = null; }
   if (k === 'revolve' && !state.part.features.some((f) => f.type === 'sketch')) { say(para(L('Revolve needs a sketch: draw the profile first.', 'Revolve butuh sketch: buat profilnya dulu.'), 'm')); k = 'sketch'; preset = null; label = null; }
@@ -8990,9 +9145,26 @@ function pform(type, p, onOk, okLabel, onCancel) {
     FEAT[type].fields.forEach((x) => { if (x.show && !x.show(p)) return; if (x.first === false && !state.part.features.some((f) => f.type === 'shape' || f.type === 'push') && !partSel) return;
       const lab = h('label', null, h('span', null, L(x.en, x.id)));
       if (x.t === 'num') lab.append(h('span', { class: 'pnum' }, h('input', { type: 'text', inputmode: 'decimal', value: p[x.k], step: x.step || 'any', 'data-k': x.k, 'data-idris-field': x.k,
-        title: L('A number, or a parameter name / expression (t, t*2, L-10)', 'Angka, atau nama parameter / ekspresi (t, t*2, L-10)'),
-        oninput: (e) => { const v = e.target.value; p[x.k] = v === '' ? '' : (isFinite(+v) || !/[A-Za-z_]/.test(v) ? Number(v) : v); ghost(); } }), x.unit ? h('em', null, x.unit) : null));
-      else lab.append(h('select', { 'data-k': x.k, 'data-idris-field': x.k, onchange: (e) => { p[x.k] = e.target.value; draw(); ghost(); } }, x.opts.map(([v, t]) => h('option', { value: v, selected: v === p[x.k] }, L(...t)))));
+        title: L('A number, a parameter name / expression (t, t*2, L-10), or inches (2 in)', 'Angka, nama parameter / ekspresi (t, t*2, L-10), atau inch (2 in)'),
+        oninput: (e) => { const raw = e.target.value, parsed = parseDimInput(raw);
+          const inch = !!parsed.native;
+          p[x.k] = raw === '' ? '' : (inch ? parsed.mm : (isFinite(+raw) || !/[A-Za-z_]/.test(raw) ? Number(raw) : raw));
+          const stated = e.target.getAttribute('data-idris-origin');
+          const why = e.target.getAttribute('data-idris-origin-why');
+          const formula = e.target.getAttribute('data-idris-origin-formula');
+          const orig = (p.__origins = p.__origins || {});
+          if (inch) orig[x.k] = { kind: 'computed', formula: parsed.formula, native: parsed.native };
+          else if (stated) orig[x.k] = { kind: normOriginKind(stated), why: why || null, formula: formula || null };
+          else if (EXECUTOR_MODE) orig[x.k] = { kind: 'assumed', why: why || L('value entered by the executor without a stated origin; the executor is not the engineer', 'nilai dimasukkan eksekutor tanpa asal yang dinyatakan; eksekutor bukan engineer') };
+          else orig[x.k] = { kind: 'given', why: null };
+          ghost(); } }), x.unit ? h('em', null, x.unit) : null));
+      else lab.append(h('select', { 'data-k': x.k, 'data-idris-field': x.k, onchange: (e) => { p[x.k] = e.target.value;
+        const stated = e.target.getAttribute('data-idris-origin'), why = e.target.getAttribute('data-idris-origin-why');
+        const orig = (p.__origins = p.__origins || {});
+        if (stated) orig[x.k] = { kind: normOriginKind(stated), why: why || null };
+        else if (EXECUTOR_MODE) orig[x.k] = { kind: 'assumed', why: why || L('value entered by the executor without a stated origin; the executor is not the engineer', 'nilai dimasukkan eksekutor tanpa asal yang dinyatakan; eksekutor bukan engineer') };
+        else orig[x.k] = { kind: 'given', why: null };
+        draw(); ghost(); } }, x.opts.map(([v, t]) => h('option', { value: v, selected: v === p[x.k] }, L(...t)))));
       box.append(lab); });
     box.append(h('div', { class: 'pact' }, h('span', { class: 'skp', id: 'skPrev', hidden: true }),
       h('button', { class: 'chip primary', 'data-idris-action': 'form-ok', disabled: partBusy, onclick: onOk }, okLabel), onCancel ? h('button', { class: 'chip', onclick: onCancel }, L('Cancel', 'Batal')) : null)); };
@@ -10809,7 +10981,7 @@ function renderPartCad() {
   ck.append(h('b', null, L('Checks', 'Cek')), h('ul', null,
     h('li', null, h('span', { class: 'cdot ' + (partBusy ? 'run' : bad.length ? 'bad' : I ? 'ok' : ''), 'aria-hidden': 'true' }), h('b', null, L('Model', 'Model')),
       h('span', null, partBusy ? L('rebuilding…', 'membangun ulang…') : bad.length ? L(`${bad.length} feature(s) failed — see the tree`, `${bad.length} fitur gagal — lihat pohon`) : I ? (I.surface ? L(`surface · ${p.features.filter((f) => !f.off).length} features · no volume yet`, `surface · ${p.features.filter((f) => !f.off).length} fitur · belum ada volume`) : L(`solid · ${p.features.filter((f) => !f.off).length} features`, `solid · ${p.features.filter((f) => !f.off).length} fitur`)) : L('empty', 'kosong'))),
-    I ? h('li', null, h('span', { class: 'cdot ok', 'aria-hidden': 'true' }), h('b', null, L('Size', 'Ukuran')), h('span', null, I.size.map((x) => f(x, 1)).join(' × ') + ' mm')) : null,
+    I ? h('li', null, h('span', { class: 'cdot ok', 'aria-hidden': 'true' }), h('b', null, L('Size', 'Ukuran')), h('span', null, I.size.map((x) => dimFmt(x)).join(' × ') + ' mm')) : null,
     (() => {
       /* a strength result keeps its provenance (when, where, which loads) and is never shown as a pass once the
          part or the load case has changed under it */
@@ -10827,8 +10999,20 @@ function renderPartCad() {
         h('span', { class: 'cdot warn', 'aria-hidden': 'true' }), h('b', null, L('Strength — out of date', 'Kekuatan — basi')),
         h('span', null, L('run Part Stress again', 'jalankan Part Stress lagi')));
       return h('li', null, h('span', { class: 'cdot warn', 'aria-hidden': 'true' }), h('b', null, L('Strength', 'Kekuatan')), h('span', null, L('not checked: run Simulation · FEA → Part Stress', 'belum dicek: jalankan Simulation · FEA → Part Stress')));
+    })(),
+    (() => {
+      /* E7: the Checks bar always carries the DFM verdict: the dfm_part answer when it ran, or not_checked */
+      const d = p.dfm && p.dfm.proc ? p.dfm : null;
+      if (!d) return h('li', { 'data-dfm': 'not_checked' }, h('span', { class: 'cdot warn', 'aria-hidden': 'true' }), h('b', null, 'DFM'),
+        h('span', null, 'not_checked: proses belum dipilih / DFM belum dijalankan'));
+      const proc = ({ cnc: 'CNC machining', fdm: 'FDM 3D print', sls: 'SLS 3D print', sheet: 'Sheet metal', weld: 'Welded', cast: 'Casting' }[d.proc] || d.proc);
+      const vd = String(d.verdict || '').toUpperCase();
+      const dot = /FAIL|ERROR/.test(vd) ? 'bad' : /WARN/.test(vd) ? 'warn' : vd ? 'ok' : '';
+      const txt = [proc, vd || L('measured', 'terukur'), d.summary ? String(d.summary) : null].filter(Boolean).join(' · ');
+      return h('li', { 'data-dfm': vd ? 'checked' : 'ran', title: d.summary || txt }, h('span', { class: 'cdot ' + dot, 'aria-hidden': 'true' }), h('b', null, 'DFM'),
+        h('span', null, txt));
     })()),
-    h('span', { class: 'u' }, 'mm · g'));
+    ...sanityCheckLis(), h('span', { class: 'u' }, 'mm · g'));
   requestAnimationFrame(() => { $('#viewport').style.setProperty('--ckH', ck.offsetHeight + 'px'); });
   /* left: one column — design title, feature tree, then Properties of the selected step/part */
   const lf = $('#cadLeft'); lf.innerHTML = '';
@@ -10867,7 +11051,7 @@ function renderPartCad() {
   else if (partArm) {
     pr.append(h('h2', null, h('span', null, partArm.n || L(`New ${FEAT[partArm.type].en}`, `${FEAT[partArm.type].id} baru`)), h('span', { class: 'phd' }, h('small', null, 'OpenCascade'))),
       h('p', { class: 'hint' }, partArm.d && partArm.d.en ? L(partArm.d.en, partArm.d.id) : (TOOL_GROUPS.find((g) => g[0] === partArm.type) || [null, null, ''])[2]),
-      pform(partArm.type, partArm.p, () => { p.features.push({ id: Date.now().toString(36), type: partArm.type, p: { ...partArm.p } }); partSel = p.features.length - 1; const fit = p.features.length === 1; partArm = null; viewer.setPreview(null); hideSkLabel(); if (narrow()) setChat(false); setLpTab('tree'); rebuildPart(fit); },
+      pform(partArm.type, partArm.p, () => { const p0 = { ...partArm.p }; const org = { ...(p0.__origins || {}) }; delete p0.__origins; p.features.push({ id: Date.now().toString(36), type: partArm.type, p: p0, origins: org }); partSel = p.features.length - 1; const fit = p.features.length === 1; partArm = null; viewer.setPreview(null); hideSkLabel(); if (narrow()) setChat(false); setLpTab('tree'); rebuildPart(fit); },
         L('Add & build', 'Tambah & bangun'), () => { partArm = null; viewer.setPreview(null); hideSkLabel(); renderCad(); setLpTab('tree'); }));
   } else if (fsel && fsel.type === 'sketch' && fsel.p.prof === 'ents') {
     /* P1a: a lines-and-arcs sketch keeps its entities: show them, and reopen the session to change them */
@@ -10882,7 +11066,7 @@ function renderPartCad() {
     pr.append(h('h2', null, h('span', null, `${partSel + 1}. ${featName(fsel)}`), h('span', { class: 'phd' }, h('small', null, featOf(fsel).label(fsel.p)))),
       ...[fsel.err ? h('div', { class: 'warnbox bad' }, h('b', null, L('This step failed', 'Langkah ini gagal')), h('div', null, fsel.err)) : null,
         fsel.note ? h('p', { class: 'hint' }, fsel.note) : null].filter(Boolean),
-      featForm(fsel.type, edit, () => { fsel.p = { ...edit }; if (narrow()) setChat(false); setLpTab('tree'); rebuildPart(); }, L('Update & rebuild', 'Perbarui & bangun ulang'), () => { partSel = null; renderCad(); setLpTab('tree'); }));
+      featForm(fsel.type, edit, () => { const org = { ...(fsel.origins || {}), ...(edit.__origins || {}) }; delete edit.__origins; fsel.p = { ...edit }; fsel.origins = org; if (narrow()) setChat(false); setLpTab('tree'); rebuildPart(); }, L('Update & rebuild', 'Perbarui & bangun ulang'), () => { partSel = null; renderCad(); setLpTab('tree'); }));
   } else if (partSel === 'mass') {
     /* S11-B3: Mass Properties has its own panel: kernel volume and area, mass = volume × density, and where the density comes from. */
     const ms = matStatus(state.part);
@@ -10890,12 +11074,13 @@ function renderPartCad() {
     const src = ms.source || L('IDRIS material table (typical value, not a certified lot)', 'Tabel material IDRIS (nilai tipikal, bukan sertifikat lot)');
     pr.append(h('h2', null, h('span', null, L('Mass Properties', 'Properti Massa')), h('span', { class: 'phd' }, h('small', null, 'OpenCascade'))));
     if (I && I.surface) pr.append(kvs([[L('Surface area', 'Luas permukaan'), `${f(I.area / 100, 2)} cm²`],
-      [L('Size X × Y × Z', 'Ukuran X × Y × Z'), I.size.map((x) => f(x, 2)).join(' × ') + ' mm']]),
+      [L('Size X × Y × Z', 'Ukuran X × Y × Z'), I.size.map((x) => dimFmt(x)).join(' × ') + ' mm']]),
       h('p', { class: 'hint' }, L('This is a surface body: the kernel gives an area, not a volume. Thicken it (Surface → Thicken) to get a solid with a mass.', 'Ini body surface: kernel memberi luas, bukan volume. Tebalkan (Surface → Thicken) untuk mendapat solid dengan massa.')));
-    else if (I) { const mg = ms.rho != null ? I.vol * ms.rho / 1e6 : null;
+    else if (I) { const rhoKg = I.rho != null ? I.rho * 1000 : ms.rho; const mg = rhoKg != null ? I.vol * rhoKg / 1e6 : null;
       pr.append(kvs([[L('Volume', 'Volume'), `${f(I.vol / 1000, 2)} cm³`], [L('Surface area', 'Luas permukaan'), `${f(I.area / 100, 2)} cm²`],
-        [L('Size X × Y × Z', 'Ukuran X × Y × Z'), I.size.map((x) => f(x, 2)).join(' × ') + ' mm'],
-        [L('Density', 'Densitas'), ms.rho != null ? `${f(ms.rho / 1000, 3)} g/cm³ · ${mat[0]}` : 'not_checked'],
+        [L('Size X × Y × Z', 'Ukuran X × Y × Z'), I.size.map((x) => dimFmt(x)).join(' × ') + ' mm'],
+        [L('Density', 'Densitas'), rhoKg != null ? `${f(rhoKg / 1000, 3)} g/cm³ · ${I.rho === 7.85 ? L('steel (structural members)', 'baja (structural member)') : mat[0]}` : 'not_checked'],
+        [L('Material origin', 'Asal material'), ms.provLabel || matProvLabel(state.part)],
         [L('Mass', 'Massa'), mg != null ? `${f(mg, 1)} g` : `not_checked · ${ms.notChecked || matNotCheckedReason(ms.what || mat[0])}`]]),
         I.weld ? h('p', { class: 'hint' }, weldMassNote(I.weld)) : document.createTextNode(''),
         h('div', { class: 'pform' }, h('label', null, h('span', null, L('Material (drives the density)', 'Material (menentukan densitas)')),
@@ -10905,10 +11090,10 @@ function renderPartCad() {
   } else if (partSel === 'measure' || cadTab === 'check') {
     pr.append(h('h2', null, h('span', null, L('Measure', 'Ukur')), h('span', { class: 'phd' }, h('small', null, 'OpenCascade'))));
     if (I && I.surface) pr.append(kvs([[L('Surface area', 'Luas permukaan'), `${f(I.area / 100, 2)} cm²`],
-      [L('Size X × Y × Z', 'Ukuran X × Y × Z'), I.size.map((x) => f(x, 2)).join(' × ') + ' mm']]),
+      [L('Size X × Y × Z', 'Ukuran X × Y × Z'), I.size.map((x) => dimFmt(x)).join(' × ') + ' mm']]),
       h('p', { class: 'hint' }, L('A surface body has no volume and no mass; the area above is measured by the kernel.', 'Body surface tidak punya volume dan massa; luas di atas diukur kernel.')));
     else if (I) pr.append(kvs([[L('Volume', 'Volume'), `${f(I.vol / 1000, 2)} cm³`], [L('Surface area', 'Luas permukaan'), `${f(I.area / 100, 2)} cm²`],
-      [L('Size X × Y × Z', 'Ukuran X × Y × Z'), I.size.map((x) => f(x, 2)).join(' × ') + ' mm'], [L('Mass', 'Massa'), `${f(I.mass, 1)} g`], [L('Density used', 'Densitas dipakai'), `${I.rho != null ? I.rho : I.mat[1]} g/cm³ (${I.rho === 7.85 ? L('steel, structural members', 'baja, structural member') : I.mat[0] + ', ' + L('typical', 'tipikal')})`]]),
+      [L('Size X × Y × Z', 'Ukuran X × Y × Z'), I.size.map((x) => dimFmt(x)).join(' × ') + ' mm'], [L('Mass', 'Massa'), `${f(I.mass, 1)} g`], [L('Density used', 'Densitas dipakai'), `${I.rho != null ? I.rho : I.mat[1]} g/cm³ (${I.rho === 7.85 ? L('steel, structural members', 'baja, structural member') : I.mat[0] + ', ' + L('typical', 'tipikal')})`]]),
       I.weld ? h('p', { class: 'hint' }, weldMassNote(I.weld)) : document.createTextNode(''),
       h('p', { class: 'hint' }, L('Volume, area and size come from the OpenCascade kernel in this browser. Mass uses a typical density, not a certified material value. No strength check has been run for this part.', 'Volume, luas, dan ukuran berasal dari kernel OpenCascade di browser ini. Massa memakai densitas tipikal, bukan nilai material bersertifikat. Belum ada cek kekuatan untuk part ini.')));
     else pr.append(h('p', { class: 'hint' }, L('Build a body first.', 'Bangun body dulu.')));
@@ -11286,7 +11471,7 @@ function ribAct(a, name) {
   if (a === 'measure') return !state.part && state.variants.length ? cadTabGo('check') : partTool('measure');
   /* S12 B11: a part routes to the S4 calculator, a gearbox to its own solver check. */
   if (a === 'bearingAny') { if (state.part) return bearingPanel(); const g = gbRunner('gbCheck'); return g ? g() : bearingPanel(); }
-  if (a === 'expStep' || a === 'expStl') { if (partShape) return exportPart(a === 'expStep' ? 'step' : 'stl'); return say(para(L('Build a part first, then export it.', 'Bangun part dulu, lalu ekspor.'), 'm')); }
+  if (a === 'expStep' || a === 'expStl') { if (state.assy2) return assyExport(a === 'expStep' ? 'step' : 'stl'); if (partShape) return exportPart(a === 'expStep' ? 'step' : 'stl'); return say(para(L('Build a part first, then export it.', 'Bangun part dulu, lalu ekspor.'), 'm')); }
   if (a === 'rename') { if (state.part) return renamePart(); return say(para(L('Open a part first.', 'Buka part dulu.'), 'm')); }
   if (a === 'sheetMetalBend' || a === 'sheetMetalFlat') return sheetMetalEdit(a === 'sheetMetalFlat' ? 'flat' : 'bend');
   if (a === 'buckling') { if (!state.part) return say(para(L('Open a part first.', 'Buka part dulu.'), 'm')); return bucklingTool(); }
@@ -11696,7 +11881,7 @@ function renderGenCad() {
   const ck = $('#cchecks'); ck.innerHTML = '';
   ck.append(h('b', null, L('Checks', 'Cek')), h('ul', null,
     h('li', null, h('span', { class: 'cdot ' + (genBusy ? 'run' : g.err ? 'bad' : r ? 'ok' : ''), 'aria-hidden': 'true' }), h('b', null, L('Model', 'Model')),
-      h('span', null, genBusy ? L('building in the kernel…', 'membangun di kernel…') : g.err ? L('the code failed — see the left panel', 'kodenya gagal — lihat panel kiri') : r ? `${r.bounds[1].map((x, k) => f(x - r.bounds[0][k], 1)).join(' × ')} mm` : '—')),
+      h('span', null, genBusy ? L('building in the kernel…', 'membangun di kernel…') : g.err ? L('the code failed — see the left panel', 'kodenya gagal — lihat panel kiri') : r ? `${r.bounds[1].map((x, k) => dimFmt(x - r.bounds[0][k])).join(' × ')} mm` : '—')),
     ...checks.filter((c) => c[0] !== 'ok').slice(0, 2).map(([c, t, d]) => h('li', { title: d }, h('span', { class: 'cdot ' + c, 'aria-hidden': 'true' }), h('b', null, t), h('span', null, d))),
     checks.length ? h('li', null, h('span', { class: 'cdot ok', 'aria-hidden': 'true' }), h('b', null, `${checks.filter((c) => c[0] === 'ok').length}/${checks.length}`), h('span', null, L('checks passed', 'cek lolos'))) : null),
     h('span', { class: 'u' }, 'mm · g'));
@@ -11726,7 +11911,7 @@ function renderGenCad() {
     if (bad) { say(para(L(`${bad.en} must be between ${bad.min} and ${bad.max} ${bad.unit}.`, `${bad.id} harus antara ${bad.min} dan ${bad.max} ${bad.unit}.`), 'm')); return; }
     g.params.forEach((q) => { if (+edit[q.k] !== +q.v) { q.v = +edit[q.k]; q.src = 'user'; } }); if (narrow()) setChat(false); rebuildGen(false); };
   const form = h('div', { class: 'pform gen-params' }, g.params.map((q) => h('label', null,
-      h('span', { class: 'plab' }, h('span', null, L(q.en, q.id)), h('em', { class: 'psrc' + (q.src === 'user' ? ' you' : ''), title: q.src === 'user' ? L('you changed this', 'kamu yang mengubah ini') : L('IDRIS default — not from you; change it if needed', 'bawaan IDRIS — bukan dari kamu; ubah kalau perlu') }, q.src === 'user' ? L('you', 'kamu') : L('default', 'bawaan'))),
+      h('span', { class: 'plab' }, h('span', null, L(q.en, q.id)), h('em', { class: 'psrc' + (!EXECUTOR_MODE && q.src === 'user' ? ' you' : ''), title: EXECUTOR_MODE ? (q.why || 'assumed') : (q.src === 'user' ? L('you changed this', 'kamu yang mengubah ini') : L('IDRIS default — not from you; change it if needed', 'bawaan IDRIS — bukan dari kamu; ubah kalau perlu')) }, EXECUTOR_MODE ? L('assumed', 'asumsi') : (q.src === 'user' ? L('you', 'kamu') : L('default', 'bawaan')))),
       q.opts ? h('select', { onchange: (e) => { edit[q.k] = +e.target.value; } }, q.opts.map((o) => h('option', { value: o, selected: +o === +q.v }, `${o} ${q.unit}`)))
         : h('span', { class: 'pnum' }, h('input', { type: 'number', inputmode: 'decimal', value: q.v, step: q.step || 'any', min: q.min, max: q.max, oninput: (e) => { edit[q.k] = e.target.value; } }), q.unit ? h('em', null, q.unit) : null))),
     h('div', { class: 'pact' }, h('button', { class: 'chip primary', disabled: genBusy, onclick: apply }, L('Rebuild', 'Bangun ulang'))));
@@ -11805,7 +11990,8 @@ function materialInitFromCad(cad) {
 function genFromAI(cad) {
   const params = (Array.isArray(cad.params) ? cad.params : []).filter((q) => q && /^[A-Za-z_]\w*$/.test(q.k || '') && isFinite(+q.value)).map((q) => ({
     k: q.k, en: String(q.label || q.k), id: String(q.label_id || q.label || q.k), unit: String(q.unit || ''), min: q.min != null ? +q.min : undefined, max: q.max != null ? +q.max : undefined,
-    v: +q.value, src: q.source === 'user' ? 'user' : 'default', wall: !!q.wall }));
+    v: +q.value, src: (!EXECUTOR_MODE && q.source === 'user') ? 'user' : 'default', wall: !!q.wall,
+    why: EXECUTOR_MODE ? L('value from the agent without a stated origin; the agent is not the engineer', 'nilai dari agen tanpa asal yang dinyatakan; agen bukan engineer') : null }));
   if (Array.isArray(cad.missing) && cad.missing.length) { genPending = { ai: true, title: cad.title || 'part', missing: cad.missing };
     if (genAnswered) return;
     return say(para(L(`To build “${cad.title || 'it'}” I still need: ${cad.missing.map((m) => m.question || m.label || m.k || m).join('; ')}. I don't guess sizes.`, `Untuk membangun “${cad.title || 'part ini'}” aku masih butuh: ${cad.missing.map((m) => m.question || m.label || m.k || m).join('; ')}. Aku tidak menebak ukuran.`))); }
@@ -12066,7 +12252,13 @@ function assyStart() {
 }
 function assyLeave() { saveAssy(); state.assy2 = null; assySel = null; assyMesh = null; viewer.clear(); $('#vempty').classList.remove('hide'); renderCad(); renderTree(); }
 function assyNextId() { const a = state.assy2; let i = a.comps.length + 1; while (a.comps.some((c) => c.cid === 'c' + i)) i++; return 'c' + i; }
-function assyInsertPart(part) { const a = state.assy2; const c = { cid: assyNextId(), src: 'part', part: JSON.parse(JSON.stringify(part)), name: part.name, t: [0, 0, 0], rz: 0, ...(part.id && loadParts().some((x) => x.id === part.id) ? { link: part.id } : {}) };
+function assyInsertPart(part) { const a = state.assy2; const base = String(part.name || 'Part').slice(0, 60);
+  const geoKey = JSON.stringify([part.features || [], part.gen && part.gen.code, part.gen && part.gen.params, part.params, part.config]);
+  const geoOf = (x) => JSON.stringify([(x.part && x.part.features) || [], x.part && x.part.gen && x.part.gen.code, x.part && x.part.gen && x.part.gen.params, x.part && x.part.params, x.part && x.part.config]);
+  let name = base, k = 1;
+  for (; ;) { const cand = k === 1 ? base : `${base} ${k}`, same = a.comps.filter((x) => x.src === 'part' && x.name === cand);
+    if (!same.length || same.every((x) => geoOf(x) === geoKey)) { name = cand; break; } k++; }
+  const c = { cid: assyNextId(), src: 'part', part: JSON.parse(JSON.stringify(part)), name, t: [0, 0, 0], rz: 0, ...(part.id && loadParts().some((x) => x.id === part.id) ? { link: part.id } : {}) };
   const top = a.info ? Math.max(0, ...a.info.filter((x) => x.ok).map((x) => x.bounds[1][2])) : 0; c.t[2] = top; a.comps.push(c); assySel = c.cid; assyRebuild(true); }
 async function assyInsertBolt(M, len, at) { const a = state.assy2;
   try { const dm = await catBoltDims(M); const Ls = len || dm.lengths[Math.floor(dm.lengths.length / 3)];
@@ -12106,7 +12298,15 @@ async function assyRebuild(fit) {
   /* E2: a component inserted from a saved part is linked to it by id: the rebuild uses the part as it is saved now,
      so changing the source changes every copy. Each distinct source is built once and cloned for its copies. */
   const saved = new Map(loadParts().map((x) => [x.id, x])), built = new Map(); let unique = 0;
-  const srcOf = (c) => { if (c.link && saved.has(c.link)) c.part = JSON.parse(JSON.stringify(saved.get(c.link))); return c.part; };
+  const sigPart = (p) => JSON.stringify([(p && p.features) || [], p && p.gen && p.gen.code, p && p.gen && p.gen.params, p && p.params, p && p.config]);
+  const srcOf = (c) => { if (c.link && saved.has(c.link)) { const sp = saved.get(c.link), ss = sigPart(sp), cur = c.part ? sigPart(c.part) : null;
+      if (!c.linkSig) c.linkSig = cur == null ? ss : cur;
+      if (ss !== c.linkSig && ss !== cur) { c.part = JSON.parse(JSON.stringify(sp)); c.linkSig = ss; }
+      else if (cur !== c.linkSig) c.linkSig = cur; }
+    return c.part; };
+  const syncPattern = (c) => { if (c.src !== 'part' || !c.patternOf) return;
+    const src = a.comps.find((x) => x.cid === c.patternOf); if (!src || src.src !== 'part' || !src.part) return;
+    c.part = JSON.parse(JSON.stringify(src.part)); };
   const keyOf = (c) => c.src === 'part' ? 'part:' + JSON.stringify([c.part.features, c.part.gen && c.part.gen.code, c.part.gen && c.part.gen.params, c.part.params, c.part.config])
     : c.src + ':' + JSON.stringify(c[c.src]);
   const shapeFor = async (R, c) => { const k = keyOf(c); if (!built.has(k)) { unique++;
@@ -12115,7 +12315,7 @@ async function assyRebuild(fit) {
   try { const R = await kernel();
     for (const [i, c] of a.comps.entries()) {
       setDoneWorking(i + 1, a.comps.length); if (!assyLiveSkip) { assyBuildCaption(i + 1, a.comps.length, c, false); await liveSleep(hold); }
-      if (c.src === 'part') srcOf(c);
+      if (c.src === 'part') { srcOf(c); syncPattern(c); }
       try { let sh = await shapeFor(R, c);
         if (c.rz) sh = sh.rotate(c.rz, [0, 0, 0], [0, 0, 1]); sh = sh.translate(c.t);
         /* S19: a mirrored component is the mirror of its source where the source already is */
@@ -12288,14 +12488,25 @@ function asmPatternPlaces(sh, o) {
   const dx = +((o && o.dx) || 0), dy = +((o && o.dy) || 0), cx = +((o && o.cx) || 0), cy = +((o && o.cy) || 0);
   const pitch = Math.hypot(dx, dy);
   if (kind === 'linear' && !(pitch > 1e-9)) return { refuse: 'pitch', pitch };
+  const grid = kind === 'linear' && Math.abs(dx) > 1e-9 && Math.abs(dy) > 1e-9;
+  const nx = grid ? Math.ceil(Math.sqrt(count)) : count;
+  const ny = grid ? Math.ceil(count / nx) : 1;
   const places = [];
-  for (let i = 1; i < count; i++) {
+  if (grid) {
+    /* E8: a pitch in both X and Y makes a grid (2 x 2 for 4 copies), not a diagonal line */
+    let idx = 0;
+    for (let j = 0; j < ny && places.length < count - 1; j++) for (let i = 0; i < nx && places.length < count - 1; i++) {
+      if (i === 0 && j === 0) continue;
+      idx++; const t = [i * dx, j * dy, 0], c = sh.clone().translate(t);
+      places.push({ i: idx, angle: 0, t, grid: { i, j }, shape: c, box: asmBoxOf(c) });
+    }
+  } else for (let i = 1; i < count; i++) {
     let c, angle = 0, t = null;
     if (kind === 'circular') { angle = 360 * i / count; c = sh.clone().translate([-cx, -cy, 0]).rotate(angle, [0, 0, 0], [0, 0, 1]).translate([cx, cy, 0]); }
     else { t = [i * dx, i * dy, 0]; c = sh.clone().translate(t); }
     places.push({ i, angle, t, shape: c, box: asmBoxOf(c) });
   }
-  return { kind, count, pitch: kind === 'circular' ? 360 / count : pitch, places, env: asmEnvelope([asmBoxOf(sh)].concat(places.map((q) => q.box))) };
+  return { kind, count, grid, nx, ny, pitchX: Math.abs(dx), pitchY: Math.abs(dy), pitch: kind === 'circular' ? 360 / count : pitch, places, env: asmEnvelope([asmBoxOf(sh)].concat(places.map((q) => q.box))) };
 }
 function asmPairVolumes(R, items) {
   const out = [];
@@ -12382,6 +12593,8 @@ async function asmPatternRun() {
   const cs = [];
   for (const q of res.places) {
     const c = JSON.parse(JSON.stringify(p.c)); c.cid = assyNextId(); c.name = `${p.c.name} ${q.i + 1}`; c.manual = true;
+    /* E8: a pattern copy follows its source part: editing the source updates every copy on the next rebuild */
+    c.patternOf = p.c.cid; c.patternOffset = q.t ? q.t.slice() : null; delete c.link;
     if (res.kind === 'circular') { const r = q.angle * Math.PI / 180, ax = p.c.t[0] - ASM_ARGS.pattern.cx, ay = p.c.t[1] - ASM_ARGS.pattern.cy;
       c.t = [ASM_ARGS.pattern.cx + ax * Math.cos(r) - ay * Math.sin(r), ASM_ARGS.pattern.cy + ax * Math.sin(r) + ay * Math.cos(r), p.c.t[2]]; }
     else c.t = [p.c.t[0] + q.t[0], p.c.t[1] + q.t[1], p.c.t[2]];
@@ -12390,9 +12603,15 @@ async function asmPatternRun() {
   await assyRebuild(false);
   const boxes = cs.map((cid) => assyInfo(cid)).filter((x) => x && x.ok).map((x) => x.bounds);
   const env = asmEnvelope([p.inf.bounds].concat(boxes));
-  a.pattern = { kind: res.kind, count: res.count, boxes: boxes.length };
-  say(para(L(`${res.kind === 'circular' ? 'Circular' : 'Linear'} pattern: ${res.count} copies (${res.kind === 'circular' ? `pitch ${f(res.pitch, 2)}\u00b0` : `pitch ${f(res.pitch, 2)} mm`}), ${boxes.length} built by the kernel, envelope ${env.span.map((x) => f(x, 2)).join(' \u00d7 ')} mm, copies overlap 0.00 mm\u00b3 (OpenCascade common volume).`,
-    `Pola ${res.kind === 'circular' ? 'melingkar' : 'linear'}: ${res.count} salinan (${res.kind === 'circular' ? `pitch ${f(res.pitch, 2)}\u00b0` : `jarak ${f(res.pitch, 2)} mm`}), ${boxes.length} dibangun kernel, selubung ${env.span.map((x) => f(x, 2)).join(' \u00d7 ')} mm, salinan bertumpuk 0,00 mm\u00b3 (volume irisan OpenCascade).`)));
+  a.pattern = { kind: res.kind, count: res.count, boxes: boxes.length, grid: !!res.grid, nx: res.nx, ny: res.ny };
+  const head = res.grid
+    ? L(`Grid pattern: ${res.count} copies (pitch X ${f(res.pitchX, 2)} mm, pitch Y ${f(res.pitchY, 2)} mm, ${res.nx} \u00d7 ${res.ny})`, `Pola grid: ${res.count} salinan (jarak X ${f(res.pitchX, 2)} mm, jarak Y ${f(res.pitchY, 2)} mm, ${res.nx} \u00d7 ${res.ny})`)
+    : (res.kind === 'circular'
+      ? L(`Circular pattern: ${res.count} copies (pitch ${f(res.pitch, 2)}\u00b0)`, `Pola melingkar: ${res.count} salinan (pitch ${f(res.pitch, 2)}\u00b0)`)
+      : L(`Linear pattern: ${res.count} copies (pitch ${f(res.pitch, 2)} mm)`, `Pola linear: ${res.count} salinan (jarak ${f(res.pitch, 2)} mm)`));
+  const tailMsg = L(`, ${boxes.length} built by the kernel, envelope ${env.span.map((x) => f(x, 2)).join(' \u00d7 ')} mm, copies overlap 0.00 mm\u00b3 (OpenCascade common volume).`,
+    `, ${boxes.length} dibangun kernel, selubung ${env.span.map((x) => f(x, 2)).join(' \u00d7 ')} mm, salinan bertumpuk 0,00 mm\u00b3 (volume irisan OpenCascade).`);
+  say(para(head + tailMsg));
 }
 async function asmMirrorRun() {
   const p = asmPickComp(); if (p.refuse) return asmRefuse(p);
@@ -12619,6 +12838,28 @@ function assyGroup(list) {
   const out = []; rest.forEach((x) => { const same = out.find((y) => y.message === x.message && y.fix === x.fix); if (same) same.count = (same.count || 1) + 1; else out.push({ ...x, count: 1 }); });
   return out;
 }
+function assyRenameDialog(kind) {
+  const old = $('#assyRenameDlg'); if (old) old.remove();
+  const a = state.assy2; if (!a) return;
+  const c = kind === 'comp' ? a.comps.find((x) => x.cid === assySel) : null;
+  if (kind === 'comp' && !c) return say(para(L('Select a component in the assembly tree first.', 'Pilih komponen di pohon assembly dulu.'), 'm'));
+  const cur = c ? c.name : a.name;
+  const inp = h('input', { type: 'text', id: 'assyRenameInput', value: String(cur || ''), maxlength: '60', autocomplete: 'off' });
+  const dlg = h('div', { class: 'libdlg', id: 'assyRenameDlg', role: 'dialog', 'aria-modal': 'true', 'aria-label': c ? L('Rename component', 'Ganti nama komponen') : L('Assembly name', 'Nama assembly'), onclick: (e) => { if (e.target === dlg) dlg.remove(); } });
+  const save = () => {
+    const v = inp.value.trim().slice(0, 60); if (!v) { inp.focus(); return; }
+    if (c) { c.name = v; say(para(L(`Component renamed to ${v}.`, `Komponen diganti nama menjadi ${v}.`), 'm')); }
+    else { a.name = v; say(para(L(`Assembly renamed to ${v}.`, `Assembly diganti nama menjadi ${v}.`), 'm')); }
+    dlg.remove(); saveAssy(); renderCad(); renderTree();
+  };
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); else if (e.key === 'Escape') dlg.remove(); });
+  dlg.append(h('div', { class: 'lib-in' }, h('div', { class: 'lib-h' }, h('b', null, c ? L('Rename component', 'Ganti nama komponen') : L('Rename assembly', 'Ganti nama assembly')),
+    h('button', { class: 'x', 'aria-label': L('Close', 'Tutup'), onclick: () => dlg.remove() }, '✕')),
+    h('div', { class: 'pform' }, h('label', null, h('span', null, L('Name', 'Nama')), inp)),
+    h('div', { class: 'pact' }, h('button', { class: 'chip primary', id: 'assyRenameSave', onclick: save }, L('Save', 'Simpan')),
+      h('button', { class: 'chip', onclick: () => dlg.remove() }, L('Cancel', 'Batal')))));
+  document.body.append(dlg); inp.focus(); inp.select();
+}
 function renderAssyCad() {
   const a = state.assy2, cr = $('#cadCrumb'); cr.innerHTML = '';
   cr.append(h('b', null, 'IDRIS'), h('span', { class: 'sl' }, '/'), h('span', { class: 'pj' }, a.name), h('span', { class: 'sl' }, '/'), h('b', null, L('Assembly', 'Assembly')));
@@ -12644,12 +12885,13 @@ function renderAssyCad() {
     (a.joints || []).length ? h('div', { class: 'gen-src' }, h('b', null, L('Mates (kernel probe)', 'Mate (probe kernel)')), ...(a.joints).map((m) => h('p', { class: 'hint' }, L(`${(a.comps.find((c) => c.cid === m.upper) || {}).name || m.upper} \u2192 ${(a.comps.find((c) => c.cid === m.lower) || {}).name || m.lower} \u00b7 ${m.d ? `\u00d8${f(m.d, 1)} concentric, faces flush \u00b7 probe ${f(m.clear, 2)} mm\u00b3 clear, ${f(m.wall, 2)} mm\u00b3 material` : 'faces flush'} \u00b7 gap ${f(m.gap, 3)} mm`,
       `${(a.comps.find((c) => c.cid === m.upper) || {}).name || m.upper} \u2192 ${(a.comps.find((c) => c.cid === m.lower) || {}).name || m.lower} \u00b7 ${m.d ? `\u00d8${f(m.d, 1)} konsentris, muka rata \u00b7 probe ${f(m.clear, 2)} mm\u00b3 bebas, ${f(m.wall, 2)} mm\u00b3 material` : 'muka rata'} \u00b7 celah ${f(m.gap, 3)} mm`)))) : '',
     asmToolPanel(),
-    h('div', { class: 'pdoc' }, h('button', { class: 'linkbtn', onclick: () => { const n = prompt(L('Assembly name', 'Nama assembly'), a.name); if (n) { a.name = n.slice(0, 60); saveAssy(); renderCad(); } } }, L('Rename', 'Ganti nama')), ' · ', h('button', { class: 'linkbtn', onclick: assyLeave }, L('Close assembly', 'Tutup assembly'))));
+    h('div', { class: 'pdoc' }, h('button', { class: 'linkbtn', id: 'assyRenameBtn', onclick: () => assyRenameDialog('asm') }, L('Rename', 'Ganti nama')), ' · ', h('button', { class: 'linkbtn', onclick: assyLeave }, L('Close assembly', 'Tutup assembly'))));
   const pr = propsEl(); pr.innerHTML = '';
   const c = a.comps.find((x) => x.cid === assySel);
   if (c) { const inf = info.find((x) => x.cid === c.cid), ed = { x: c.t[0], y: c.t[1], z: c.t[2], rz: c.rz };
     const num = (k, lab) => h('label', null, h('span', null, lab), h('span', { class: 'pnum' }, h('input', { type: 'number', value: +(+ed[k]).toFixed(3), step: 'any', oninput: (e) => { ed[k] = +e.target.value; } }), h('em', null, k === 'rz' ? '°' : 'mm')));
     pr.append(...[h('h2', null, h('span', null, c.name), h('span', { class: 'phd' }, h('small', null, c.src === 'bolt' ? 'ISO 4762' : L('Component', 'Komponen')))),
+      h('div', { class: 'pdoc' }, h('button', { class: 'linkbtn', id: 'assyCompRename', onclick: () => assyRenameDialog('comp') }, L('Rename component', 'Ganti nama komponen'))),
       inf && !inf.ok ? h('div', { class: 'warnbox bad' }, inf.err) : null,
       /* E2: a linked component follows its saved source part; Unlink keeps this copy as it is now */
       c.src === 'part' ? (c.link ? h('p', { class: 'm', 'data-idris-field': 'assy.link' }, L(`Linked to the saved part “${c.part.name}”: change and save that part and every linked copy follows on the next rebuild. `, `Terhubung ke part tersimpan “${c.part.name}”: ubah dan simpan part itu, maka semua salinan yang terhubung ikut berubah saat rebuild berikutnya. `),
@@ -15696,43 +15938,56 @@ function p8ProvLabel(prov, why) {
   return p;
 }
 try { window.__setDesignJob = (j) => { designJob = j; }; } catch (e) { /* no window */ }
-function treeSourcesCard(tree) {
-  const nums = Array.isArray(tree.numbers) ? tree.numbers : [];
-  const box = h('div', { class: 'tree-src', id: 'treeSources' },
+/* One "Sizes and their sources" panel for both doors: P8 contract/tree rows and S2-1 feature-origin rows share the
+ * same card, never two twin panels. */
+function sourcesCard(p) {
+  const tree = p && p.tree && typeof p.tree === 'object' ? p.tree : null;
+  const frows = featureSourcesRows(p || {});
+  /* S3-4 (15 Dec 2026): sanity rows are shown in the same sources/contract panel, in executor and normal mode. */
+  const srows = (lastSanity && lastSanity.length) ? lastSanity : ((state.part && state.part.sanity) || []);
+  const sblock = sanityBlock(srows);
+  if (!tree && !frows.length && !sblock) return null;
+  const box = h('div', { class: 'tree-src', id: tree ? 'treeSources' : 'featureSources', 'data-panel': 'sizes-and-sources' },
     h('div', { class: 'lphdrow' }, h('span', null, L('Sizes and their sources', 'Ukuran dan sumbernya')),
-      h('small', null, String(tree.read_by || 'IDRIS feature recipe'))));
-  /* the contract rows of the variant this part was opened from, with the provenance the solver stamped on each */
-  const items = p8ContractItems(typeof designJob !== 'undefined' ? designJob : null);
-  if (items.length) {
-    const rows = items.map((it) => {
-      const mm = it.value_mm != null ? it.value_mm : null;
-      const value = mm != null ? `${mm}${it.unit && it.unit !== 'mm' ? ' ' + it.unit : ' mm'}`
-        : (it.value != null ? `${it.value}${it.unit ? ' ' + it.unit : ''}` : '');
-      return { k: String(it.quote || it.id || it.kind || '').replace(/\s+/g, ' ').trim().slice(0, 60),
-        value, prov: it.provenance || it.label || '', why: it.assumed_why || '', id: String(it.id || '') };
-    }).filter((r) => r.k);
-    box.append(h('table', { class: 'grid tree-num', id: 'treeContractRows' },
-      h('tr', null, h('th', null, L('Size', 'Ukuran')), h('th', null, L('Value', 'Nilai')), h('th', null, L('Source', 'Sumber'))),
-      ...rows.map((r) => h('tr', { 'data-k': r.id || r.k, 'data-prov': r.prov }, h('td', { style: 'text-align:left' }, r.k),
-        h('td', null, r.value), h('td', { style: 'text-align:left' }, p8ProvLabel(r.prov, r.why))))));
-    const open = rows.filter((r) => !r.value);
-    if (open.length) box.append(h('p', { class: 'hint' }, L('Rows without a number are shown with the brief\u2019s words: ', 'Baris tanpa angka ditampilkan dengan kata-kata brief: ')
-      + open.map((r) => r.k).join('; ')));
-    return box;
+      h('small', null, tree ? String(tree.read_by || 'IDRIS feature recipe') : 'executor')));
+  if (tree) {
+    const nums = Array.isArray(tree.numbers) ? tree.numbers : [];
+    /* the contract rows of the variant this part was opened from, with the provenance the solver stamped on each */
+    const items = p8ContractItems(typeof designJob !== 'undefined' ? designJob : null);
+    if (items.length) {
+      const rows = items.map((it) => {
+        const mm = it.value_mm != null ? it.value_mm : null;
+        const value = mm != null ? `${mm}${it.unit && it.unit !== 'mm' ? ' ' + it.unit : ' mm'}`
+          : (it.value != null ? `${it.value}${it.unit ? ' ' + it.unit : ''}` : '');
+        return { k: String(it.quote || it.id || it.kind || '').replace(/\s+/g, ' ').trim().slice(0, 60),
+          value, prov: it.provenance || it.label || '', why: it.assumed_why || '', id: String(it.id || '') };
+      }).filter((r) => r.k);
+      box.append(h('table', { class: 'grid tree-num', id: 'treeContractRows' },
+        h('tr', null, h('th', null, L('Size', 'Ukuran')), h('th', null, L('Value', 'Nilai')), h('th', null, L('Source', 'Sumber'))),
+        ...rows.map((r) => h('tr', { 'data-k': r.id || r.k, 'data-prov': r.prov }, h('td', { style: 'text-align:left' }, r.k),
+          h('td', null, r.value), h('td', { style: 'text-align:left' }, p8ProvLabel(r.prov, r.why))))));
+      const open = rows.filter((r) => !r.value);
+      if (open.length) box.append(h('p', { class: 'hint' }, L('Rows without a number are shown with the brief\u2019s words: ', 'Baris tanpa angka ditampilkan dengan kata-kata brief: ')
+        + open.map((r) => r.k).join('; ')));
+    } else if (!nums.length) {
+      box.append(h('p', { class: 'hint' }, L('The solver sent no numbers with this tree, so there is nothing to label here.',
+        'Solver tidak mengirim angka dengan pohon ini, jadi tidak ada yang dilabeli di sini.')));
+    } else {
+      box.append(h('table', { class: 'grid tree-num' },
+        h('tr', null, h('th', null, L('Size', 'Ukuran')), h('th', null, L('Value', 'Nilai')), h('th', null, L('Source', 'Sumber'))),
+        ...nums.map((n) => h('tr', { 'data-k': String(n.k) }, h('td', { style: 'text-align:left' }, String(n.k)),
+          h('td', null, `${n.value}${n.unit ? ' ' + n.unit : ''}`), h('td', { style: 'text-align:left' }, treeSourceLabel(n))))));
+    }
+    if (Array.isArray(tree.missing) && tree.missing.length) {
+      box.append(h('p', { class: 'hint' }, L('Still missing: ', 'Masih kurang: ')
+        + tree.missing.map((m) => m.question || m.k || m).join('; ')));
+    }
   }
-  if (!nums.length) {
-    box.append(h('p', { class: 'hint' }, L('The solver sent no numbers with this tree, so there is nothing to label here.',
-      'Solver tidak mengirim angka dengan pohon ini, jadi tidak ada yang dilabeli di sini.')));
-    return box;
+  if (frows.length) {
+    box.append(h('table', { class: 'grid tree-num', id: 'featureOriginRows' },
+      h('tr', null, ...[L('Size', 'Ukuran'), L('Value', 'Nilai'), L('Source', 'Sumber')].map((t) => h('th', null, t))), ...frows));
   }
-  box.append(h('table', { class: 'grid tree-num' },
-    h('tr', null, h('th', null, L('Size', 'Ukuran')), h('th', null, L('Value', 'Nilai')), h('th', null, L('Source', 'Sumber'))),
-    ...nums.map((n) => h('tr', { 'data-k': String(n.k) }, h('td', { style: 'text-align:left' }, String(n.k)),
-      h('td', null, `${n.value}${n.unit ? ' ' + n.unit : ''}`), h('td', { style: 'text-align:left' }, treeSourceLabel(n))))));
-  if (Array.isArray(tree.missing) && tree.missing.length) {
-    box.append(h('p', { class: 'hint' }, L('Still missing: ', 'Masih kurang: ')
-      + tree.missing.map((m) => m.question || m.k || m).join('; ')));
-  }
+  if (sblock) box.append(sblock);
   return box;
 }
 function treeFailedCard(p, bad) {
@@ -15769,7 +16024,10 @@ function treeFailedCard(p, bad) {
     const ol = lf.querySelector('ol.pft');
     const bad = (p.features || []).filter((f) => f.err && !f.off);
     if (bad.length) { const card = treeFailedCard(p, bad); if (ol) ol.before(card); else lf.prepend(card); }
-    if (tree) { const card = treeSourcesCard(tree); if (ol) ol.after(card); else lf.append(card); }
+    /* one panel for P8 and S2-1: contract/tree rows and feature-origin rows are never two twin cards */
+    lf.querySelectorAll('#treeSources, #featureSources, [data-panel="sizes-and-sources"]').forEach((x) => x.remove());
+    const src = sourcesCard(p);
+    if (src) { if (ol) ol.after(src); else lf.append(src); }
     return r;
   }; }
 { const gfa = genFromAI; genFromAI = function (cad) {
@@ -18069,7 +18327,7 @@ async function dfmPart(focus) {
     const res = await apiJSON('/dfm/part', body, 120000).catch((e) => ({ status: 0, d: { error: e.message } }));
     out.innerHTML = ''; const d = res.d || {}, o = d.outputs || d;
     if (!res.ok || !o.findings) return out.append(h('div', { class: 'warnbox bad' }, solverErr(res, 'POST /dfm/part')));
-    p.dfm = { proc: procSel.value, at: Date.now(), summary: o.summary || null }; savePart();
+    p.dfm = { proc: procSel.value, at: Date.now(), summary: o.summary || null }; savePart(); if (typeof renderCad === 'function') renderCad();
     const w = o.wall || {}, note = dfmWallNote(w);
     /* coarse when the solver says so, or when its cell is half the measured wall or bigger */
     const coarse = o.findings.some((x) => x.id === 'min_wall' && dfmIsCoarse(x)) || (note.known && note.resolution_mm != null && w.p5_mm != null && note.resolution_mm >= +w.p5_mm / 2);
@@ -18081,7 +18339,7 @@ async function dfmPart(focus) {
     const vd = String(d.verdict || '').toUpperCase();
     const warnRows = Array.isArray(o.verdict_warnings) ? o.verdict_warnings : [];
     if (vd) {
-      p.dfm.verdict = vd; savePart();
+      p.dfm.verdict = vd; savePart(); if (typeof renderCad === 'function') renderCad();
       out.append(h('div', { class: 'warnbox ' + (/FAIL|ERROR/.test(vd) ? 'bad' : /WARN/.test(vd) ? '' : 'ok'),
         id: 'dfmVerdict', 'data-verdict': vd },
         h('b', null, /WARN/.test(vd) ? L('OK with warnings — this is not a pass', 'OK dengan peringatan — ini bukan lulus')
@@ -18818,6 +19076,7 @@ async function exportSWMacro() {
   const grp = (tab, g) => { const T0 = RIBBON.find((r) => r[0] === tab); return T0 && T0[3].find((x) => x[0] === g); };
   const add = (tab, g, n, icon, act, en, id, alias) => { const G = grp(tab, g); if (!G) return; const base = G[1][0]; const nt = Object.assign(T(n, icon, 'on', en, id, alias, act), { tab, tabEn: base.tabEn, tabId: base.tabId, grp: g }); G[1].push(nt); RIB_ALL.push(nt); };
   add('manage', 'File', 'Export STEP AP242', 'step', 'expAP242', 'STEP AP242 with product names, colours, mm units and an assembly tree. Faceted faces.', 'STEP AP242 dengan nama produk, warna, satuan mm, dan pohon rakitan. Muka berupa facet.', 'Save As STEP 242');
+  add('feat', 'Primitives', 'Spur Gear', 'gear', P('gear'), 'Spur gear built by the kernel from module, teeth, face width and bore; pitch and tip diameters are checked from m·z and m·(z+2).', 'Gear lurus dibangun kernel dari modul, gigi, lebar muka, dan bore; diameter pitch dan kepala dicek dari m·z dan m·(z+2).', 'Spur Gear, Gear');
   add('manage', 'File', 'SolidWorks Macro', 'step', 'expSW', 'VBA macro that rebuilds the feature tree as parametric features in SolidWorks. Not run in SolidWorks by IDRIS.', 'Macro VBA yang membangun ulang pohon fitur sebagai fitur parametrik di SolidWorks. Tidak dijalankan di SolidWorks oleh IDRIS.', 'SLDPRT, Rebuild in SolidWorks');
 }
 try { renderRibbon(); } catch (e) { /* not drawn yet */ }
@@ -18888,8 +19147,11 @@ function bomRows() {
       const material = c.src === 'part' ? mat(c.part.material)[0] : L('standard part (catalog)', 'part standar (katalog)');
       const mass = c.src === 'part' && inf && inf.ok ? inf.vol / 1000 * mat(c.part.material)[1] : null;
       const conf = c.src === 'part' && c.part && c.part.config ? String(c.part.config) : '';
-      const key = c.name + '|' + material, r = rows.get(key) || { name: c.name, qty: 0, material, mass: 0, allMass: true, config: conf, mixed: false };
-      if (conf !== r.config) r.mixed = true;
+      /* E8: quantity only counts copies with the same geometry (and material); different geometry stays its own row */
+      const geo = c.src === 'part' && c.part
+        ? JSON.stringify([c.part.features || [], c.part.gen && c.part.gen.code, c.part.gen && c.part.gen.params, c.part.params, conf, c.mir || null])
+        : JSON.stringify([c.src, c.bolt || c.nut || c.washer || null, c.mir || null]);
+      const key = [c.name, material, geo].join('|'), r = rows.get(key) || { name: c.name, qty: 0, material, mass: 0, allMass: true, config: conf, mixed: false };
       r.qty++; if (mass == null) r.allMass = false; else r.mass += mass; rows.set(key, r); }
     const list = [...rows.values()].map((r) => ({ ...r, config: r.mixed ? '' : r.config }));
     return { source: L('the open assembly, measured by OpenCascade in this browser', 'assembly yang terbuka, diukur OpenCascade di browser ini'), rows: list, hasConfig: list.some((r) => r.config) };
@@ -20163,14 +20425,14 @@ function assyMass() {
       + L(` Envelope ${hi.map((v, k) => f(v - lo[k], 1)).join(' × ')} mm.`, ` Selubung ${hi.map((v, k) => f(v - lo[k], 1)).join(' × ')} mm.`)),
     kvs(rows.slice(0, 40)), rows.length > 40 ? para(L(`… and ${rows.length - 40} more.`, `… dan ${rows.length - 40} lagi.`), 'm') : null, bad.length ? para(assySkipped(bad)) : null));
 }
-{ const ep = exportPart; exportPart = function (kind) { if (state.assy2 && !state.part) return assyExport(kind === 'step' ? 'step' : 'stl'); return ep.apply(this, arguments); };
-  const ea = exportAP242; exportAP242 = function (assembly) { if (state.assy2 && !state.part) return assyAP242(); return ea.apply(this, arguments); };
+{ const ep = exportPart; exportPart = function (kind) { if (state.assy2) return assyExport(kind === 'step' ? 'step' : 'stl'); return ep.apply(this, arguments); };
+  const ea = exportAP242; exportAP242 = function (assembly) { if (state.assy2) return assyAP242(); return ea.apply(this, arguments); };
   const rf = ribAct; ribAct = function (act) {
     if (state.assy2 && !state.part) {
       if (act === 'mass') return assyMass();
       if (act === 'sectionAny' || act === 'dwgSection') return say(h('div', { class: 'warnbox' }, L('Section View cuts one part, not an assembly yet. Open the part from the Library (or Close assembly) to cut it; for the assembly use Interference Detection or Exploded View.', 'Section View memotong satu part, belum assembly. Buka part-nya dari Library (atau Tutup assembly) untuk memotongnya; untuk assembly pakai Interference Detection atau Exploded View.')));
       if (act === 'expPdf' || act === 'drawingAny' || act === 'drawing') return say(h('div', { class: 'warnbox' }, L('Drawings (A3 sheet, PDF / DXF) are made for one part, not an assembly yet. Open the part from the Library to draw it; the assembly exports as STEP or STL (Manage).', 'Gambar kerja (lembar A3, PDF / DXF) dibuat untuk satu part, belum assembly. Buka part-nya dari Library untuk digambar; assembly bisa diekspor sebagai STEP atau STL (Manage).')));
-      if (act === 'rename') { const a = state.assy2, n = prompt(L('Assembly name', 'Nama assembly'), a.name); if (n && n.trim()) { a.name = n.trim().slice(0, 60); saveAssy(); renderCad(); renderTree(); say(para(L(`Assembly renamed to ${a.name}.`, `Assembly diganti nama menjadi ${a.name}.`), 'm')); } return; }
+      if (act === 'rename') { return assyRenameDialog(state.assy2 && state.assy2.comps.some((x) => x.cid === assySel) ? 'comp' : 'asm'); }
     }
     return rf.apply(this, arguments); }; }
 /* ---- P6 (14 Dec 2026, Tim solver): five small dishonest spots in the Studio's own furniture.
@@ -20220,11 +20482,240 @@ const sayLogText = (t) => {
   if (dm && vp) { if (dm.parentElement !== vp) vp.append(dm);
     dm.style.cssText = 'position:absolute;left:12px;bottom:12px;z-index:5;background:rgba(20,24,32,.85);color:#fff;padding:4px 10px;border-radius:6px;font-size:12px;pointer-events:none;max-width:calc(100% - 24px)'; } }
 
-window.__idris = { actionLog: () => actionLog.slice(), state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo,
+/* S2-1 / S2-4 / S2-3 (tahap 1): executor brief layer. A brief the executor can answer locally is handled here:
+ * status, structured questions and answers are shown in #execPanel and written to the action log. An agent value
+ * without a stated origin is assumed (the agent is not the user). No live call is made for these briefs. */
+const execState = { status: EXECUTOR_MODE ? 'idle' : null, text: EXECUTOR_MODE ? L('Executor ready.', 'Eksekutor siap.') : '', questions: [], answers: {}, briefText: '', sanity: [] };
+/* D4 of 15 Dec 2026: one shared sanity judge. Studio loads kernel/sanity.mjs (the same module and sha256 as
+ * cad_worker/sanity.mjs on the server); there is no hand-written regex judge of brief text here. Pre-build checks
+ * receive the feature recipe and the origins as contract items; post-build checks receive the kernel's measured
+ * solids, volume, bounds, holes and gear. Text-only brief judging belongs to the server (/v1/judge), not here. */
+let sanityMod = null, sanityHash = null, sanityCatalog = null, sanityLoadError = null;
+let lastSanityPost = [];
+function studioRecipe(p) {
+  const src = p || state.part, steps = [];
+  const feats = (src && Array.isArray(src.features)) ? src.features : [];
+  for (const ft of feats) {
+    if (!ft || ft.off) continue;
+    const q = ft.p || {}, id = String(ft.id || (ft.type + '_' + steps.length));
+    const at = [+q.x || 0, +q.y || 0];
+    if (ft.type === 'shape') {
+      const kind = q.kind || 'box';
+      if (kind === 'box') {
+        /* Studio centres a box on (x, y); the shared recipe reader takes `at` as the lower-left corner. */
+        steps.push({ id: id + ':s', type: 'sketch', satisfies: [id], p: { shape: 'rect', w: +q.L, h: +q.W, at: [at[0] - (+q.L) / 2, at[1] - (+q.W) / 2] } });
+        steps.push({ id: id + ':p', type: 'push', satisfies: [id], p: { depth: +q.H } });
+      } else if (kind === 'cyl' || kind === 'tube') {
+        steps.push({ id: id + ':s', type: 'sketch', satisfies: [id], p: { shape: 'circle', d: +q.D, at } });
+        steps.push({ id: id + ':p', type: 'push', satisfies: [id], p: { depth: +q.H } });
+      } else if (kind === 'sphere') {
+        steps.push({ id: id + ':s', type: 'sketch', satisfies: [id], p: { shape: 'circle', d: +q.D, at } });
+      }
+    } else if (ft.type === 'hole') {
+      let d = q.D;
+      if (q.type === 'tap') d = (typeof TAP !== 'undefined' && TAP[q.M]) ? TAP[q.M] : q.D;
+      else if (q.type === 'clear' && +q.Dcat > 0) d = +q.Dcat;
+      if (d != null && isFinite(+d)) steps.push({ id, type: 'hole', satisfies: [id],
+        p: { d: +d, at, thru: q.depthMode === 'thru', depth: +q.depth, bearing: q.bearing || q.seat || undefined, type: q.type } });
+    } else if (ft.type === 'gear') {
+      steps.push({ id, type: 'gear', satisfies: [id], p: { m: +q.m, z: +q.z, b: +q.b, bore: +q.bore, x: +q.x || 0, y: +q.y || 0 } });
+    } else if (ft.type === 'split') {
+      steps.push({ id, type: 'split', satisfies: [id], p: { plane: q.plane || 'XY', at: +q.at } });
+    } else if (ft.type === 'sketch') {
+      const prof = q.prof || 'rect', pos = [+q.u || 0, +q.v || 0];
+      if (prof === 'rect') steps.push({ id, type: 'sketch', satisfies: [id], p: { shape: 'rect', w: +q.W, h: +q.Hh, at: [pos[0] - (+q.W) / 2, pos[1] - (+q.Hh) / 2] } });
+      else if (prof === 'circle') steps.push({ id, type: 'sketch', satisfies: [id], p: { shape: 'circle', d: +q.D, at: pos } });
+    } else if (ft.type === 'push') {
+      const cut = (q.op || 'add') === 'cut';
+      steps.push({ id, type: cut ? 'cut' : 'push', satisfies: [id], p: cut ? { depth: Math.abs(+q.dist), from: 'top' } : { depth: +q.dist } });
+    } else {
+      steps.push({ id, type: ft.type, satisfies: [id], p: { ...q } });
+    }
+  }
+  return { steps };
+}
+function studioContract(p) {
+  const src = p || state.part, items = [];
+  for (const ft of (src && Array.isArray(src.features) ? src.features : [])) {
+    if (!ft || ft.off) continue;
+    const q = ft.p || {}, org = ft.origins || {}, base = String(ft.id || (ft.type + '_' + items.length));
+    for (const k of Object.keys(q)) {
+      if (['__origins', 'op', 'type', 'kind', 'depthMode', 'plane', 'at', 'prof'].includes(k)) continue;
+      let v = q[k];
+      if (typeof v !== 'number') { if (typeof v === 'string' && v.trim() !== '' && isFinite(+v)) v = +v; else continue; }
+      if (!isFinite(v)) continue;
+      const o = org[k], prov = (o && o.kind) ? o.kind : 'assumed';
+      items.push({ id: base + '.' + k, value: v, value_mm: v, provenance: prov, kind: 'dimension', label: prov === 'given' ? 'given' : prov });
+    }
+  }
+  return { items };
+}
+function sanityHasBad(rows) { return (rows || []).some((r) => r && (r.state === 'conflict' || r.state === 'fail')); }
+function sanityUnavailable(why) {
+  return [{ id: 'sanity:unavailable', kind: 'sanity', check: 'deterministic sanity', state: 'not_checked', measured: null, limit: null,
+    unit: '', comparison: 'sanity module ran', origin: 'computed', repairable_by: 'brain', reason: why,
+    suggestion_hint: 'add a check that can measure this item on the built shape', source: 'kernel/sanity.mjs' }];
+}
+function sanityPreRows(brief) {
+  if (!sanityMod) return sanityUnavailable('kernel/sanity.mjs is not loaded' + (sanityLoadError ? ': ' + sanityLoadError : ''));
+  try {
+    const rows = sanityMod.sanityPre(studioRecipe(), { brief: String(brief || ''), contract: studioContract(), catalog: sanityCatalog || undefined });
+    return Array.isArray(rows) ? rows : [];
+  } catch (e) { return sanityUnavailable('kernel/sanity.mjs pre-build failed: ' + kernelErrText(e).slice(0, 140)); }
+}
+function sanityPostRows(out, brief) {
+  if (!sanityMod) return sanityUnavailable('kernel/sanity.mjs is not loaded' + (sanityLoadError ? ': ' + sanityLoadError : ''));
+  const R = out && out.R, bodies = out ? [out.body, ...(out.bodies || [])].filter(Boolean) : [];
+  if (!R || !bodies.length) return [];
+  try {
+    const vols = bodies.map((b) => { try { return R.measureVolume(b); } catch (e) { return null; } });
+    const total = vols.reduce((a, v) => a + (typeof v === 'number' ? v : 0), 0);
+    const bl = bodies.map((b) => b.boundingBox.bounds);
+    const bounds = [[0, 1, 2].map((i) => Math.min(...bl.map((q) => q[0][i]))), [0, 1, 2].map((i) => Math.max(...bl.map((q) => q[1][i])))];
+    const cylinders = [];
+    try {
+      const OC3 = typeof R.getOC === 'function' ? R.getOC() : null;
+      if (OC3 && typeof mouldHoles === 'function') {
+        for (const b of bodies) for (const h of mouldHoles(R, OC3, b)) cylinders.push({ kind: 'hole', diameter: 2 * h.r, center: [h.x, h.y], axis: 'z' });
+      }
+    } catch (e) { /* no readable cylinders: the module reports hole_edge not_checked */ }
+    const gft = ((state.part && state.part.features) || []).find((f) => f && f.gear);
+    const gear = gft && gft.gear ? { tip_diameter: gft.gear.tip_diameter_mm } : null;
+    const measured = { solids: vols.map((v) => ({ volume: v })), volume: total, bounds, cylinders, gear };
+    const rows = sanityMod.sanityPost(measured, { brief: String(brief || ''), recipe: studioRecipe(), contract: studioContract(), catalog: sanityCatalog || undefined });
+    return Array.isArray(rows) ? rows : [];
+  } catch (e) { return sanityUnavailable('kernel/sanity.mjs post-build failed: ' + kernelErrText(e).slice(0, 140)); }
+}
+async function sha256Hex(text) {
+  try {
+    if (!(window.crypto && crypto.subtle)) return null;
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  } catch (e) { return null; }
+}
+async function loadSanity() {
+  try {
+    const modUrl = new URL('kernel/sanity.mjs', location.href).href;
+    const res = await fetch(modUrl, { cache: 'no-store' });
+    if (!res.ok) throw new Error('kernel/sanity.mjs HTTP ' + res.status);
+    const src = await res.text();
+    let hash = await sha256Hex(src);
+    if (!hash) { const hr = await fetch(new URL('kernel/sanity.sha256', location.href).href, { cache: 'no-store' }); if (hr.ok) hash = (await hr.text()).trim(); }
+    const mod = await import(modUrl);
+    if (typeof mod.sanityPre !== 'function' || typeof mod.sanityPost !== 'function') throw new Error('kernel/sanity.mjs does not export sanityPre/sanityPost');
+    let catalog = null;
+    try {
+      const cr = await fetch(new URL('kernel/bearings.json', location.href).href, { cache: 'no-store' });
+      if (cr.ok) {
+        const catText = await cr.text();
+        const hr = await fetch(new URL('kernel/bearings.sha256', location.href).href, { cache: 'no-store' });
+        const recorded = hr.ok ? (await hr.text()).trim() : '';
+        const got = await sha256Hex(catText);
+        if (recorded && got && got === recorded) catalog = JSON.parse(catText);
+      }
+    } catch (e) { catalog = null; }
+    sanityMod = mod; sanityHash = hash; sanityCatalog = catalog; sanityLoadError = null;
+  } catch (e) {
+    sanityMod = null; sanityHash = null; sanityCatalog = null; sanityLoadError = kernelErrText(e).slice(0, 180);
+  }
+}
+function sanityDot(st) { return st === 'pass' ? 'ok' : (st === 'conflict' || st === 'fail') ? 'bad' : 'warn'; }
+function sanityBlock(rows) {
+  if (!rows || !rows.length) return null;
+  return h('div', { id: 'sanityPanel', 'data-panel': 'sanity', style: 'margin-top:8px' },
+    h('div', { class: 'lphdrow' }, h('span', null, L('Sanity', 'Kewajaran')), h('small', null, rows.length + ' ' + L('checks', 'cek'))),
+    h('ul', { class: 'gen-checks' }, ...rows.map((r) => h('li', { 'data-sanity-row': r.id, 'data-state': r.state },
+      h('span', { class: 'cdot ' + sanityDot(r.state), 'aria-hidden': 'true' }), h('div', null,
+        h('b', null, r.id.replace(/^sanity:/, '') + ' · ' + r.state),
+        h('span', null, (r.measured != null ? (r.measured + ' vs ' + (r.limit != null ? r.limit : '—') + ' ' + (r.unit || '') + ' · ') : '') + (r.reason || (r.comparison || ''))))))));
+}
+function sanityCheckLis() {
+  return (lastSanity || []).map((r) => h('li', { 'data-sanity-row': r.id, 'data-state': r.state, title: r.reason || r.comparison || '' },
+    h('span', { class: 'cdot ' + sanityDot(r.state), 'aria-hidden': 'true' }), h('b', null, L('Sanity', 'Kewajaran')),
+    h('span', null, r.id.replace(/^sanity:/, '') + ' · ' + r.state + (r.measured != null ? ' · ' + dimFmt(r.measured) + '/' + (r.limit != null ? dimFmt(r.limit) : '—') : ''))));
+}
+function setSanityRows(rows) {
+  lastSanity = Array.isArray(rows) ? rows : [];
+  execState.sanity = lastSanity;
+  if (state.part) state.part.sanity = lastSanity;
+  renderExecPanel();
+  try { if (isCad()) renderCad(); } catch (e) { /* early render */ }
+  const ck = document.querySelector('#cchecks');
+  if (ck) { const old = ck.querySelector('#sanityChecks'); if (old) old.remove();
+    if (lastSanity.length) ck.append(h('ul', { id: 'sanityChecks', 'data-panel': 'sanity' }, ...sanityCheckLis())); }
+}
+function renderExecPanel() {
+  if (!EXECUTOR_MODE) return;
+  let el = document.querySelector('#execPanel');
+  if (!el) { el = document.createElement('div'); el.id = 'execPanel'; el.setAttribute('data-panel', 'executor-status');
+    el.style.cssText = 'position:fixed;right:12px;bottom:52px;z-index:60;max-width:420px;background:var(--glass,#fff);border:1px solid var(--line,#ccd);border-radius:10px;padding:8px 12px;font-size:12px;box-shadow:0 6px 18px rgba(0,0,0,.12)';
+    document.body.append(el); }
+  el.setAttribute('data-status', execState.status || 'idle');
+  el.innerHTML = '';
+  el.append(h('b', null, L('Executor status', 'Status eksekutor') + ': '), h('span', { id: 'execStatusText' }, execState.text || ''));
+  (execState.questions || []).forEach((q) => {
+    const inp = h('input', { type: 'text', 'data-exec-answer': q.k, placeholder: (q.options || []).join(' / '), 'aria-label': q.question });
+    el.append(h('div', { 'data-question': q.k, style: 'margin-top:6px' }, h('div', null, q.question),
+      q.why ? h('small', { class: 'hint' }, q.why) : null,
+      h('div', { style: 'display:flex;gap:6px;margin-top:4px' }, inp,
+        h('button', { class: 'chip primary', 'data-idris-action': 'answer', onclick: () => execAnswer(q.k, inp.value) }, L('Answer', 'Jawab')))));
+  });
+  Object.keys(execState.answers || {}).forEach((k) => el.append(h('div', { 'data-answer': k }, k + ' = ' + execState.answers[k].value + ' · ' + execState.answers[k].origin.kind + ' (' + execState.answers[k].origin.source + ')')));
+  const sb = sanityBlock(execState.sanity || []); if (sb) el.append(sb);
+}
+function execSet(status, text, questions) { execState.status = status; execState.text = text; execState.questions = questions || []; renderExecPanel(); logAction('brief', status, text); }
+function execAnswer(k, value) {
+  const v = String(value == null ? '' : value).trim();
+  if (!v) return;
+  execState.answers[k] = { value: v, origin: { kind: 'given', source: L('engineer answer', 'jawaban engineer'), why: L('answer to the executor question', 'jawaban atas pertanyaan eksekutor') } };
+  logAction('answer', 'given', k + ' = ' + v + ' · ' + L('engineer answer', 'jawaban engineer'));
+  execState.status = 'answered'; execState.text = L('Answer recorded as given (engineer answer).', 'Jawaban tercatat given (jawaban engineer).'); execState.questions = [];
+  renderExecPanel();
+}
+function execDefaultWhy() { return L('not in the brief; the executor filled it as an assumption', 'tidak ada di brief; eksekutor mengisinya sebagai asumsi'); }
+function executorBrief(text) {
+  const t = String(text || '').trim(); if (!t) return null;
+  execState.briefText = t;
+  /* D4: pre-build sanity through the shared module with the current recipe + origins; the brief is only context
+     for bearing/pocket, as on the server. No hand-written regex judge and no network/LLM call here. */
+  const sr = sanityPreRows(t);
+  const postRows = state.part ? lastSanityPost : [];
+  const allRows = sr.slice();
+  for (const r of postRows) if (!allRows.some((x) => x.id === r.id && x.state === r.state)) allRows.push(r);
+  if (sanityHasBad(allRows)) {
+    setSanityRows(allRows);
+    execSet('conflict', L('conflict: sanity check refused the values or measured shape; the given numbers are kept unchanged.', 'konflik: cek kewajaran menolak nilai atau bentuk terukur; angka given tidak diubah.'), []);
+    renderCad();
+    return Promise.resolve();
+  }
+  if (allRows.length) setSanityRows(allRows);
+  /* B3: guards only. Gear -> needs_feature; motor mount without a bolt pattern -> needs_input;
+   * motor mount with a pattern falls through to the normal chat path. Never build a part from brief keywords. */
+  if (/\b(gear|gigi)\b/i.test(t) && !/gearbox/i.test(t) && !/gear_ratio|rasio/i.test(t)) {
+    execSet('needs_feature', L('needs_feature: the gear action is not in the executor for a free-text brief yet (use Gear: module, teeth, face width, bore); no empty design was made and no pass is claimed.', 'needs_feature: aksi gear belum ada di eksekutor untuk brief bebas (pakai Gear: modul, gigi, lebar muka, bore); tidak ada desain kosong dan tidak ada klaim lulus.'));
+    return Promise.resolve();
+  }
+  if (/dudukan\s+motor|motor\s+mount|mount(ing)?\s+motor/i.test(t)) {
+    const hasPattern = /(pola baut|bolt pattern|pcd|nema\s*(17|23|34)|\bm\d+(?:\.\d+)?\b|\d+\s*[x×]\s*m\d)/i.test(t);
+    if (!hasPattern) {
+      execSet('needs_input', L('needs_input: the motor bolt pattern is missing.', 'needs_input: pola baut motor belum disebut.'), [{
+        k: 'bolt_pattern', question: L('What bolt pattern or motor type does the mount use?', 'Pola baut atau tipe motor apa yang dipakai dudukan ini?'),
+        options: ['NEMA 17', 'NEMA 23', 'Sebutkan pola baut (mis. 4x M5, PCD 47.14)'],
+        why: L('The bolt pattern decides whether the part fits the motor. It is not invented and labelled given.', 'Pola baut menentukan kecocokan dengan motor. Tidak dikarang dan tidak dilabeli given.') }]);
+      return Promise.resolve();
+    }
+  }
+  return null;
+}
+{ const ca = chatAI; chatAI = async function (text) { if (EXECUTOR_MODE) { const r = executorBrief(text); if (r) return r; } return ca.apply(this, arguments); }; }
+if (EXECUTOR_MODE) setTimeout(renderExecPanel, 0);
+
+const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo, exec: { state: () => execState, answer: (k, v) => execAnswer(k, v), brief: (t) => executorBrief(t), originOf, dimFmt, sanity: () => lastSanity.slice(), setSanity: (rows) => setSanityRows(rows) },
   /* read-only: the design-flow bar, so a spec checks the stages the job really sent */
   proc: () => ({ kind: procState.kind, rule: procState.rule, open: procState.open,
     rows: procRows().map((r) => `${r.stage}:${r.state}`) }),
   /* the design job the panel is showing, and a way to start one from a spec or the console */
+  rebuild: () => rebuildPart(true),
   design: { job: () => designJob, start: (m, n) => startDesignJob(m, null, n), render: () => renderJob(), stop: () => jobStop(designJob),
     buildPreview: (i) => jobBuildPreview(designJob, i), highlight: (fid) => jobHighlightFeature(fid),
     queue: (t) => { if (designJob) { (designJob.queue = designJob.queue || []).push(t); renderJob(); } } },
@@ -20238,6 +20729,17 @@ window.__idris = { actionLog: () => actionLog.slice(), state, parseText, viewer,
     state: () => state.assy2, select: (cid) => { assySel = cid; renderCad(); }, tool: (k) => { asmTool = k; renderCad(); },
     run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), dfmPart, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
+/* D4: expose the API only after kernel/sanity.mjs (and its hashed catalog) has loaded, so every spec and door sees
+ * the same shared judge from the first call. */
+loadSanity().then(() => {
+  __idrisApi.sanityHash = sanityHash;
+  __idrisApi.sanityModule = sanityMod ? 'kernel/sanity.mjs' : null;
+  __idrisApi.sanityLoaded = () => ({ module: sanityMod ? 'kernel/sanity.mjs' : null, hash: sanityHash,
+    catalog: !!(sanityCatalog && sanityCatalog.bearings), error: sanityLoadError });
+  /* B1 spec reads these display helpers from the page; the app script is a closure, so expose them here. */
+  window.solverCards = solverCards; window.verdictInfo = verdictInfo; window.stClass = stClass;
+  window.__idris = __idrisApi;
+});
 
 /* ---- Bagian 3, PR 5: the work loop panel (inside the app's own scope) ---- */
 {
