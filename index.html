@@ -8986,7 +8986,7 @@ async function rebuildPart(fit) {
     const dm = document.querySelector('#doneMark');
     if (dm) dm.textContent = L('Rebuild failed', 'Rebuild gagal') + ' · ' + pname + ' · ' + reason.slice(0, 100);
     if (EXECUTOR_MODE) execSet('conflict', L('conflict: sanity pre-build refused the feature values; the kernel was not run.', 'konflik: cek kewajaran pra-bangun menolak nilai fitur; kernel tidak dijalankan.'), []);
-    renderCad(); renderTree(); return;
+    renderCad(); renderTree(); judgeAfterBuild(); return;
   }
   partBusy = true; renderCad(); const seq = ++partSeq; const _t0 = performance.now(); setDoneWorking(0, (state.part.features || []).length || 1);
   /* S3-5 of 15 Dec 2026: a rebuild that throws must never be logged or toasted as done. The kernel's real
@@ -9045,6 +9045,8 @@ async function rebuildPart(fit) {
       if (edited) scheduleJobRecheck();
     }
     savePart(); renderCad(); renderTree();
+    /* E3: after each build the brief contract is judged by /v1/judge (or shown not_checked without one) */
+    judgeAfterBuild();
   }
 }
 /* ---- P1 (14 Dec 2026, Tim solver): the action log says what the rebuild really did.
@@ -11012,7 +11014,7 @@ function renderPartCad() {
       return h('li', { 'data-dfm': vd ? 'checked' : 'ran', title: d.summary || txt }, h('span', { class: 'cdot ' + dot, 'aria-hidden': 'true' }), h('b', null, 'DFM'),
         h('span', null, txt));
     })()),
-    ...sanityCheckLis(), h('span', { class: 'u' }, 'mm · g'));
+    ...sanityCheckLis(), ...contractCheckLis(), h('span', { class: 'u' }, 'mm · g'));
   requestAnimationFrame(() => { $('#viewport').style.setProperty('--ckH', ck.offsetHeight + 'px'); });
   /* left: one column — design title, feature tree, then Properties of the selected step/part */
   const lf = $('#cadLeft'); lf.innerHTML = '';
@@ -15946,7 +15948,8 @@ function sourcesCard(p) {
   /* S3-4 (15 Dec 2026): sanity rows are shown in the same sources/contract panel, in executor and normal mode. */
   const srows = (lastSanity && lastSanity.length) ? lastSanity : ((state.part && state.part.sanity) || []);
   const sblock = sanityBlock(srows);
-  if (!tree && !frows.length && !sblock) return null;
+  const jblock = (typeof judgeBlock === 'function') ? judgeBlock('', true) : null;
+  if (!tree && !frows.length && !sblock && !jblock) return null;
   const box = h('div', { class: 'tree-src', id: tree ? 'treeSources' : 'featureSources', 'data-panel': 'sizes-and-sources' },
     h('div', { class: 'lphdrow' }, h('span', null, L('Sizes and their sources', 'Ukuran dan sumbernya')),
       h('small', null, tree ? String(tree.read_by || 'IDRIS feature recipe') : 'executor')));
@@ -15988,6 +15991,7 @@ function sourcesCard(p) {
       h('tr', null, ...[L('Size', 'Ukuran'), L('Value', 'Nilai'), L('Source', 'Sumber')].map((t) => h('th', null, t))), ...frows));
   }
   if (sblock) box.append(sblock);
+  if (jblock) box.append(jblock);
   return box;
 }
 function treeFailedCard(p, bad) {
@@ -20485,7 +20489,7 @@ const sayLogText = (t) => {
 /* S2-1 / S2-4 / S2-3 (tahap 1): executor brief layer. A brief the executor can answer locally is handled here:
  * status, structured questions and answers are shown in #execPanel and written to the action log. An agent value
  * without a stated origin is assumed (the agent is not the user). No live call is made for these briefs. */
-const execState = { status: EXECUTOR_MODE ? 'idle' : null, text: EXECUTOR_MODE ? L('Executor ready.', 'Eksekutor siap.') : '', questions: [], answers: {}, briefText: '', sanity: [] };
+const execState = { status: EXECUTOR_MODE ? 'idle' : null, text: EXECUTOR_MODE ? L('Executor ready.', 'Eksekutor siap.') : '', questions: [], answers: {}, briefText: '', sanity: [], contract: null, judge: null, variants: [] };
 /* D4 of 15 Dec 2026: one shared sanity judge. Studio loads kernel/sanity.mjs (the same module and sha256 as
  * cad_worker/sanity.mjs on the server); there is no hand-written regex judge of brief text here. Pre-build checks
  * receive the feature recipe and the origins as contract items; post-build checks receive the kernel's measured
@@ -20517,6 +20521,20 @@ function studioRecipe(p) {
       else if (q.type === 'clear' && +q.Dcat > 0) d = +q.Dcat;
       if (d != null && isFinite(+d)) steps.push({ id, type: 'hole', satisfies: [id],
         p: { d: +d, at, thru: q.depthMode === 'thru', depth: +q.depth, bearing: q.bearing || q.seat || undefined, type: q.type } });
+    } else if (ft.type === 'repeat' && q.kind !== 'mirror') {
+    const prev = steps[steps.length - 1], count = Math.round(+q.count);
+    if (prev && prev.type === 'hole' && count >= 2) {
+      const hp = prev.p, pat = { d: hp.d, count, thru: hp.thru, depth: hp.depth };
+      if (q.kind === 'circle') { const cx = +q.cx || 0, cy = +q.cy || 0;
+        pat.kind = 'circle'; pat.pcd = 2 * Math.hypot(hp.at[0] - cx, hp.at[1] - cy); pat.at = [cx, cy];
+        pat.start_deg = Math.atan2(hp.at[1] - cy, hp.at[0] - cx) * 180 / Math.PI;
+      } else { pat.kind = 'linear'; pat.at = hp.at; pat.dx = +q.dx || 0; pat.dy = +q.dy || 0; }
+      steps[steps.length - 1] = { id: prev.id + '+' + id, type: 'pattern', satisfies: [prev.id, id], p: pat };
+    } else if (count >= 2) {
+      steps.push({ id, type: 'pattern', satisfies: [id], p: q.kind === 'circle'
+        ? { feature: 'last', kind: 'circle', count, center: [+q.cx || 0, +q.cy || 0, 0] }
+        : { feature: 'last', kind: 'linear', count, dx: +q.dx || 0, dy: +q.dy || 0 } });
+      }
     } else if (ft.type === 'gear') {
       steps.push({ id, type: 'gear', satisfies: [id], p: { m: +q.m, z: +q.z, b: +q.b, bore: +q.bore, x: +q.x || 0, y: +q.y || 0 } });
     } else if (ft.type === 'split') {
@@ -20644,6 +20662,153 @@ function setSanityRows(rows) {
   if (ck) { const old = ck.querySelector('#sanityChecks'); if (old) old.remove();
     if (lastSanity.length) ck.append(h('ul', { id: 'sanityChecks', 'data-panel': 'sanity' }, ...sanityCheckLis())); }
 }
+
+/* E3 of 18 Dec 2026 (Tim solver): the executor contract door. The outside brain hands Studio the locked brief
+ * contract (the same item shape POST /v1/judge takes: {id, kind, quote, value, unit, target, note}) through
+ * window.__idris.exec.contract(items) or the data-idris-action="contract" form in the executor panel. After each
+ * build Studio POSTs {contract: {brief_text, items}, recipe: studioRecipe(), rounds: 1} to /v1/judge and shows
+ * the returned contract_check + sanity rows (the S3-2 decision format: measured, limit, origin, comparison,
+ * repairable_by, reason, suggestion_hint) in Checks and in the sizes-and-sources contract panel. Without a
+ * contract the sizes are only measured, never judged: Checks carries a contract not_checked row, so an executor
+ * build is never full green on sanity alone (briefs 81/82/94). A solver that cannot be reached is not_checked
+ * with its reason, never green. Every built variant keeps its own judge result; contract-passing variants sort
+ * above violating ones, which stay marked. */
+let judgeSeq = 0;
+function execContractSet(input, brief) {
+  let items = null, briefText = String(brief || execState.briefText || '').trim(), ignored = null;
+  if (Array.isArray(input)) items = input;
+  else if (input && typeof input === 'object') {
+    items = Array.isArray(input.items) ? input.items : null;
+    briefText = String(input.brief_text || input.brief || briefText || '').trim();
+    if (Array.isArray(input.ignored)) ignored = input.ignored;
+  }
+  if (!items || !items.length || !items.every((it) => it && typeof it === 'object' && it.id && it.kind)) {
+    logAction('contract', 'fail', L('contract refused: send the /v1/judge items (each with id and kind)', 'kontrak ditolak: kirim items /v1/judge (masing-masing dengan id dan kind)'));
+    return { ok: false, reason: 'items must be a non-empty array of {id, kind, quote, value, unit, target, note}' };
+  }
+  execState.contract = { brief_text: briefText, items: JSON.parse(JSON.stringify(items)) };
+  if (ignored) execState.contract.ignored = ignored;
+  if (briefText) execState.briefText = briefText;
+  execState.judge = null; execState.variants = []; /* variant results are only comparable under one contract */
+  logAction('contract', 'ok', L(`brief contract locked: ${items.length} items`, `kontrak brief terkunci: ${items.length} item`));
+  renderExecPanel(); try { if (isCad()) renderCad(); } catch (e) { /* early render */ }
+  return { ok: true, items: items.length, brief_text: briefText };
+}
+function judgeNoContractRow() {
+  return { id: 'contract:brief', kind: 'contract', check: 'brief contract', state: 'not_checked', measured: null, limit: null,
+    unit: '', comparison: 'built sizes vs the brief contract', origin: 'given', repairable_by: 'brain',
+    reason: L('no brief contract; sizes are only measured, not judged', 'tidak ada kontrak brief; ukuran hanya diukur, tidak dinilai'),
+    suggestion_hint: 'hand the locked brief contract to the executor before building', source: 'POST /v1/judge' };
+}
+function judgeUnreachableRow(why) {
+  return { id: 'contract:judge', kind: 'contract', check: 'brief contract', state: 'not_checked', measured: null, limit: null,
+    unit: '', comparison: 'built sizes vs the brief contract', origin: 'given', repairable_by: 'brain',
+    reason: L('solver unreachable, contract not judged: ', 'solver tidak terjangkau, kontrak tidak dinilai: ') + why,
+    suggestion_hint: 'retry when the solver answers; do not call this build a pass', source: 'POST /v1/judge' };
+}
+function judgeStateOf(rows, status) {
+  if ((rows || []).some((r) => r && (r.state === 'fail' || r.state === 'conflict'))) return 'fail';
+  if (status === 'fail' || status === 'conflict') return 'fail';
+  if ((rows || []).some((r) => r && (r.state === 'not_checked' || r.state === 'warning'))) return 'not_checked';
+  if (status === 'pass' && (rows || []).length) return 'pass';
+  return 'not_checked';
+}
+function judgeVariantRank(v) { return v && v.state === 'pass' ? 0 : v && v.state === 'fail' ? 2 : 1; }
+function judgeVariantsSorted() {
+  return (execState.variants || []).slice().sort((a, b) => judgeVariantRank(a) - judgeVariantRank(b));
+}
+function setJudgeResult(j) {
+  execState.judge = j;
+  if (j && j.name) {
+    const i = execState.variants.findIndex((v) => v.name === j.name);
+    if (i >= 0) execState.variants[i] = j; else execState.variants.push(j);
+  }
+  renderExecPanel();
+  try { if (isCad()) renderCad(); } catch (e) { /* early render */ }
+}
+async function judgeAfterBuild() {
+  try { if (!EXECUTOR_MODE || !state.part || !(state.part.features || []).length) return null;
+  const name = state.part.name || 'Part';
+  if (!execState.contract) {
+    const rows = [judgeNoContractRow()];
+    setJudgeResult({ name, state: 'not_checked', status: 'not_checked', rows, at: Date.now() });
+    return execState.judge;
+  }
+  const seq = ++judgeSeq, recipe = studioRecipe();
+  const body = { contract: execState.contract, recipe, rounds: 1 };
+  try {
+    const res = await fetch(API + '/v1/judge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await res.json().catch(() => null);
+    if (seq !== judgeSeq) return null;
+    if (!data || typeof data !== 'object') throw new Error('HTTP ' + res.status + ' without a judge answer');
+    const d = (data.data && typeof data.data === 'object') ? data.data : {};
+    const result = (d.result && typeof d.result === 'object') ? d.result : {};
+    let rows = Array.isArray(d.items) && d.items.length ? d.items : (Array.isArray(result.items) ? result.items : []);
+    const sanity = Array.isArray(result.sanity) ? result.sanity : [];
+    for (const r of sanity) if (!rows.some((x) => x && r && x.id === r.id && x.state === r.state)) rows = rows.concat([r]);
+    if (!rows.length) rows = [judgeUnreachableRow('the judge answer carried no contract rows (status ' + String(data.status || res.status) + ')')];
+    const status = String(data.status || result.verdict || 'unknown').toLowerCase();
+    const j = { name, state: judgeStateOf(rows, status), status, rows, recipe, at: Date.now() };
+    setJudgeResult(j);
+    logAction('judge', j.state === 'pass' ? 'ok' : j.state === 'fail' ? 'fail' : 'warn',
+      `${name} · /v1/judge ${status} · ${rows.filter((r) => r.state === 'fail' || r.state === 'conflict').length} failing row(s)`);
+    if (j.state === 'fail') execSet('conflict', L('conflict: the brief contract judge refused this build; the failing rows are in Checks.', 'konflik: hakim kontrak brief menolak build ini; baris yang gagal ada di Cek.'), []);
+    return j;
+  } catch (e) {
+    if (seq !== judgeSeq) return null;
+    const rows = [judgeUnreachableRow(kernelErrText(e).slice(0, 140))];
+    setJudgeResult({ name, state: 'not_checked', status: 'not_checked', rows, recipe, at: Date.now() });
+    logAction('judge', 'warn', name + ' · /v1/judge not_checked: ' + rows[0].reason);
+    return execState.judge;
+  } } catch (e) { return null; /* executor section not initialised yet */ }
+}
+function judgeRowText(r) {
+  const bits = [];
+  if (r.measured != null) bits.push(r.measured + ' vs ' + (r.limit != null ? r.limit : '—') + (r.unit ? ' ' + r.unit : ''));
+  if (r.reason) bits.push(r.reason); else if (r.comparison) bits.push(r.comparison);
+  return bits.join(' · ');
+}
+function contractCheckLis() {
+  try { if (!EXECUTOR_MODE || !state.part || !(state.part.features || []).length) return [];
+  const j = execState.judge;
+  if (!j) {
+    if (execState.contract) return [h('li', { 'data-contract': 'pending' }, h('span', { class: 'cdot warn', 'aria-hidden': 'true' }),
+      h('b', null, L('Contract', 'Kontrak')), h('span', null, L('not_checked: waiting for the /v1/judge answer', 'not_checked: menunggu jawaban /v1/judge')))];
+    const r = judgeNoContractRow();
+    return [h('li', { 'data-contract': 'not_checked', 'data-contract-row': r.id, 'data-state': r.state, title: r.reason },
+      h('span', { class: 'cdot warn', 'aria-hidden': 'true' }), h('b', null, L('Contract', 'Kontrak')),
+      h('span', null, 'not_checked · ' + r.reason))];
+  }
+  return (j.rows || []).map((r) => h('li', { 'data-contract': j.state, 'data-contract-row': r.id, 'data-state': r.state,
+      title: [r.comparison, r.origin ? 'origin: ' + r.origin : '', r.repairable_by ? 'repairable_by: ' + r.repairable_by : '', r.suggestion_hint || ''].filter(Boolean).join(' · ') },
+    h('span', { class: 'cdot ' + sanityDot(r.state), 'aria-hidden': 'true' }), h('b', null, L('Contract', 'Kontrak')),
+    h('span', null, String(r.id || r.kind || 'row') + ' · ' + r.state + (judgeRowText(r) ? ' · ' + judgeRowText(r) : '')))); } catch (e) { return []; }
+}
+function judgeBlock(idSuffix, onlyWithContract) {
+  let j, vars; try { j = execState.judge; vars = judgeVariantsSorted(); } catch (e) { return null; }
+  if (!EXECUTOR_MODE || (!j && !vars.length && !execState.contract)) return null;
+  if (onlyWithContract && !execState.contract) return null;
+  const rows = j ? (j.rows || []) : [judgeNoContractRow()];
+  const box = h('div', { id: 'contractJudgePanel' + (idSuffix || ''), 'data-panel': 'contract-judge', style: 'margin-top:8px' },
+    h('div', { class: 'lphdrow' }, h('span', null, L('Brief contract judge', 'Hakim kontrak brief')),
+      h('small', null, j ? ('/v1/judge · ' + j.status) : L('no contract', 'tidak ada kontrak'))),
+    h('ul', { class: 'gen-checks' }, ...rows.map((r) => h('li', { 'data-contract-row': r.id, 'data-state': r.state },
+      h('span', { class: 'cdot ' + sanityDot(r.state), 'aria-hidden': 'true' }), h('div', null,
+        h('b', null, String(r.id || r.kind || 'row') + ' · ' + r.state),
+        h('span', null, judgeRowText(r) + (r.origin ? ' · origin: ' + r.origin : '') + (r.repairable_by ? ' · repairable_by: ' + r.repairable_by : '')))))));
+  if (vars.length > 1 || (vars.length === 1 && vars[0].state === 'fail')) {
+    box.append(h('div', { class: 'lphdrow', style: 'margin-top:6px' }, h('span', null, L('Variants by contract', 'Varian menurut kontrak')),
+      h('small', null, L('passing first', 'yang lulus di atas'))),
+      h('ul', { class: 'gen-checks judge-variants', id: 'judgeVariants' + (idSuffix || '') }, ...vars.map((v) => h('li',
+        { 'data-judge-variant': v.name, 'data-state': v.state, class: v.state === 'fail' ? 'judge-bad' : '' },
+        h('span', { class: 'cdot ' + (v.state === 'pass' ? 'ok' : v.state === 'fail' ? 'bad' : 'warn'), 'aria-hidden': 'true' }),
+        h('div', null, h('b', null, v.name + ' · ' + v.state),
+          h('span', null, v.state === 'fail' ? L('violates the brief contract', 'melanggar kontrak brief')
+            : v.state === 'pass' ? L('meets the brief contract', 'memenuhi kontrak brief')
+            : L('contract not checked', 'kontrak belum dinilai')))))));
+  }
+  return box;
+}
 function renderExecPanel() {
   if (!EXECUTOR_MODE) return;
   let el = document.querySelector('#execPanel');
@@ -20662,6 +20827,17 @@ function renderExecPanel() {
   });
   Object.keys(execState.answers || {}).forEach((k) => el.append(h('div', { 'data-answer': k }, k + ' = ' + execState.answers[k].value + ' · ' + execState.answers[k].origin.kind + ' (' + execState.answers[k].origin.source + ')')));
   const sb = sanityBlock(execState.sanity || []); if (sb) el.append(sb);
+  const jb = judgeBlock('Exec'); if (jb) el.append(jb);
+  const ta = h('textarea', { 'data-exec-contract': 'items', rows: 3, style: 'width:100%;margin-top:6px;font-size:11px',
+    placeholder: L('Brief contract items JSON (the /v1/judge item shape)', 'JSON item kontrak brief (bentuk item /v1/judge)'),
+    'aria-label': L('Brief contract items JSON', 'JSON item kontrak brief') });
+  el.append(h('div', { style: 'margin-top:6px' }, ta,
+    h('button', { class: 'chip', 'data-idris-action': 'contract', onclick: () => {
+      let parsed = null; try { parsed = JSON.parse(ta.value); } catch (e) { parsed = null; }
+      const r = parsed == null ? { ok: false, reason: 'not JSON' } : execContractSet(parsed);
+      if (!r.ok) execSet('needs_input', L('needs_input: the contract was refused (' + r.reason + '); no contract is locked.', 'needs_input: kontrak ditolak (' + r.reason + '); tidak ada kontrak terkunci.'), []);
+      else if (state.part && (state.part.features || []).length) judgeAfterBuild();
+    } }, L('Lock brief contract', 'Kunci kontrak brief'))));
 }
 function execSet(status, text, questions) { execState.status = status; execState.text = text; execState.questions = questions || []; renderExecPanel(); logAction('brief', status, text); }
 function execAnswer(k, value) {
@@ -20710,7 +20886,7 @@ function executorBrief(text) {
 { const ca = chatAI; chatAI = async function (text) { if (EXECUTOR_MODE) { const r = executorBrief(text); if (r) return r; } return ca.apply(this, arguments); }; }
 if (EXECUTOR_MODE) setTimeout(renderExecPanel, 0);
 
-const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo, exec: { state: () => execState, answer: (k, v) => execAnswer(k, v), brief: (t) => executorBrief(t), originOf, dimFmt, sanity: () => lastSanity.slice(), setSanity: (rows) => setSanityRows(rows) },
+const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo, exec: { state: () => execState, answer: (k, v) => execAnswer(k, v), brief: (t) => executorBrief(t), originOf, dimFmt, sanity: () => lastSanity.slice(), setSanity: (rows) => setSanityRows(rows), contract: (items, brief) => execContractSet(items, brief), judge: () => execState.judge, judgeNow: () => judgeAfterBuild(), variants: () => judgeVariantsSorted(), recipe: () => studioRecipe() },
   /* read-only: the design-flow bar, so a spec checks the stages the job really sent */
   proc: () => ({ kind: procState.kind, rule: procState.rule, open: procState.open,
     rows: procRows().map((r) => `${r.stage}:${r.state}`) }),
