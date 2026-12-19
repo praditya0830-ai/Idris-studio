@@ -2,7 +2,8 @@
  * On 19 Dec both Library demos (VTOL actuator, Demo reducer) went through /chat, which since the one-door route of
  * 7 Dec sends every design brief to the AI recipe gate; each click ran a paid AI job for ~71 s and ended with
  * "Claude wrote no recipe that the worker could build" and no gearbox. A demo is a fixed sentence the gearbox reader
- * reads in full, so it goes straight to POST /generate-variants.
+ * reads in full. VTOL actuator and Demo reducer open the stored solver result in demos/gearbox/ at once (variants and
+ * the 3D assembly, no engine, no AI); the other chips go straight to POST /generate-variants.
  * Mock solver (page.route): /generate-variants answers a response recorded from the real solver (9eb7ca4, VTOL brief,
  * tests/fixtures/d0/vtol-generate-variants.json); /chat and /design/job are traps that count calls and must stay at 0.
  * Checks: each Library gearbox card and each chat starter calls /generate-variants once with the numbers of its sentence,
@@ -24,7 +25,8 @@ async function open() {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.setDefaultTimeout(30000);
   const errors = []; page.on('pageerror', (e) => errors.push(e.message));
-  const calls = { gv: [], chat: [], job: 0, errors };
+  const calls = { gv: [], chat: [], job: 0, asm: 0, errors };
+  await page.route('**/generate-assembly**', async (route) => { calls.asm++; return route.fulfill({ status: 503, contentType: 'application/json', body: '{"success":false}' }); });
   await page.route('**/generate-variants**', async (route) => {
     calls.gv.push(JSON.parse(route.request().postData() || '{}'));
     return route.fulfill({ status: 200, contentType: 'application/json', body: FIX });
@@ -44,22 +46,35 @@ async function open() {
 }
 const variantsShown = (page) => page.waitForFunction(() => /Variant A/.test(document.body.innerText) && /Variant B/.test(document.body.innerText), null, { timeout: 20000 }).then(() => true, () => false);
 
-/* 1. Library card: VTOL actuator */
+/* 1. Library card: VTOL actuator opens the stored solver result at once, with its 3D assembly */
 {
   const { page, calls } = await open();
   await page.evaluate(() => window.__idris.demos.library());
   const card = page.locator('#libdlg .lib-c', { hasText: 'VTOL actuator' }).first();
   const tag = await card.innerText();
+  const t0 = Date.now();
   await card.click();
   const shown = await variantsShown(page);
-  await page.waitForTimeout(500);
-  const b = calls.gv[0] || {};
-  check('VTOL card: label says solver and no AI credit', () => ok(/no AI credit|tanpa kredit AI/.test(tag), tag));
-  check('VTOL card: /generate-variants called once', () => ok(calls.gv.length === 1, `calls ${calls.gv.length}`));
-  check('VTOL card: numbers of the sentence (15 kW, 6000 rpm, 8:1, 200x200x150)', () => ok(near(b.power_kw, 15) && near(b.input_rpm, 6000)
-    && near(b.gear_ratio, 8) && near(b.envelope_width, 200) && near(b.envelope_height, 200) && near(b.envelope_depth, 150), JSON.stringify(b)));
-  check('VTOL card: no /chat and no /design/job', () => ok(calls.chat.length === 0 && calls.job === 0, `chat ${calls.chat.length} job ${calls.job}`));
+  const parts = await page.waitForFunction(() => (window.__idris.viewer.parts || []).length, null, { timeout: 20000 }).then((h) => h.jsonValue(), () => 0);
+  const ms = Date.now() - t0;
+  const text = await page.evaluate(() => document.body.innerText);
+  const set = await page.evaluate(() => ({ ...window.__idris.state.userSet }));
+  check('VTOL card: label says it opens at once from a stored solver result', () => ok(/opens at once|langsung terbuka/.test(tag), tag));
+  check('VTOL card: no engine call at all (/generate-variants, /generate-assembly, /chat, /design/job)', () => ok(calls.gv.length === 0 && calls.asm === 0 && calls.chat.length === 0 && calls.job === 0,
+    `gv ${calls.gv.length} asm ${calls.asm} chat ${calls.chat.length} job ${calls.job}`));
   check('VTOL card: variants A and B shown', () => ok(shown, 'no variants in the page'));
+  check('VTOL card: 3D assembly of 23 parts in the viewer', () => ok(parts === 23, `parts ${parts}`));
+  check('VTOL card: chat names the solver version and date of the stored result', () => ok(/Stored demo|Demo tersimpan/.test(text) && /0\.44\.0/.test(text) && /2026-12-19/.test(text), 'label missing'));
+  check('VTOL card: the requirements are the demo sentence (15 kW, 6000 rpm, 8:1, 200x200x150)', () => ok(near(set.power_kw, 15) && near(set.input_rpm, 6000) && near(set.gear_ratio, 8)
+    && near(set.envelope_width, 200) && near(set.envelope_height, 200) && near(set.envelope_depth, 150), JSON.stringify(set)));
+  check('VTOL card: opening a variant shows no error (bomRows name clash fixed)', () => ok(!/IDRIS AI is not available|Cannot read propert/.test(text), 'error text in chat'));
+  check('VTOL card: shop files offered (BOM, drawings from the stored solver result)', () => ok(/Get the shop files|Ambil file bengkel/.test(text), 'no shop files chip'));
+  check('VTOL card: opened in under 15 s', () => ok(ms < 15000, `${ms} ms`));
+  /* Run again (live) recomputes on the engine */
+  await page.evaluate(() => [...document.querySelectorAll('button')].reverse().find((b) => /Run again \(live\)|Jalankan ulang \(live\)/.test(b.innerText)).click());
+  await page.waitForTimeout(1500);
+  const b = calls.gv[0] || {};
+  check('VTOL card: Run again (live) calls /generate-variants once with the same numbers', () => ok(calls.gv.length === 1 && near(b.power_kw, 15) && near(b.input_rpm, 6000) && near(b.gear_ratio, 8), JSON.stringify(b)));
   check('VTOL card: no page error', () => ok(!calls.errors.length, calls.errors.join(' | ')));
   await page.close();
 }
@@ -70,13 +85,24 @@ const variantsShown = (page) => page.waitForFunction(() => /Variant A/.test(docu
   await page.evaluate(() => window.__idris.demos.library());
   await page.locator('#libdlg .lib-c', { hasText: 'Demo reducer' }).first().click();
   const shown = await variantsShown(page);
-  await page.waitForTimeout(500);
-  const b = calls.gv[0] || {};
-  check('Demo reducer card: /generate-variants once, no /chat, no job', () => ok(calls.gv.length === 1 && calls.chat.length === 0 && calls.job === 0,
-    `gv ${calls.gv.length} chat ${calls.chat.length} job ${calls.job}`));
-  check('Demo reducer card: 15 hp read as ~11.19 kW, ratio 8, 200x200x150 mm', () => ok(near(b.power_kw, 11.19, 0.02) && near(b.gear_ratio, 8)
-    && near(b.envelope_width, 200) && near(b.envelope_height, 200) && near(b.envelope_depth, 150), JSON.stringify(b)));
-  check('Demo reducer card: variants shown', () => ok(shown, 'no variants in the page'));
+  const parts = await page.waitForFunction(() => (window.__idris.viewer.parts || []).length, null, { timeout: 20000 }).then((h) => h.jsonValue(), () => 0);
+  const set = await page.evaluate(() => ({ ...window.__idris.state.userSet }));
+  check('Demo reducer card: no engine call, variants and 23-part assembly shown', () => ok(calls.gv.length === 0 && calls.asm === 0 && calls.chat.length === 0 && shown && parts === 23,
+    `gv ${calls.gv.length} asm ${calls.asm} chat ${calls.chat.length} shown ${shown} parts ${parts}`));
+  check('Demo reducer card: 15 hp read as 11.186 kW, ratio 8, 200x200x150 mm', () => ok(near(set.power_kw, 11.186, 0.002) && near(set.gear_ratio, 8)
+    && near(set.envelope_width, 200) && near(set.envelope_height, 200) && near(set.envelope_depth, 150), JSON.stringify(set)));
+  await page.close();
+}
+
+/* 2b. stored copy missing: the demo is computed live, never a blank */
+{
+  const { page, calls } = await open();
+  await page.route('**/demos/gearbox/**', (route) => route.fulfill({ status: 404, body: 'gone' }));
+  await page.evaluate(() => window.__idris.demos.library());
+  await page.locator('#libdlg .lib-c', { hasText: 'VTOL actuator' }).first().click();
+  const shown = await variantsShown(page);
+  check('missing stored copy: falls back to the live gearbox solver (/generate-variants once, no /chat)', () => ok(calls.gv.length === 1 && calls.chat.length === 0 && shown,
+    `gv ${calls.gv.length} chat ${calls.chat.length} shown ${shown}`));
   await page.close();
 }
 

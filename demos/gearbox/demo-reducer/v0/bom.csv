@@ -1,0 +1,30 @@
+item,name,qty,kind,description,standard,material,mass_kg_each,source
+1,Housing,1,made,body: side walls + integral central web carrying the inner bearings of the input and output shafts,machined from billet or cast; tolerances in the drawing,Al7075-T6,1.336,Idris design
+2,Housing front cover,1,made,"bolted front cover, 7 mm, O-ring groove in its face (plate 7 mm)",machined from billet or cast; tolerances in the drawing,Al7075-T6,0.43,Idris design
+3,Housing cover,1,made,"bolted back cover, 7 mm, O-ring groove in its face (plate 7 mm)",machined from billet or cast; tolerances in the drawing,Al7075-T6,0.39,Idris design
+4,Housing corner columns,1,made,columns with tapped holes for the cover screws (size from the bolted-joint check),machined from billet or cast; tolerances in the drawing,Al7075-T6,0.359,Idris design
+5,Cover ears,1,made,cover flange ears over the outside screw lugs (same plate as the cover),machined from billet or cast; tolerances in the drawing,Al7075-T6,0.034,Idris design
+6,Bearing bosses,1,made,"bearing seats: outer ring flush with the inner wall face, boss outside (nothing intrudes into the gear space)",machined from billet or cast; tolerances in the drawing,Al7075-T6,0.173,Idris design
+7,Input shaft,1,made,"stepped shaft, length 93 mm, diameters Ø10 / Ø17 / Ø10; bearing seats k5/m5",,AISI 4140 Q&T 650C,0.104,Idris design
+8,Intermediate shaft,1,made,"stepped shaft, length 155 mm, diameters Ø25 / Ø35 / Ø27 / Ø27 / Ø25; bearing seats k5/m5",,AISI 4140 Q&T 650C,0.79,Idris design
+9,Output shaft,1,made,"stepped shaft, length 99 mm, diameters Ø20 / Ø27 / Ø20; bearing seats k5/m5",,AISI 4140 Q&T 650C,0.324,Idris design
+10,Pinion (stage 1),1,made,"spur gear z = 18, m = 2.0 mm, b = 40.0 mm, 20° ISO 53 profile",ISO 1328 grade per accuracy class,AMS6265,0.239,Idris design
+11,Gear (stage 1),1,made,"spur gear z = 51, m = 2.0 mm, b = 40.0 mm, 20° ISO 53 profile",ISO 1328 grade per accuracy class,AMS6265,2.248,Idris design
+12,Pinion (stage 2),1,made,"spur gear z = 18, m = 2.0 mm, b = 40.0 mm, 20° ISO 53 profile",ISO 1328 grade per accuracy class,AMS6265,0.131,Idris design
+13,Gear (stage 2),1,made,"spur gear z = 51, m = 2.0 mm, b = 40.0 mm, 20° ISO 53 profile",ISO 1328 grade per accuracy class,AMS6265,2.37,Idris design
+14,Deep-groove ball bearing 6300,2,bought,"10×35×11 mm; Input shaft (front), Input shaft (web)",ISO 15 / DIN 625,bearing steel,,ACE shaft solver (ISO 281 L10)
+15,Deep-groove ball bearing 6005,1,bought,25×47×12 mm; Intermediate shaft (front),ISO 15 / DIN 625,bearing steel,,ACE shaft solver (ISO 281 L10)
+16,Deep-groove ball bearing 6305,1,bought,25×62×17 mm; Intermediate shaft (back),ISO 15 / DIN 625,bearing steel,,ACE shaft solver (ISO 281 L10)
+17,Deep-groove ball bearing 6204,2,bought,"20×47×14 mm; Output shaft (web), Output shaft (back)",ISO 15 / DIN 625,bearing steel,,ACE shaft solver (ISO 281 L10)
+18,Radial lip seal (input shaft),1,bought,10 × 35 × 7 mm (shaft × bore × width; pick the nearest catalogue size),DIN 3760 / ISO 6194 form A,FKM,,Idris design
+19,Radial lip seal (output shaft),1,bought,20 × 47 × 7 mm (shaft × bore × width; pick the nearest catalogue size),DIN 3760 / ISO 6194 form A,FKM,,Idris design
+20,Socket head cap screw (front cover),10,bought,"M5 × 20, class 8.8, torque 6.17 N·m",ISO 4762,steel 8.8,,ACE bolted_joint solver
+21,Bonded sealing washer (front cover),10,bought,for M5,DIN 7603,steel + NBR,,Idris design
+22,Dowel pin (front cover),2,bought,Ø5 m6 (holes H7) × 16,ISO 8734,hardened steel,,ACE bolted_joint solver
+23,Socket head cap screw (back cover),10,bought,"M5 × 20, class 8.8, torque 6.17 N·m",ISO 4762,steel 8.8,,ACE bolted_joint solver
+24,Bonded sealing washer (back cover),10,bought,for M5,DIN 7603,steel + NBR,,Idris design
+25,Dowel pin (back cover),2,bought,Ø5 m6 (holes H7) × 16,ISO 8734,hardened steel,,ACE bolted_joint solver
+26,O-ring (cover face seal),2,bought,"cord 2.62 mm, centre-line length ≈ 646 mm (inner Ø ≈ 203 mm stretched into the rectangular groove)",ISO 3601,NBR 70 / FKM,,Idris design
+27,Breather / fill plug,1,bought,breather/fill M16x1.5 on top,DIN 908 / DIN 910,steel,,Idris design
+28,Magnetic drain plug,1,bought,"magnetic drain M12x1.5 (flush, back cover, lowest point)",DIN 908 / DIN 910,steel,,Idris design
+29,Oil level plug,1,bought,"oil level M12x1.5 (flush, back cover)",DIN 908 / DIN 910,steel,,Idris design

@@ -3243,6 +3243,19 @@ function partSummary(parts) {
 }
 /** Geometry for a variant: the full assembly when the engine supports it, else the housing shell. */
 async function loadGeometry(v) {
+  const ds = state.demoStore, vi = state.variants.indexOf(v);
+  if (ds && ds.runId === state.runId && vi >= 0) {
+    /* D0: a stored demo's geometry comes from demos/gearbox/, the files the solver wrote for this variant */
+    const r = await fetch(demoUrl(`${ds.id}/v${vi}/assembly.json`));
+    if (!r.ok) throw new ApiError('Could not open the stored demo geometry (HTTP ' + r.status + ').', r.status);
+    const a = await r.json(), rel = (u) => demoUrl(`${ds.id}/${u}`);
+    (a.parts || []).forEach((p) => { p.download_url = rel(p.download_url); });
+    (a.drawings || []).forEach((dw) => { if (dw && dw.download_url) dw.download_url = rel(dw.download_url); });
+    if (a.bom_csv && a.bom_csv.download_url) a.bom_csv.download_url = rel(a.bom_csv.download_url);
+    $('#vloadTxt').textContent = `Opening ${a.parts.length} stored parts…`;
+    const bufs = await Promise.all(a.parts.map((p) => fetchSTL(p.download_url)));
+    return { mode: 'assembly', resp: a, warnings: a.warnings || [], parts: a.parts.map((p, i) => ({ ...p, buf: bufs[i] })) };
+  }
   let a = null;
   try { a = await api('/generate-assembly', { design: v.design, kinematics: v.kinematics, shaft: v.shaft, housing_params: v.housing_params, materials: v.materials }); }
   catch (e) { if (!(e instanceof ApiError && e.status === 404)) throw e; }
@@ -4231,7 +4244,37 @@ function runStarter(txt) {
   if (!Object.keys(patch).length) { say(h('div', { class: 'err' }, L('This demo sentence could not be read by the gearbox reader.', 'Kalimat demo ini tidak terbaca oleh pembaca gearbox.'))); return; }
   applyPatch(patch, L('Demo: the gearbox solver computes this now (no AI credit used).', 'Demo: solver gearbox menghitung ini sekarang (tanpa kredit AI).'));
 }
-const starterCards = () => h('div', { class: 'starters' }, STARTERS.map(([t, s, txt]) => h('button', { class: 'starter', onclick: () => runStarter(txt) }, h('b', null, t), h('span', null, s))));
+/* D0 (Arya, 19 Dec 2026): the MVP gearbox demos open at once from the Library. demos/gearbox/ holds what the gearbox
+   solver computed for the demo sentence (variants + every variant's assembly STLs, drawings and BOM), written by
+   tools/make-gearbox-demos.py from a named solver; no number in it is typed by hand. Opening one needs no engine and
+   no AI. The chat says which solver and date made it, and "Run again (live)" recomputes it on the engine now. */
+const STORED_DEMOS = { 'VTOL actuator': 'vtol-actuator', 'Demo reducer': 'demo-reducer' };
+const demoUrl = (path) => new URL('demos/gearbox/' + path, location.href).href;
+async function openStoredDemo(id, txt) {
+  if (state.busy) { say(para(L('One moment — I am still working on the previous request.', 'Sebentar — permintaan sebelumnya masih diproses.'), 'm')); return; }
+  let man, d;
+  try {
+    const [rm, rv] = await Promise.all([fetch(demoUrl('manifest.json')), fetch(demoUrl(id + '/variants.json'))]);
+    if (!rm.ok || !rv.ok) throw new Error('HTTP ' + (rm.ok ? rv.status : rm.status));
+    man = await rm.json(); d = await rv.json();
+  } catch (e) { return runStarter(txt); }          // stored copy missing: compute it live instead, never a blank
+  const entry = (man.demos || []).find((x) => x.id === id) || {};
+  addUser(txt);
+  state.userSet = {}; state.pending = null; state.sel = null; state.stl = {}; state.housing = null; state.studyId = null;
+  try { procReset(0); } catch (e) { /* the process bar is UI only */ }
+  Object.assign(state.userSet, entry.body || {});
+  state.data = d; state.variants = d.variants || []; state.runId++; state.lastRun = d; clearViewport();
+  state.demoStore = { runId: state.runId, id };
+  renderAll(); if (state.variants.length) setDtab('study');
+  const who = [man.solver_version && ('v' + man.solver_version), man.solver_sha].filter(Boolean).join(' · ');
+  const box = aiMsg();
+  box.append(para(L(`Stored demo: computed by the gearbox solver${who ? ' (' + who + ')' : ''} on ${man.made}. Opened from the Library, no engine and no AI credit needed.`,
+    `Demo tersimpan: dihitung solver gearbox${who ? ' (' + who + ')' : ''} pada ${man.made}. Dibuka dari Library, tanpa mesin dan tanpa kredit AI.`)),
+    chips([{ label: L('Run again (live)', 'Jalankan ulang (live)'), fn: () => runStarter(txt) }]));
+  presentResults(box, d);
+  if (state.variants.length) await selectVariant(0);
+}
+const starterCards = () => h('div', { class: 'starters' }, STARTERS.map(([t, s, txt]) => h('button', { class: 'starter', onclick: () => (STORED_DEMOS[t] ? openStoredDemo(STORED_DEMOS[t], txt) : runStarter(txt)) }, h('b', null, t), h('span', null, s))));
 function modeChooser() {
   return h('div', { class: 'modepick' }, h('b', null, 'How do you want to work? · Mau pakai mode apa?'),
     h('div', { class: 'mp-row' },
@@ -4258,7 +4301,10 @@ async function saveUrl(url, name, btn) {
 }
 const pick = (o, ks) => { if (!o) return undefined; for (const k of ks) if (o[k] != null && o[k] !== '') return o[k]; return undefined; };
 const fileBase = () => `idris_${(state.variants[state.sel] || { name: 'variant' }).name.toLowerCase().replace(/\s+/g, '_')}`;
-function bomRows(bom) {
+/* D0: renamed from bomRows. A second `function bomRows()` (Auto Assembly BOM, further down) has the same name in
+   the same scope and won, so every gearbox variant crashed here with "Cannot read properties of null (reading
+   'length')" and the chat said "IDRIS AI is not available (HTTP 503)" although no AI was called. */
+function gbBomRows(bom) {
   const arr = Array.isArray(bom) ? bom : bom && (bom.rows || bom.items || bom.lines || bom.parts);
   return (Array.isArray(arr) ? arr : []).map((x, i) => ({
     no: pick(x, ['no', 'item', 'pos', 'position', 'index']) ?? i + 1, name: pick(x, ['name', 'part', 'title']) || '—',
@@ -4282,7 +4328,7 @@ async function requestStep(btn, rec) {
 }
 function shopCard(v, rec) {
   if (!rec || rec.mode !== 'assembly' || !rec.resp) return null;
-  const a = rec.resp, rows = bomRows(a.bom), dw = Array.isArray(a.drawings) ? a.drawings.filter((d) => d && d.download_url) : [], csv = a.bom_csv && a.bom_csv.download_url;
+  const a = rec.resp, rows = gbBomRows(a.bom), dw = Array.isArray(a.drawings) ? a.drawings.filter((d) => d && d.download_url) : [], csv = a.bom_csv && a.bom_csv.download_url;
   if (!rows.length && !dw.length && !csv) return null;
   const btns = h('div', { class: 'snd-row' },
     h('button', { class: 'chip', onclick: () => downloadSTL() }, '⬇ STL'),
@@ -11617,7 +11663,7 @@ function openLibrary() {
       h('h3', null, L('Generated from parameters · ask for your sizes', 'Generate dari parameter · menanyakan ukuranmu')),
       h('div', { class: 'lib-g' }, Object.entries(GEN_RECIPES).map(([k, r]) => card(L(r.en, r.id), L(GEN_KIND[r.kind][2], GEN_KIND[r.kind][3]).split('.')[0], L(GEN_KIND[r.kind][0], GEN_KIND[r.kind][1]), () => { closeLibrary(); goWorkspace(() => { if (narrow()) setChat(true, true); addUser(L(r.en, r.id)); genAsk(k, {}); }); }))),
       h('h3', null, L('Gearbox demos · solver', 'Demo gearbox · solver')),
-      h('div', { class: 'lib-g' }, STARTERS.map(([t, sub, txt]) => card(t, sub, L('solver · variants and checks · no AI credit', 'solver · varian dan cek · tanpa kredit AI'), () => { closeLibrary(); goWorkspace(() => { if (narrow()) setChat(true, true); runStarter(txt); }); })))));
+      h('div', { class: 'lib-g' }, STARTERS.map(([t, sub, txt]) => card(t, sub, STORED_DEMOS[t] ? L('opens at once · stored solver result', 'langsung terbuka · hasil solver tersimpan') : L('solver · variants and checks · no AI credit', 'solver · varian dan cek · tanpa kredit AI'), () => { closeLibrary(); goWorkspace(() => { if (narrow()) setChat(true, true); STORED_DEMOS[t] ? openStoredDemo(STORED_DEMOS[t], txt) : runStarter(txt); }); })))));
   document.body.append(d); const b = d.querySelector('.lib-c'); if (b) b.focus();
 }
 /* Library in the design tree (empty design) */
