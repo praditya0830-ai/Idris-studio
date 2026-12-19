@@ -20726,7 +20726,7 @@ const execBriefStored = (() => { try { return String(localStorage.getItem(EXEC_B
  * briefText persists (localStorage + the part) so the guard and sanity keep their context. */
 const execState = { status: EXECUTOR_MODE ? (execBriefStored ? 'idle' : 'needs_input') : null,
   text: EXECUTOR_MODE ? (execBriefStored ? L('Executor ready.', 'Eksekutor siap.')
-    : L('needs_input: enter the brief first; the guard and sanity checks read it before a manual build.', 'needs_input: masukkan brief dulu; guard dan cek kewajaran membacanya sebelum build manual.')) : '',
+    : L('needs_input: brief first.', 'needs_input: brief dulu.')) : '',
   questions: [], answers: {}, briefText: execBriefStored, sanity: [], contract: null, judge: null, variants: [] };
 function setBriefText(t) {
   execState.briefText = String(t || '').trim();
@@ -21157,7 +21157,7 @@ function renderExecPanel() {
   if (!EXECUTOR_MODE) return;
   let el = document.querySelector('#execPanel');
   if (!el) { el = document.createElement('div'); el.id = 'execPanel'; el.setAttribute('data-panel', 'executor-status');
-    el.style.cssText = 'position:fixed;right:12px;bottom:52px;z-index:60;max-width:420px;background:var(--glass,#fff);border:1px solid var(--line,#ccd);border-radius:10px;padding:8px 12px;font-size:12px;box-shadow:0 6px 18px rgba(0,0,0,.12)';
+    el.style.cssText = 'position:fixed;right:12px;bottom:52px;z-index:60;max-width:420px;max-height:42vh;overflow:auto;background:var(--glass,#fff);border:1px solid var(--line,#ccd);border-radius:10px;padding:8px 12px;font-size:12px;box-shadow:0 6px 18px rgba(0,0,0,.12)';
     document.body.append(el); }
   el.setAttribute('data-status', execState.status || 'idle');
   el.innerHTML = '';
@@ -21171,20 +21171,19 @@ function renderExecPanel() {
   });
   Object.keys(execState.answers || {}).forEach((k) => el.append(h('div', { 'data-answer': k }, k + ' = ' + execState.answers[k].value + ' · ' + execState.answers[k].origin.kind + ' (' + execState.answers[k].origin.source + ')')));
   /* PR S brief-first: the panel asks for the brief; it persists and is read before manual builds. */
-  const briefTa = h('textarea', { 'data-exec-brief': 'text', rows: 2, style: 'width:100%;margin-top:6px;font-size:11px',
+  const briefTa = h('textarea', { 'data-exec-brief': 'text', rows: 1, style: 'width:100%;margin-top:6px;font-size:11px',
     placeholder: L('Brief first: what part, which interface pattern, pocket, bearing…', 'Brief dulu: part apa, pola interface apa, pocket, bearing…'),
     'aria-label': L('Brief', 'Brief') });
   briefTa.value = execState.briefText || '';
   el.append(h('div', { style: 'margin-top:6px', 'data-brief-first': execState.briefText ? 'set' : 'missing' },
-    execState.briefText ? null : h('small', { class: 'hint' }, L('No brief yet: enter it before building by hand, so the guard and sanity checks have their context.', 'Brief belum ada: masukkan sebelum build manual, supaya guard dan cek kewajaran punya konteksnya.')),
-    briefTa,
+    h('div', { style: 'display:flex;gap:6px;align-items:start' }, briefTa,
     h('button', { class: 'chip', 'data-idris-action': 'brief', onclick: () => {
       const r = executorBrief(briefTa.value);
       if (!r && execState.briefText) execSet('idle', L('Brief recorded; it is read before every manual build.', 'Brief tercatat; dibaca sebelum setiap build manual.'), []);
-    } }, L('Record brief', 'Catat brief'))));
+    } }, L('Record brief', 'Catat brief')))));
   const sb = sanityBlock(execState.sanity || []); if (sb) el.append(sb);
   const jb = judgeBlock('Exec'); if (jb) el.append(jb);
-  const ta = h('textarea', { 'data-exec-contract': 'items', rows: 3, style: 'width:100%;margin-top:6px;font-size:11px',
+  const ta = h('textarea', { 'data-exec-contract': 'items', rows: 1, style: 'width:100%;margin-top:6px;font-size:11px',
     placeholder: L('Brief contract items JSON (the /v1/judge item shape)', 'JSON item kontrak brief (bentuk item /v1/judge)'),
     'aria-label': L('Brief contract items JSON', 'JSON item kontrak brief') });
   el.append(h('div', { style: 'margin-top:6px' }, ta,
@@ -21213,7 +21212,8 @@ function executorBriefGuard(t) {
   }
   if (/dudukan\s+motor|motor\s+mount|mount(ing)?\s+motor/i.test(t)) {
     const hasPattern = /(pola baut|bolt pattern|pcd|nema\s*(17|23|34)|\bm\d+(?:\.\d+)?\b|\d+\s*[x×]\s*m\d)/i.test(t);
-    if (!hasPattern) {
+    const answered = !!(execState.answers && execState.answers.bolt_pattern && execState.answers.bolt_pattern.value);
+    if (!hasPattern && !answered) {
       return { status: 'needs_input', text: L('needs_input: the motor bolt pattern is missing.', 'needs_input: pola baut motor belum disebut.'), questions: [{
         k: 'bolt_pattern', question: L('What bolt pattern or motor type does the mount use?', 'Pola baut atau tipe motor apa yang dipakai dudukan ini?'),
         options: ['NEMA 17', 'NEMA 23', 'Sebutkan pola baut (mis. 4x M5, PCD 47.14)'],
