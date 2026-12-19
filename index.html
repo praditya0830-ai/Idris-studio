@@ -8972,6 +8972,7 @@ function meshToSTL(m) {
 /* the viewer is Y-up; CAD parts are Z-up, so the mesh is turned (x, y, z) → (x, z, -y) for display only */
 const zUp = (m) => { const v = Float32Array.from(m.vertices); for (let i = 0; i < v.length; i += 3) { const y = v[i + 1]; v[i + 1] = v[i + 2]; v[i + 2] = -y; } return { vertices: v, triangles: m.triangles }; };
 let partShape = null;
+let lastKernelBuild = null; /* J2: the last buildPart() output, so judgeAfterBuild can measure it */
 async function rebuildPart(fit) {
   if (!state.part) return;
   /* D4: deterministic pre-build sanity from the recipe + origins before the kernel is called. A conflict/fail blocks
@@ -8994,6 +8995,7 @@ async function rebuildPart(fit) {
   let rebuildErr = null;
   try {
     const out = await buildPart(); if (seq !== partSeq || !state.part) return;
+    lastKernelBuild = out;
     partShape = out.body; const parts = [];
     if (out.body) parts.push({ buf: meshToSTL(zUp(out.body.mesh({ tolerance: 0.05, angularTolerance: 0.2 }))), kind: 'part', name: state.part.name });
     /* Batch B: a split part holds more than one body, and every one of them is drawn and measured */
@@ -9023,6 +9025,7 @@ async function rebuildPart(fit) {
     if (EXECUTOR_MODE && sanityHasBad(postRows)) execSet('conflict', L('conflict: sanity post-build refused the measured shape; the kernel measurement is kept as evidence.', 'konflik: cek kewajaran pasca-bangun menolak bentuk terukur; pengukuran kernel disimpan sebagai bukti.'), []);
   } catch (e) {
     rebuildErr = e;
+    lastKernelBuild = null; /* a failed rebuild has no measurement; never judge the previous part */
     partInfo = null;
     const msg = kernelErrText(e);
     const pname = state.part ? state.part.name : 'Part';
@@ -20836,6 +20839,97 @@ function setJudgeResult(j) {
   renderExecPanel();
   try { if (isCad()) renderCad(); } catch (e) { /* early render */ }
 }
+
+/* J2 of 20 Dec 2026 (Tim solver): the measured geometry of the part the kernel just built, in the
+ * same shape contract_check reads in the chat path (the worker measurement): bounds, volume, area,
+ * solids + solid_count (body count), planes, cylinders (kind hole/convex, diameter, center, axis,
+ * length = through span or blind depth), angles, bolt_circles and hole_counts. Faces are read off
+ * the built bodies the way mouldHoles reads hole walls (concave cylinder = hole, convex = boss);
+ * nothing is taken from the feature list, so a wrong size is measured wrong. `removed` (pocket
+ * blocks) is not measured here and is omitted, never claimed empty. No build / no readable kernel
+ * -> null, and the judge falls back to the pre-J2 path (rows not_checked with their reason). */
+function kernelMeasured() {
+  try {
+    const out = lastKernelBuild, R = out && out.R;
+    const bodies = out ? [out.body, ...(out.bodies || [])].filter(Boolean) : [];
+    if (!R || !bodies.length) return null;
+    const r3 = (v) => Math.round(v * 1000) / 1000, r4 = (v) => Math.round(v * 10000) / 10000;
+    const bl = bodies.map((b) => b.boundingBox.bounds);
+    const bounds = [[0, 1, 2].map((i) => r3(Math.min(...bl.map((q) => q[0][i])))),
+                    [0, 1, 2].map((i) => r3(Math.max(...bl.map((q) => q[1][i]))))];
+    let volume = 0, area = 0, solidCount = 0;
+    const solids = [];
+    for (const b of bodies) {
+      const v = R.measureVolume(b), a = R.measureArea(b), bb = b.boundingBox.bounds;
+      volume += v; area += a;
+      const n = b.solids && b.solids.length != null ? b.solids.length : 1;
+      solidCount += n;
+      solids.push({ volume: r3(v), bounds: bb.map((side) => side.map(r3)) });
+    }
+    const planes = [], cylinders = [];
+    const OC3 = typeof R.getOC === 'function' ? R.getOC() : null;
+    for (const b of bodies) for (const f of b.faces || []) {
+      try {
+        if (f.geomType === 'PLANE') {
+          const c = f.center, n = f.normalAt(Array.isArray(c) ? c : [c.x, c.y, c.z]);
+          const nn = Array.isArray(n) ? n : [n.x, n.y, n.z], len = Math.hypot(...nn) || 1;
+          planes.push({ center: [r3(c.x ?? c[0]), r3(c.y ?? c[1]), r3(c.z ?? c[2])],
+                        normal: nn.map((v) => r4(v / len)), area: r3(R.measureArea(f)) });
+        } else if (f.geomType === 'CYLINDRE' && OC3) {
+          const ad = new OC3.BRepAdaptor_Surface(f.wrapped, false), cyl = ad.Cylinder(),
+                ax = cyl.Axis(), loc = ax.Location(), dir = ax.Direction();
+          try {
+            const d = [dir.X(), dir.Y(), dir.Z()], pt = f.pointOnSurface(0.5, 0.5), nrm = f.normalAt(pt);
+            const px = pt.x - loc.X(), py = pt.y - loc.Y(), pz = pt.z - loc.Z(),
+                  al = px * d[0] + py * d[1] + pz * d[2];
+            const rad = [px - al * d[0], py - al * d[1], pz - al * d[2]], rl = Math.hypot(...rad) || 1;
+            const dot = (nrm.x * rad[0] + nrm.y * rad[1] + nrm.z * rad[2]) / rl;
+            const axisIdx = d.map(Math.abs).indexOf(Math.max(...d.map(Math.abs)));
+            if (Math.abs(d[axisIdx]) < 0.999) continue; /* not square to an axis: contract_check cannot read it */
+            const bb = f.boundingBox.bounds, r = cyl.Radius();
+            const center = [loc.X(), loc.Y(), loc.Z()];
+            center[axisIdx] = (bb[0][axisIdx] + bb[1][axisIdx]) / 2;
+            cylinders.push({ kind: dot < 0 ? 'hole' : 'convex', diameter: r3(2 * r), radius: r4(r),
+                             center: center.map(r3), axis: 'xyz'[axisIdx],
+                             length: r3(bb[1][axisIdx] - bb[0][axisIdx]), area: r3(R.measureArea(f)) });
+          } finally { ad.delete(); cyl.delete(); ax.delete(); loc.delete(); dir.delete(); }
+        }
+      } catch (e) { /* one unreadable face is skipped, the rest is still measured */ }
+    }
+    /* a seam-split face would report the same cylinder twice; exact duplicates are one hole */
+    const seen = new Set(), cyls = cylinders.filter((c) => {
+      const k = [c.kind, c.diameter, c.axis, c.length, ...c.center].join(',');
+      if (seen.has(k)) return false; seen.add(k); return true;
+    });
+    const bigPlanes = planes.slice().sort((a, b) => b.area - a.area).slice(0, 40);
+    const angles = [];
+    for (let i = 0; i < bigPlanes.length; i++) for (let j = i + 1; j < bigPlanes.length; j++) {
+      const dot = bigPlanes[i].normal.reduce((a, v, k) => a + v * bigPlanes[j].normal[k], 0);
+      angles.push({ a: planes.indexOf(bigPlanes[i]), b: planes.indexOf(bigPlanes[j]),
+                    angle_deg: Math.round(Math.acos(Math.max(-1, Math.min(1, dot))) * 18000 / Math.PI) / 100,
+                    area_a: bigPlanes[i].area, area_b: bigPlanes[j].area });
+    }
+    const holes = cyls.filter((c) => c.kind === 'hole'), holeCounts = [], boltCircles = [];
+    for (const h of holes) {
+      const row = holeCounts.find((x) => Math.abs(x.diameter - h.diameter) <= 0.2);
+      if (row) row.count += 1; else holeCounts.push({ diameter: h.diameter, count: 1 });
+    }
+    for (const row of holeCounts) {
+      const same = holes.filter((h) => Math.abs(h.diameter - row.diameter) <= 0.2 && h.axis === 'z');
+      if (same.length < 3) continue;
+      const cx = same.reduce((a, h) => a + h.center[0], 0) / same.length,
+            cy = same.reduce((a, h) => a + h.center[1], 0) / same.length;
+      const radii = same.map((h) => Math.hypot(h.center[0] - cx, h.center[1] - cy));
+      const mean = radii.reduce((a, b) => a + b, 0) / radii.length;
+      if (mean < 1e-6 || radii.some((r) => Math.abs(r - mean) > 0.02 * mean + 0.05)) continue;
+      boltCircles.push({ count: same.length, diameter: row.diameter, pcd: r3(2 * mean),
+                         center: [r3(cx), r3(cy)] });
+    }
+    return { bounds, volume: r3(volume), area: r3(area), solids, solid_count: solidCount,
+             planes: planes.slice(0, 200), cylinders: cyls, angles,
+             bolt_circles: boltCircles, hole_counts: holeCounts };
+  } catch (e) { return null; }
+}
 async function judgeAfterBuild() {
   try { if (!EXECUTOR_MODE || !state.part || !(state.part.features || []).length) return null;
   const name = state.part.name || 'Part';
@@ -20845,7 +20939,10 @@ async function judgeAfterBuild() {
     return execState.judge;
   }
   const seq = ++judgeSeq, recipe = studioRecipe();
-  const body = { contract: execState.contract, recipe, rounds: 1 };
+  /* J2 of 20 Dec 2026: send the kernel's own measurement of the built part, in the shape
+   * contract_check reads in the chat path, so the judge decides on real geometry. */
+  const measured = kernelMeasured();
+  const body = { contract: execState.contract, recipe, rounds: 1, ...(measured ? { measured } : {}) };
   try {
     const res = await fetch(API + '/v1/judge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const data = await res.json().catch(() => null);
@@ -20858,7 +20955,7 @@ async function judgeAfterBuild() {
     for (const r of sanity) if (!rows.some((x) => x && r && x.id === r.id && x.state === r.state)) rows = rows.concat([r]);
     if (!rows.length) rows = [judgeUnreachableRow('the judge answer carried no contract rows (status ' + String(data.status || res.status) + ')')];
     const status = String(data.status || result.verdict || 'unknown').toLowerCase();
-    const j = { name, state: judgeStateOf(rows, status), status, rows, recipe, at: Date.now() };
+    const j = { name, state: judgeStateOf(rows, status), status, rows, recipe, measured, at: Date.now() };
     setJudgeResult(j);
     logAction('judge', j.state === 'pass' ? 'ok' : j.state === 'fail' ? 'fail' : 'warn',
       `${name} · /v1/judge ${status} · ${rows.filter((r) => r.state === 'fail' || r.state === 'conflict').length} failing row(s)`);
@@ -20996,7 +21093,7 @@ function executorBrief(text) {
 { const ca = chatAI; chatAI = async function (text) { if (EXECUTOR_MODE) { const r = executorBrief(text); if (r) return r; } return ca.apply(this, arguments); }; }
 if (EXECUTOR_MODE) setTimeout(renderExecPanel, 0);
 
-const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo, exec: { state: () => execState, answer: (k, v) => execAnswer(k, v), brief: (t) => executorBrief(t), originOf, dimFmt, sanity: () => lastSanity.slice(), setSanity: (rows) => setSanityRows(rows), contract: (items, brief) => execContractSet(items, brief), judge: () => execState.judge, judgeNow: () => judgeAfterBuild(), variants: () => judgeVariantsSorted(), recipe: () => studioRecipe() },
+const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo, exec: { state: () => execState, answer: (k, v) => execAnswer(k, v), brief: (t) => executorBrief(t), originOf, dimFmt, sanity: () => lastSanity.slice(), setSanity: (rows) => setSanityRows(rows), contract: (items, brief) => execContractSet(items, brief), judge: () => execState.judge, judgeNow: () => judgeAfterBuild(), measured: () => kernelMeasured(), variants: () => judgeVariantsSorted(), recipe: () => studioRecipe() },
   /* read-only: the design-flow bar, so a spec checks the stages the job really sent */
   proc: () => ({ kind: procState.kind, rule: procState.rule, open: procState.open,
     rows: procRows().map((r) => `${r.stage}:${r.state}`) }),
