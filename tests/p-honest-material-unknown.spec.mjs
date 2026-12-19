@@ -3,9 +3,9 @@
  * Brief 77 ("unobtainium") showed 30.4 g with aluminium's default density; briefs 3, 9-12, 74, 76 silently mapped
  * EN AW-6082 T6, bronze, C45 and 4140 to another material's density. The catalog is PMAT only:
  *   1. unobtainium -> Mass is not_checked, no number, and names the material as not in the catalog;
- *   2. C45 with no substitute -> Mass is not_checked with the same reason;
- *   3. C45 and the engineer picks S235 -> the row says "C45 -> dihitung sebagai S235 (assumed, pengganti)" and
- *      the mass uses S235's density;
+ *   2. C45 (PR M: its own catalog row now) -> Mass uses C45's sourced density, named C45, not S235;
+ *   3. C45 and the engineer picks S235 -> a plain material change to S235 (no substitute label needed,
+ *      C45 was never unknown);
  *   4. C45 and the solver chooses S235 as an assumed substitute -> same label and mass;
  *   5. no page error at any point.
  *
@@ -79,11 +79,14 @@ await check('the material row does not pretend it is a catalog material', () => 
 });
 await check('no 0.0 g anywhere in Properties', () => ok(!/0([.,]0+)\s*g\b/i.test(got.text), 'zero mass: ' + got.text.slice(0, 200)));
 
-console.log('\nC45 without a substitute');
+console.log('\nC45 is a catalog row (PR M)');
 await build({ material: 'C45' });
 got = await read();
-await check('Mass is not_checked and names C45', () => noMass(got, 'C45'));
-await check('the grade C45 is shown as written', () => ok(/C45/.test(got.material.value), 'material row: ' + got.material.value));
+await check('Mass uses the C45 density (94.2 g) and names C45', () => {
+  ok(got.mass.mass === 'ok' && /94[.,]2\s*g/.test(got.mass.value), 'mass row: ' + JSON.stringify(got.mass));
+  ok(/C45/.test(got.material.value), 'material row: ' + got.material.value);
+  ok(!/S235/.test(got.material.value), 'C45 borrowed the S235 row: ' + got.material.value);
+});
 
 console.log('\nC45 and the engineer picks S235');
 await page.evaluate(() => {
@@ -94,9 +97,8 @@ await page.evaluate(() => {
 await page.waitForFunction(() => window.__idris.partInfo() && window.__idris.partInfo().vol > 0, null, { timeout: 120000 });
 await page.waitForTimeout(500);
 got = await read();
-await check('the substitute label is shown: C45 → dihitung sebagai S235 (assumed, pengganti)', () => {
-  ok(/C45.*dihitung sebagai S235.*assumed.*pengganti/i.test(got.material.value + ' ' + got.material.src),
-    'material row: ' + JSON.stringify(got.material));
+await check('picking S235 after C45 is a plain change to S235', () => {
+  ok(/S235/.test(got.material.value), 'material row: ' + JSON.stringify(got.material));
 });
 await check('the mass uses the chosen S235 density (94.2 g)', () => {
   ok(got.mass.mass === 'ok', 'mass row is ' + got.mass.mass + ': ' + got.mass.value);

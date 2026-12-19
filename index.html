@@ -6952,12 +6952,16 @@ function kernel() {
 }
 const PART_KEY = 'idris-part';
 const SW_AT = new WeakMap();
-const PMAT = { aluminium: ['Aluminium 6061-T6', 2.70], steel: ['Structural steel S235', 7.85], stainless: ['Stainless 304 (annealed)', 8.00], titanium: ['Titanium Ti-6Al-4V', 4.43], brass: ['Brass CW614N', 8.47], pla: ['PLA (FDM, 100 % infill)', 1.24], abs: ['ABS (FDM, 100 % infill)', 1.05], nylon: ['Nylon PA12 (SLS/FDM)', 1.01] };   /* v67: = solver table v0.39 */
+const PMAT = { aluminium: ['Aluminium 6061-T6', 2.70], steel: ['Structural steel S235', 7.85], stainless: ['Stainless 304 (annealed)', 8.00], titanium: ['Titanium Ti-6Al-4V', 4.43], brass: ['Brass CW614N', 8.47], pla: ['PLA (FDM, 100 % infill)', 1.24], abs: ['ABS (FDM, 100 % infill)', 1.05], nylon: ['Nylon PA12 (SLS/FDM)', 1.01],
+  /* PR M (19 Dec 2026): own catalog rows, never the 6061/S235/brass row. Densities labelled catalog:<source>
+     (typical) and strength minimums standard:<name> in PMAT_SRC / the solver table; accessed 2026-12-19. */
+  en_aw_6082_t6: ['EN AW-6082 T6 (AlMgSi1 F31)', 2.71], c45: ['C45 (1.0503)', 7.85],
+  '42crmo4': ['42CrMo4 (1.7225, AISI 4140) +QT assumed', 7.85], bronze_cusn8: ['Bronze CuSn8 (CW453K) R450 assumed', 8.79] };
 /* Rule 3 / review item B: a grade the engine knows by its standard name maps to its density family, so the name
    shown is the grade the engineer wrote. A material neither table knows is shown as unknown - never as S235 or
    aluminium - and its mass stays empty instead of being computed with another material's density. */
-const PMAT_ALIAS = { 'X5CrNi18-10': 'stainless', '1.4301': 'stainless', 'AISI 304': 'stainless', '304': 'stainless', '42CrMo4': 'steel', '1.7225': 'steel', 'AISI 4140': 'steel', '4140': 'steel', 'AlMgSi1 F31': 'aluminium', 'EN AW-6082 T6': 'aluminium', '6082': 'aluminium', 'S235JRG1': 'steel', 'S235JR': 'steel', 'S355J0': 'steel', 'S355J2': 'steel' };
-const PMAT_ALIAS_SRC = { 'X5CrNi18-10': 'EN 10088-1 / EN 10027-2: 1.4301 (AISI 304)', '1.4301': 'EN 10088-1 / EN 10027-2: X5CrNi18-10 (AISI 304)', '42CrMo4': 'EN 10083-3 / EN 10027-2: 1.7225 (AISI 4140)', '1.7225': 'EN 10083-3 / EN 10027-2: 42CrMo4 (AISI 4140)', 'AlMgSi1 F31': 'EN 573-3 / EN 515: EN AW-6082 T6 (temper F31 = T6)', 'EN AW-6082 T6': 'EN 573-3 / EN 515: AlMgSi1 F31', 'S235JRG1': 'EN 10025-2 S235JR with a guaranteed impact test', 'S235JR': 'EN 10025-2', 'S355J0': 'EN 10025-2 (355 MPa minimum yield; S235 values are not used)', 'S355J2': 'EN 10025-2' };
+const PMAT_ALIAS = { 'X5CrNi18-10': 'stainless', '1.4301': 'stainless', 'AISI 304': 'stainless', '304': 'stainless', '42CrMo4': '42crmo4', '1.7225': '42crmo4', 'AISI 4140': '42crmo4', '4140': '42crmo4', 'AlMgSi1 F31': 'en_aw_6082_t6', 'AlMgSi 1 F31': 'en_aw_6082_t6', 'EN AW-6082 T6': 'en_aw_6082_t6', '6082 T6': 'en_aw_6082_t6', '6082': 'en_aw_6082_t6', 'C45': 'c45', '1.0503': 'c45', '45 steel': 'c45', 'CuSn8': 'bronze_cusn8', 'CW453K': 'bronze_cusn8', 'bronze': 'bronze_cusn8', 'S235JRG1': 'steel', 'S235JR': 'steel', 'S355J0': 'steel', 'S355J2': 'steel' };
+const PMAT_ALIAS_SRC = { 'X5CrNi18-10': 'EN 10088-1 / EN 10027-2: 1.4301 (AISI 304)', '1.4301': 'EN 10088-1 / EN 10027-2: X5CrNi18-10 (AISI 304)', '42CrMo4': 'standard:EN ISO 683-2 +QT minimums by section; catalog:Saf Steel density 7.85 g/cm³, E 210 GPa; 4140 near-equivalent, not certificate-identical', '4140': 'standard:EN ISO 683-2 (42CrMo4/1.7225) +QT assumed; catalog:Saf Steel density 7.85 g/cm³', 'AlMgSi1 F31': 'EN 573-3 / EN 515: EN AW-6082 T6 (temper F31 = T6); catalog:Hydro Rev.4 03/2023 density 2.71 g/cm³', 'EN AW-6082 T6': 'standard:EN 755-2 T6 minimums Rp0.2 250/Rm 290 (t≤5), 260/310 (5<t≤25); catalog:Hydro Rev.4 03/2023 p.2 density 2.71 g/cm³, E 70 GPa', 'C45': 'standard:EN ISO 683-1 +N/+QT minimums by section; catalog:Siderticino Table 5 density 7.85 g/cm³, E 210 GPa indicative', '45 steel': 'C45 (1.0503): standard:EN ISO 683-1; catalog:Siderticino density 7.85 g/cm³', 'CuSn8': 'standard:EN 12163 R450 Rm≥450 Rp0.2≥280; catalog:Alumeco 02-04-2025 p.1 density 8.79 g/cm³, E 109 GPa', 'bronze': 'assumed grade CuSn8 (CW453K) R450; catalog:Alumeco density 8.79 g/cm³ — confirm the grade', 'S235JRG1': 'EN 10025-2 S235JR with a guaranteed impact test', 'S235JR': 'EN 10025-2', 'S355J0': 'EN 10025-2 (355 MPa minimum yield; S235 values are not used)', 'S355J2': 'EN 10025-2' };
 function pmatKey(name) { const k = String(name == null ? '' : name); if (PMAT[k]) return k; const a = PMAT_ALIAS[k]; return a && PMAT[a] ? a : null; }
 function pmatName(name) { const k = pmatKey(name); if (k) return name && name !== k ? `${name} (${PMAT[k][0]})` : PMAT[k][0]; return name ? L(`unknown material (${name})`, `material tidak dikenal (${name})`) : L('no material', 'tanpa material'); }
 function pmatRho(name) { const k = String(name == null ? '' : name); return Object.prototype.hasOwnProperty.call(PMAT, k) ? PMAT[k][1] : null; }
@@ -6967,6 +6971,10 @@ function pmatOptions() { return [...Object.entries(PMAT).map(([k, [n, rho]]) => 
  * S355, C45, bronze) is not silently taken as a catalog family. The mass is shown only when the material is in
  * the catalog, or when the engineer / solver explicitly chose a substitute and labelled it assumed. */
 const MAT_SAME_GRADE = [
+  [/^(en aw-6082 t6|en aw 6082 t6|almgsi1 f31|almgsi 1 f31|6082 t6|6082-t6|6082|en_aw_6082_t6)/i, 'en_aw_6082_t6'],
+  [/^(c45|1\.0503|45 steel|steel 45)/i, 'c45'],
+  [/^(42crmo4|1\.7225|aisi 4140|4140)/i, '42crmo4'],
+  [/^(cusn8|cw453k|bronze cusn8|bronze_cusn8)/i, 'bronze_cusn8'],
   [/^(s235jr|s235jrg1|s235|structural steel s235)/i, 'steel'],
   [/^(x5crni18-10|x5crni1810|1\.4301|aisi 304|304|stainless 304)/i, 'stainless'],
   [/^(aluminium 6061-t6|al 6061-t6|al6061-t6|al_6061_t6)$/i, 'aluminium'],
@@ -6985,7 +6993,7 @@ function matCatalogKey(name) {
 function matShortName(name) {
   const k = matCatalogKey(name) || String(name == null ? '' : name).trim();
   const short = { steel: 'S235', aluminium: 'Aluminium 6061-T6', stainless: 'Stainless 304', titanium: 'Ti-6Al-4V',
-    brass: 'Brass CW614N', pla: 'PLA', abs: 'ABS', nylon: 'Nylon PA12', cast_iron: 'Cast iron GJL-250' };
+    brass: 'Brass CW614N', pla: 'PLA', abs: 'ABS', nylon: 'Nylon PA12', cast_iron: 'Cast iron GJL-250', en_aw_6082_t6: 'EN AW-6082 T6', c45: 'C45', '42crmo4': '42CrMo4 (4140) +QT assumed', bronze_cusn8: 'Bronze CuSn8 (CW453K)' };
   if (short[k]) return short[k];
   return String(name == null ? '' : name).split(' (')[0].trim() || k;
 }
@@ -7058,6 +7066,95 @@ function setPartMaterial(p, v) {
   }
   delete p.materialResolved;
   delete p.materialApprox;
+  p.materialPicked = true;   /* PR M: an engineer's own pick is never overwritten by brief binding */
+}
+/* PR M (19 Dec 2026): brief -> materialResolved binding. The executor used to build with the workspace
+ * default (aluminium/brass/S235) while the brief named EN AW-6082 T6, bronze, C45, 4140 or unobtainium.
+ * This is a general catalog matcher (longest alias first, word boundaries), not per-brief text rules:
+ * a catalog grade binds as given, an ungraded word (bronze) binds as assumed with its reason, and a
+ * material word after material/bahan/made of/from/dari that no catalog row knows binds as unknown with
+ * no density, so Mass stays not_checked and names it (brief 77) instead of borrowing a default. */
+const MAT_BRIEF = [
+  { key: 'en_aw_6082_t6', grade: 'EN AW-6082 T6 (AlMgSi1 F31)', standard: 'EN 573-3 / EN 515 / EN 755-2',
+    aliases: ['EN AW-6082 T6', 'EN AW 6082 T6', 'AlMgSi1 F31', 'AlMgSi 1 F31', '6082 T6', '6082-T6', '6082'] },
+  { key: '42crmo4', grade: '42CrMo4 (1.7225, AISI 4140) +QT assumed', standard: 'EN ISO 683-2',
+    assumedWhy: 'condition not named in the brief; +QT (quenched and tempered) is assumed — confirm the condition; 4140 and 42CrMo4 are near-equivalents, not certificate-identical',
+    aliases: ['42CrMo4', '1.7225', 'AISI 4140', '4140'] },
+  { key: 'c45', grade: 'C45 (1.0503)', standard: 'EN ISO 683-1',
+    assumedWhy: 'condition not named in the brief (+N and +QT differ); no single yield is used until the condition is named',
+    aliases: ['C45', '1.0503', '45 steel', 'steel 45'] },
+  { key: 'bronze_cusn8', grade: 'CuSn8 (CW453K)', standard: 'EN 1652 / EN 12163',
+    aliases: ['CuSn8', 'CW453K', 'phosphor bronze'] },
+  { key: 'bronze_cusn8', grade: 'CuSn8 (CW453K)', standard: 'EN 1652 / EN 12163', assumed: true,
+    assumedWhy: "the brief says 'bronze' without a grade; CuSn8 (CW453K) R450 is assumed — confirm the grade and temper",
+    aliases: ['bronze', 'perunggu'] },
+  { key: 'stainless', grade: 'X5CrNi18-10 (1.4301, AISI 304)', standard: 'EN 10088-1',
+    aliases: ['X5CrNi18-10', '1.4301', 'AISI 304', 'stainless 304', 'SS304', 'SUS304'] },
+  { key: 'aluminium', grade: 'Aluminium 6061-T6', standard: 'ASTM B221', aliases: ['6061-T6', '6061 T6', '6061'] },
+  { key: 'steel', grade: 'S235JR (EN 10025-2)', standard: 'EN 10025-2', aliases: ['S235JRG1', 'S235JR', 'S235'] },
+  { key: 'titanium', grade: 'Ti-6Al-4V', standard: 'ASTM B348', aliases: ['Ti-6Al-4V', 'Ti6Al4V'] },
+  { key: 'brass', grade: 'Brass CW614N', standard: 'EN 12164', aliases: ['CW614N', 'brass', 'kuningan'] },
+];
+const MAT_BRIEF_STOP = new Set(['a','an','the','this','that','is','are','of','for','with','and','or','to','ini','itu','yang','dan','atau','untuk','dengan','di','ke','mm','cm','cnc','fdm','cad','part','parts','design','model','please','tolong','buat','bikin','make','create','material','bahan','dari','in','made','other','each']);
+const MAT_BRIEF_SHAPE = new Set(['middle','end','corner','hole','holes','housing','plate','pelat','drawing','side','top','bottom','center','centre','tengah','sisi','ujung','edge','face','surface','front','back','left','right','inside','outside','wall','base','flange','bracket','shaft','mount','cover','lid','box','block','bar','rod','tube','pipe','ring','disc','disk','gear','pin','sudut','lubang','dinding','alas','poros','gambar']);
+function briefMaterial(text) {
+  const t = String(text || '');
+  if (!t.trim()) return null;
+  const hits = [];
+  for (const row of MAT_BRIEF) for (const alias of row.aliases) {
+    const re = new RegExp('(?<![A-Za-z0-9])' + alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+') + '(?![A-Za-z0-9])', 'i');
+    const m = re.exec(t);
+    if (m) hits.push({ row, alias, text: m[0], at: m.index });
+  }
+  if (hits.length) {
+    hits.sort((a, b) => b.alias.length - a.alias.length || a.at - b.at);
+    const { row, text: written } = hits[0];
+    const rho = PMAT[row.key][1] * 1000;
+    return { key: row.key, resolved: { text: written, known: true, grade: row.grade, standard: row.standard,
+      density_kg_m3: rho, density_source: (typeof PMAT_SRC !== 'undefined' && PMAT_SRC[row.key]) || null,
+      provenance: row.assumed ? 'assumed' : 'given', assumed: !!row.assumed,
+      assumed_why: row.assumedWhy || null,
+      substitute: !!row.assumed && written.toLowerCase() !== row.grade.split(' (')[0].toLowerCase() } };
+  }
+  const trig = /\b(material(?:\s+is)?|bahan|made\s+of|made\s+from|terbuat\s+dari|dari|from)\b\s*[:=]?\s*/gi;
+  let m;
+  while ((m = trig.exec(t))) {
+    const tail = t.slice(m.index + m[0].length).split(/[,.;:!?()[\]\n]/)[0];
+    const words = [];
+    for (const w of tail.match(/[A-Za-z0-9][A-Za-z0-9+\/-]*/g) || []) {
+      const low = w.toLowerCase().replace(/^[-/]+|[-/]+$/g, '');
+      if (!low || MAT_BRIEF_STOP.has(low) || MAT_BRIEF_SHAPE.has(low) || /^\d+(\.\d+)?$/.test(low)) {
+        if (words.length) break;
+        if (MAT_BRIEF_SHAPE.has(low)) { words.length = 0; break; }
+        continue;
+      }
+      words.push(w);
+      if (words.length >= 3) break;
+    }
+    const cand = words.join(' ').trim();
+    if (cand.length >= 2) return { key: null, resolved: { text: cand, known: false, grade: cand, standard: null,
+      density_kg_m3: null, density_source: null, provenance: 'given', assumed: false, assumed_why: null,
+      substitute: false } };
+  }
+  return null;
+}
+let briefMaterialPending = '';
+function applyBriefMaterial(text) {
+  const t = String(text || '').trim();
+  if (!t) return null;
+  const found = briefMaterial(t);
+  if (!found) return null;
+  const part = (typeof state !== 'undefined' && state.part) ? state.part : null;
+  if (!part) { briefMaterialPending = t; return found; }
+  if (part.materialPicked) return found;
+  part.material = found.key || found.resolved.text;
+  part.materialResolved = found.resolved;
+  part.briefMaterialText = t;
+  delete part.materialSub;
+  delete part.materialDefaultWhy;
+  if (found.resolved.assumed_why) part.materialApprox = found.resolved.assumed_why; else delete part.materialApprox;
+  briefMaterialPending = '';
+  return found;
 }
 /* ---- P7 of 14 Dec 2026 (Tim solver): the material is the solver's, and a mass that was never measured is not 0.0 g
  *
@@ -10970,7 +11067,10 @@ function renderSketchNext() {
     h('button', { class: 'chip', onclick: () => partTool('revolve') }, 'Revolve'));
 }
 function renderPartCad() {
-  const p = state.part, cr = $('#cadCrumb'); cr.innerHTML = '';
+  const p = state.part;
+  if (briefMaterialPending) applyBriefMaterial(briefMaterialPending);
+  else if (p && p.briefMaterialText && !p.materialResolved) applyBriefMaterial(p.briefMaterialText);
+  const cr = $('#cadCrumb'); cr.innerHTML = '';
   const fsel = typeof partSel === 'number' ? p.features[partSel] : null;
   cr.append(h('b', null, 'IDRIS'), h('span', { class: 'sl' }, '/'), h('span', { class: 'pj' }, p.name), h('span', { class: 'sl' }, '/'),
     h('b', null, partArm ? (partArm.n || L(`New ${FEAT[partArm.type].en}`, `${FEAT[partArm.type].id} baru`)) : fsel ? `${partSel + 1}. ${featName(fsel)}` : L('Part', 'Part')));
@@ -10987,6 +11087,11 @@ function renderPartCad() {
     h('li', null, h('span', { class: 'cdot ' + (partBusy ? 'run' : bad.length ? 'bad' : I ? 'ok' : ''), 'aria-hidden': 'true' }), h('b', null, L('Model', 'Model')),
       h('span', null, partBusy ? L('rebuilding…', 'membangun ulang…') : bad.length ? L(`${bad.length} feature(s) failed — see the tree`, `${bad.length} fitur gagal — lihat pohon`) : I ? (I.surface ? L(`surface · ${p.features.filter((f) => !f.off).length} features · no volume yet`, `surface · ${p.features.filter((f) => !f.off).length} fitur · belum ada volume`) : L(`solid · ${p.features.filter((f) => !f.off).length} features`, `solid · ${p.features.filter((f) => !f.off).length} fitur`)) : L('empty', 'kosong'))),
     I ? h('li', null, h('span', { class: 'cdot ok', 'aria-hidden': 'true' }), h('b', null, L('Size', 'Ukuran')), h('span', null, I.size.map((x) => dimFmt(x)).join(' × ') + ' mm')) : null,
+    (() => { const ms = matStatus(p); const mg = I && !I.surface && I.vol != null && ms.rho != null ? I.vol * ms.rho / 1e6 : null;
+      return h('li', { 'data-mass-check': mg != null ? 'ok' : 'not_checked', title: ms.source || ms.notChecked || '' },
+        h('span', { class: 'cdot ' + (mg != null ? 'ok' : 'warn'), 'aria-hidden': 'true' }), h('b', null, L('Mass', 'Massa')),
+        h('span', null, mg != null ? `${f(mg, 1)} g · ${ms.display} · ${f(ms.rho / 1000, 3)} g/cm³`
+          : `not_checked · ${ms.notChecked || matNotCheckedReason(ms.what || ms.display || p.material)}`)); })(),
     (() => {
       /* a strength result keeps its provenance (when, where, which loads) and is never shown as a pass once the
          part or the load case has changed under it */
@@ -14197,7 +14302,7 @@ function conceptCards(p) {
 /* ---- v0.34.2: cast iron, with the source of its density */
 PMAT.cast_iron = ['Cast iron (grey, EN-GJL-250)', 7.2];
 const PMAT_SRC = { cast_iron: 'EN 1561 GJL-250: 7.20 g/cm³', aluminium: 'ASM Handbook Vol. 2: 6061-T6, 2.70 g/cm³', steel: 'EN 10025-2 S235JR: 7.85 g/cm³', stainless: 'ASM Handbook Vol. 2: AISI 304, 8.00 g/cm³',
-  titanium: 'ASM Handbook Vol. 2: Ti-6Al-4V, 4.43 g/cm³', brass: 'EN 12164 CW614N: 8.47 g/cm³', pla: 'filament datasheets: PLA 1.24 g/cm³', abs: 'filament datasheets: ABS 1.05 g/cm³', nylon: 'EOS PA 2200 datasheet: 1.01 g/cm³' };   /* density sources, as in the solver's material table */
+  titanium: 'ASM Handbook Vol. 2: Ti-6Al-4V, 4.43 g/cm³', brass: 'EN 12164 CW614N: 8.47 g/cm³', pla: 'filament datasheets: PLA 1.24 g/cm³', abs: 'filament datasheets: ABS 1.05 g/cm³', nylon: 'EOS PA 2200 datasheet: 1.01 g/cm³', en_aw_6082_t6: 'catalog:Hydro EN AW-6082 Rev.4 03/2023 p.2: 2.71 g/cm³, E 70 GPa; standard:EN 755-2 T6 Rp0.2≥250/Rm≥290 (t≤5), ≥260/≥310 (5<t≤25)', c45: 'catalog:Siderticino C45 Table 5: 7.85 g/cm³, E 210 GPa indicative; standard:EN ISO 683-1 +N/+QT minimums by section', '42crmo4': 'catalog:Saf Steel 4140/42CrMo4: 7.85 g/cm³, E 210 GPa; standard:EN ISO 683-2 +QT assumed, minimums by section', bronze_cusn8: 'catalog:Alumeco CuSn8/CW453K 02-04-2025 p.1: 8.79 g/cm³, E 109 GPa; standard:EN 12163 R450 Rm≥450 Rp0.2≥280' };   /* density sources, as in the solver's material table */
 { const ra = ribAct; ribAct = function (act) {
     if (false && act === 'partFea' && state.part && state.part.material === 'cast_iron') return say(para(L('Cast iron is brittle and has no clear yield point. Part Stress (FEA) judges against yield, so it is not run on cast iron; a check for brittle materials is not in this build.', 'Besi cor getas dan tidak punya titik luluh yang jelas. Part Stress (FEA) menilai terhadap luluh, jadi tidak dijalankan untuk besi cor; cek untuk material getas belum ada di build ini.'), 'm'));
     return ra.apply(this, arguments); }; }
@@ -18585,7 +18690,7 @@ function modalShow(o, i) {
 
 /* ---------- column buckling ---------- */
 const ENDS = [['fixed', 'fixed (clamped)', 'jepit'], ['pinned', 'pinned', 'sendi'], ['free', 'free', 'bebas'], ['guided', 'guided (no rotation, slides)', 'terpandu (tanpa rotasi, bisa geser)']];
-const MAT_E = { aluminium: [68900, 'ASM Handbook Vol. 2: 6061-T6, E 68.9 GPa'], steel: [210000, 'EN 10025-2: E 210 GPa'], stainless: [193000, 'ASM Handbook Vol. 2: AISI 304, E 193 GPa'], titanium: [114000, 'ASM Handbook Vol. 2: Ti-6Al-4V, E 114 GPa'], brass: [97000, 'EN 12164 CW614N: E about 97 GPa'], cast_iron: [105000, 'EN 1561 GJL-250: E 105 GPa'], pla: [3500, 'filament datasheets: E about 3.5 GPa'], abs: [2200, 'filament datasheets: E about 2.2 GPa'], nylon: [1700, 'EOS PA 2200 datasheet: E 1.7 GPa'] };
+const MAT_E = { aluminium: [68900, 'ASM Handbook Vol. 2: 6061-T6, E 68.9 GPa'], steel: [210000, 'EN 10025-2: E 210 GPa'], stainless: [193000, 'ASM Handbook Vol. 2: AISI 304, E 193 GPa'], titanium: [114000, 'ASM Handbook Vol. 2: Ti-6Al-4V, E 114 GPa'], brass: [97000, 'EN 12164 CW614N: E about 97 GPa'], cast_iron: [105000, 'EN 1561 GJL-250: E 105 GPa'], en_aw_6082_t6: [70000, 'catalog:Hydro EN AW-6082 Rev.4 03/2023 p.2: E 70 GPa'], c45: [210000, 'catalog:Siderticino C45 Table 5: E 210 GPa indicative'], '42crmo4': [210000, 'catalog:Saf Steel 4140/42CrMo4: E 210 GPa'], bronze_cusn8: [109000, 'catalog:Alumeco CuSn8 02-04-2025 p.1: E 109 GPa'], pla: [3500, 'filament datasheets: E about 3.5 GPa'], abs: [2200, 'filament datasheets: E about 2.2 GPa'], nylon: [1700, 'EOS PA 2200 datasheet: E 1.7 GPa'] };
 function bucklingTool() {
   const p = state.part, num = (v, ph) => h('input', { type: 'number', min: 0, step: 'any', class: 'visin', value: v ?? '', placeholder: ph || '' });
   const st = (p && p.buck) || {}, mk = p && MAT_E[p.material] ? p.material : (st.mat || 'steel');
@@ -20801,7 +20906,7 @@ function execContractSet(input, brief) {
   }
   execState.contract = { brief_text: briefText, items: JSON.parse(JSON.stringify(items)) };
   if (ignored) execState.contract.ignored = ignored;
-  if (briefText) execState.briefText = briefText;
+  if (briefText) { execState.briefText = briefText; applyBriefMaterial(briefText); }
   execState.judge = null; execState.variants = []; /* variant results are only comparable under one contract */
   logAction('contract', 'ok', L(`brief contract locked: ${items.length} items`, `kontrak brief terkunci: ${items.length} item`));
   renderExecPanel(); try { if (isCad()) renderCad(); } catch (e) { /* early render */ }
@@ -20932,6 +21037,7 @@ function kernelMeasured() {
 }
 async function judgeAfterBuild() {
   try { if (!EXECUTOR_MODE || !state.part || !(state.part.features || []).length) return null;
+  if (execState.briefText) applyBriefMaterial(execState.briefText);
   const name = state.part.name || 'Part';
   if (!execState.contract) {
     const rows = [judgeNoContractRow()];
@@ -21059,6 +21165,7 @@ function execDefaultWhy() { return L('not in the brief; the executor filled it a
 function executorBrief(text) {
   const t = String(text || '').trim(); if (!t) return null;
   execState.briefText = t;
+  applyBriefMaterial(t);   /* PR M: the brief's material binds before any build/check reads a default */
   /* D4: pre-build sanity through the shared module with the current recipe + origins; the brief is only context
      for bearing/pocket, as on the server. No hand-written regex judge and no network/LLM call here. */
   const sr = sanityPreRows(t);
@@ -21093,7 +21200,7 @@ function executorBrief(text) {
 { const ca = chatAI; chatAI = async function (text) { if (EXECUTOR_MODE) { const r = executorBrief(text); if (r) return r; } return ca.apply(this, arguments); }; }
 if (EXECUTOR_MODE) setTimeout(renderExecPanel, 0);
 
-const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo, exec: { state: () => execState, answer: (k, v) => execAnswer(k, v), brief: (t) => executorBrief(t), originOf, dimFmt, sanity: () => lastSanity.slice(), setSanity: (rows) => setSanityRows(rows), contract: (items, brief) => execContractSet(items, brief), judge: () => execState.judge, judgeNow: () => judgeAfterBuild(), measured: () => kernelMeasured(), variants: () => judgeVariantsSorted(), recipe: () => studioRecipe() },
+const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewer, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo, exec: { state: () => execState, answer: (k, v) => execAnswer(k, v), brief: (t) => executorBrief(t), originOf, dimFmt, sanity: () => lastSanity.slice(), setSanity: (rows) => setSanityRows(rows), contract: (items, brief) => execContractSet(items, brief), briefMaterial: (t) => briefMaterial(t), applyBriefMaterial: (t) => applyBriefMaterial(t), judge: () => execState.judge, judgeNow: () => judgeAfterBuild(), measured: () => kernelMeasured(), variants: () => judgeVariantsSorted(), recipe: () => studioRecipe() },
   /* read-only: the design-flow bar, so a spec checks the stages the job really sent */
   proc: () => ({ kind: procState.kind, rule: procState.rule, open: procState.open,
     rows: procRows().map((r) => `${r.stage}:${r.state}`) }),
