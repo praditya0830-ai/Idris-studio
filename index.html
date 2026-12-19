@@ -12181,7 +12181,6 @@ async function catBoltDims(M) {
   if (!dims.dk || !dims.k || !dims.lengths.length) throw new Error(L(`The catalog answer for ${M} has no ISO 4762 head size or lengths.`, `Jawaban katalog untuk ${M} tidak berisi ukuran kepala atau panjang ISO 4762.`));
   return dims;
 }
-async function catHoleFits(dd) { const k = String(dd); if (!CAT.hole[k]) CAT.hole[k] = catGet('/catalog/hole?d=' + dd).catch((e) => { delete CAT.hole[k]; throw e; }); return CAT.hole[k]; }
 async function boltCheck(q) {
   const ac = new AbortController(), to = setTimeout(() => ac.abort(), 20000);
   try { const r = await fetch(API + '/catalog/bolt-check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(q), signal: ac.signal });
@@ -12265,9 +12264,9 @@ async function assyInsertBolt(M, len, at) { const a = state.assy2;
     a.comps.push({ cid: assyNextId(), src: 'bolt', bolt: { M, L: Ls, dims: dm }, name: `ISO 4762 ${M}×${Ls}`, t: at ? at.slice() : [0, 0, 0], rz: 0 }); assyRebuild(false); }
   catch (e) { say(para(L(`Bolts come from the solver catalog, which did not answer (${e.message}).`, `Baut diambil dari katalog solver, yang tidak menjawab (${e.message}).`), 'm')); }
 }
-function nutShape(R, n) { const rr = n.s / Math.sqrt(3); let pen = R.draw([rr, 0]); for (let i = 1; i < 6; i++) pen = pen.lineTo([rr * Math.cos(i * Math.PI / 3), rr * Math.sin(i * Math.PI / 3)]);
+async function nutShape(R, n) { const rr = n.s / Math.sqrt(3); let pen = R.draw([rr, 0]); for (let i = 1; i < 6; i++) pen = pen.lineTo([rr * Math.cos(i * Math.PI / 3), rr * Math.sin(i * Math.PI / 3)]);
   return pen.close().sketchOnPlane('XY', 0).extrude(n.m).cut(R.makeCylinder(n.d / 2, n.m + 2, [0, 0, -1], [0, 0, 1])); }
-function washerShape(R, w) { return R.makeCylinder(w.d2 / 2, w.h, [0, 0, 0], [0, 0, 1]).cut(R.makeCylinder(w.d1 / 2, w.h + 2, [0, 0, -1], [0, 0, 1])); }
+async function washerShape(R, w) { return R.makeCylinder(w.d2 / 2, w.h, [0, 0, 0], [0, 0, 1]).cut(R.makeCylinder(w.d1 / 2, w.h + 2, [0, 0, -1], [0, 0, 1])); }
 async function boltShape(R, b) {
   const dm = b.dims, d = dm.d, rh = dm.dk / 2;
   let head = R.makeCylinder(rh, dm.k, [0, 0, 0], [0, 0, 1]);
@@ -12353,11 +12352,55 @@ async function assyInterference(quiet) {
       out.some((x) => x.thread) ? para(L('Bolts overlap their tapped holes by design: the thread is not modelled, so the shank meets the tap-drill wall. That overlap is not counted.', 'Baut tumpang tindih dengan lubang ulirnya karena ulir tidak dimodelkan, jadi batangnya mengenai dinding bor tap. Tumpang tindih itu tidak dihitung.'), 'm') : null); }
   saveAssy(); renderCad(); return out;
 }
+/* ---- E4 (18 Dec 2026, Tim solver): a bolt only goes in an acknowledged bolt hole.
+ * Upper hole: declared clearance (kind 'clear') with a size M whose diameter matches an ISO 273
+ * clearance for that M in the solver catalog (fine/medium/coarse via catClearance). Lower hole:
+ * tapped (kind 'tap') of the same M, or clearance of the same M. A simple hole (kind 'simple',
+ * including AI/generated holes) is never bolted: a shaft or bearing bore is not a bolt hole, and
+ * its diameter never guesses a bolt size (the old catHoleFits bore->M24 path is removed). When the
+ * catalog cannot be reached, a declared clearance hole with a declared series is accepted but the
+ * ISO 273 match is reported not_checked, never as checked. */
+const ASSY_ALIGN_TOL = 0.2;   /* mm: two hole centres this close count as lined up; written in the log */
+const e4Finding = (level, code, en, id, extra) => ({ level, code, status: code, message: L(en, id), fix: '', source: 'IDRIS E4', ...(extra || {}) });
+async function e4ClearanceCheck(hole, partName) {
+  /* -> { ok, series, findings[] } for one declared clearance hole */
+  const M = hole && hole.M, d = hole && +hole.d;
+  if (!/^M\d+(\.\d+)?$/.test(String(M || '')) || !(d > 0))
+    return { ok: false, findings: [e4Finding('warn', 'needs_input',
+      `${partName}: clearance hole Ø${hole && hole.d} has no readable bolt size M, so no bolt was placed. Declare the bolt size (for example M6 clearance, ISO 273) or a tapped hole.`,
+      `${partName}: lubang clearance Ø${hole && hole.d} tidak punya ukuran baut M yang terbaca, jadi baut tidak dipasang. Nyatakan ukuran bautnya (mis. clearance M6, ISO 273) atau lubang ulir.`)] };
+  const declared = ['fine', 'medium', 'coarse'].includes(hole.series) ? hole.series : null;
+  let vals = null;
+  try { vals = {}; for (const sr of ['fine', 'medium', 'coarse']) vals[sr] = await catClearance(M, sr); }
+  catch (e) { vals = null; }
+  if (!vals || ['fine', 'medium', 'coarse'].every((sr) => vals[sr] == null)) {
+    if (declared) return { ok: true, series: declared, findings: [e4Finding('warn', 'not_checked',
+      `${partName}: hole Ø${d} is declared ${M} clearance (${declared}), but the solver catalog could not be reached, so the ISO 273 diameter is not_checked.`,
+      `${partName}: lubang Ø${d} dinyatakan clearance ${M} (${declared}), tetapi katalog solver tidak terjangkau, jadi diameter ISO 273-nya not_checked.`)] };
+    return { ok: false, findings: [e4Finding('warn', 'needs_input',
+      `${partName}: hole Ø${d} is declared ${M} clearance without a series (fine/medium/coarse) and the solver catalog could not be reached, so no bolt was placed. Declare the ISO 273 series.`,
+      `${partName}: lubang Ø${d} dinyatakan clearance ${M} tanpa seri (fine/medium/coarse) dan katalog solver tidak terjangkau, jadi baut tidak dipasang. Nyatakan seri ISO 273-nya.`)] };
+  }
+  const matched = ['fine', 'medium', 'coarse'].find((sr) => vals[sr] != null && Math.abs(vals[sr] - d) <= 0.05);
+  if (!matched) return { ok: false, findings: [e4Finding('warn', 'needs_input',
+    `${partName}: hole Ø${d} is declared ${M} clearance, but ISO 273 for ${M} is fine Ø${vals.fine} / medium Ø${vals.medium} / coarse Ø${vals.coarse} (solver catalog), so no bolt was placed. Declare the hole as the ISO 273 clearance it is, a tapped ${M} hole, or a simple hole that takes no bolt.`,
+    `${partName}: lubang Ø${d} dinyatakan clearance ${M}, tetapi ISO 273 untuk ${M} adalah fine Ø${vals.fine} / medium Ø${vals.medium} / coarse Ø${vals.coarse} (katalog solver), jadi baut tidak dipasang. Nyatakan lubang itu sebagai clearance ISO 273 yang sebenarnya, lubang ulir ${M}, atau lubang biasa yang tidak memakai baut.`)] };
+  const findings = [];
+  if (declared && declared !== matched) findings.push(e4Finding('warn', 'series_mismatch',
+    `${partName}: hole Ø${d} is declared ${M} clearance ${declared} but matches ISO 273 ${matched} (Ø${vals[matched]}); the ${matched} series is used for the bolt check.`,
+    `${partName}: lubang Ø${d} dinyatakan clearance ${M} ${declared} tetapi cocok dengan ISO 273 ${matched} (Ø${vals[matched]}); seri ${matched} dipakai untuk cek baut.`));
+  return { ok: true, series: matched, findings };
+}
+/* Bolt mass: kernel volume of the built bolt x the steel density already in PMAT
+ * (PMAT.steel = 7.85 g/cm3 = 7850 kg/m3, PMAT_SRC.steel: EN 10025-2 S235JR). Never 0 g:
+ * a bolt whose built volume is not positive is an error finding, not a massless bolt. */
+const e4SteelRho = () => PMAT.steel[1];
+const e4SteelSrc = () => { try { return PMAT_SRC.steel; } catch (e) { return 'PMAT steel table'; } };
 /* ---- Auto Assembly */
 async function assyAuto() {
   const a = state.assy2; if (!a || assyBusy) return;
   const parts = a.comps.filter((c) => c.src === 'part'); if (parts.length < 2) return say(para(L('Auto Assembly needs at least two parts. Insert another part first.', 'Auto Assembly butuh minimal dua part. Masukkan part lain dulu.'), 'm'));
-  a.comps = a.comps.filter((c) => !['bolt', 'nut', 'washer'].includes(c.src) || c.manual); a.mates = []; a.findings = []; a.log = [];
+  a.comps = a.comps.filter((c) => !['bolt', 'nut', 'washer'].includes(c.src) || c.manual); a.mates = []; a.findings = []; a.log = []; a.alignments = []; a.alignment = null; a.boltMass_g = null;
   assyBusy = true; renderCad();
   try {
     const R = await kernel();
@@ -12380,40 +12423,77 @@ async function assyAuto() {
           if (score > best.score || (score === best.score && cost < best.cost)) best = { score, rz, dx, dy, cost };
         }
       }
-      if (best.score > 0) { c.rz = best.rz; c.t[0] = best.dx; c.t[1] = best.dy; a.log.push(L(`${c.name}: on top of the stack, turned ${best.rz}°, ${best.score} hole(s) lined up.`, `${c.name}: di atas tumpukan, diputar ${best.rz}°, ${best.score} lubang sejajar.`)); }
+      if (best.score > 0) { c.rz = best.rz; c.t[0] = best.dx; c.t[1] = best.dy; a.log.push(L(`${c.name}: on top of the stack, turned ${best.rz}°. Hole alignment is reported after the bolt checks (tolerance ${ASSY_ALIGN_TOL} mm).`, `${c.name}: di atas tumpukan, diputar ${best.rz}°. Kesejajaran lubang dilaporkan setelah cek baut (toleransi ${ASSY_ALIGN_TOL} mm).`)); }
       else { const lb = placed[placed.length - 1], cx = (local[lb.cid].bb[0][0] + local[lb.cid].bb[1][0]) / 2 + lb.t[0], cy = (local[lb.cid].bb[0][1] + local[lb.cid].bb[1][1]) / 2 + lb.t[1];
         c.rz = 0; c.t[0] = cx - (local[c.cid].bb[0][0] + local[c.cid].bb[1][0]) / 2; c.t[1] = cy - (local[c.cid].bb[0][1] + local[c.cid].bb[1][1]) / 2;
-        a.log.push(L(`${c.name}: on top of the stack, centred — no holes line up, so no bolts were added.`, `${c.name}: di atas tumpukan, di tengah — tidak ada lubang yang sejajar, jadi tidak ada baut.`)); }
-      /* bolts for every lined-up pair */
+        a.log.push(L(`${c.name}: on top of the stack, centred. Hole alignment is reported after the bolt checks (tolerance ${ASSY_ALIGN_TOL} mm).`, `${c.name}: di atas tumpukan, di tengah. Kesejajaran lubang dilaporkan setelah cek baut (toleransi ${ASSY_ALIGN_TOL} mm).`)); }
+      /* E4: bolts only for acknowledged bolt holes. Alignment is measured here (nearest hole
+         below, tolerance ASSY_ALIGN_TOL) and claimed only in the final summary. */
       const mine = worldHoles(c).filter((hh) => hh.thru && hh.kind !== 'tap');
-      for (const u of mine) { const l = below.find((b) => Math.hypot(b.wx - u.wx, b.wy - u.wy) < 0.2); if (!l) continue;
-        const lc = parts.find((p) => p.cid === l.cid), clamp = topOf(c) - botOf(c);
-        let M = l.kind === 'tap' ? l.M : u.kind === 'clear' ? u.M : null;
-        if (!M) { try { const fit = await catHoleFits(u.d); const m0 = (fit.matches || fit.fits || fit.results || []).find((x) => x && (x.size || x.M)); M = m0 && (m0.size || m0.M); } catch (e) { /* asked below */ } }
-        if (!M) { a.findings.push({ level: 'warn', message: L(`Hole Ø${u.d} in ${c.name} over Ø${l.d} in ${lc.name}: no bolt size could be read from the catalog.`, `Lubang Ø${u.d} di ${c.name} di atas Ø${l.d} di ${lc.name}: ukuran baut tidak bisa dibaca dari katalog.`), fix: '', source: 'IDRIS' }); continue; }
-        a.mates.push({ type: 'concentric+flush', upper: c.cid, lower: lc.cid, x: u.wx, y: u.wy, z: topOf(c), M, upperHole: u, lowerHole: l, lowerKind: l.kind });
+      const alignRec = { cid: c.cid, name: c.name, tolerance: ASSY_ALIGN_TOL, aligned: 0, total: mine.length, notAligned: [] };
+      const usedLower = new Set(a.mates.map((m) => `${m.lower}@${m.x},${m.y}`));
+      for (const u of mine) {
+        let l = null, off = null;
+        for (const b of below) { const dd = Math.hypot(b.wx - u.wx, b.wy - u.wy); if (off == null || dd < off) { off = dd; l = b; } }
+        if (!l || off >= ASSY_ALIGN_TOL) { alignRec.notAligned.push({ d: u.d, kind: u.kind, x: u.wx, y: u.wy, offset: off }); continue; }
+        alignRec.aligned++;
+        const lc = parts.find((p) => p.cid === l.cid);
+        const simpleMsg = (hole, partName, otherName) => e4Finding('warn', 'needs_input',
+          `${partName}: simple hole Ø${hole.d} is lined up with ${otherName}, but a simple hole is not a bolt hole (it may be a shaft or bearing bore), so no bolt was placed and no bolt size was guessed from Ø${hole.d}. Declare it as an ISO 273 clearance hole with its bolt size, or the mating hole as tapped, if a bolt belongs here.`,
+          `${partName}: lubang biasa Ø${hole.d} sejajar dengan ${otherName}, tetapi lubang biasa bukan lubang baut (bisa jadi lubang poros atau bearing), jadi baut tidak dipasang dan ukuran baut tidak ditebak dari Ø${hole.d}. Nyatakan sebagai lubang clearance ISO 273 dengan ukuran bautnya, atau lubang pasangannya sebagai lubang ulir, bila memang ada baut di sini.`);
+        if (u.kind !== 'clear') { a.findings.push(simpleMsg(u, c.name, lc.name)); continue; }
+        if (l.kind !== 'tap' && l.kind !== 'clear') { a.findings.push(simpleMsg(l, lc.name, c.name)); continue; }
+        if (String(l.M || '') !== String(u.M || '')) { a.findings.push(e4Finding('warn', 'needs_input',
+          `${c.name} over ${lc.name}: upper hole is ${u.M || '?'} clearance but the lower hole is ${l.kind === 'tap' ? 'tapped' : 'clearance'} ${l.M || '?'}, so no bolt was placed. Declare both holes for the same bolt size.`,
+          `${c.name} di atas ${lc.name}: lubang atas clearance ${u.M || '?'} tetapi lubang bawah ${l.kind === 'tap' ? 'ulir' : 'clearance'} ${l.M || '?'}, jadi baut tidak dipasang. Nyatakan kedua lubang untuk ukuran baut yang sama.`)); continue; }
+        const upCheck = await e4ClearanceCheck(u, c.name); a.findings.push(...upCheck.findings);
+        if (!upCheck.ok) continue;
+        if (l.kind === 'clear') { const loCheck = await e4ClearanceCheck(l, lc.name); a.findings.push(...loCheck.findings); if (!loCheck.ok) continue; }
+        const lowerKey = `${lc.cid}@${l.wx},${l.wy}`;
+        if (usedLower.has(lowerKey)) { a.findings.push(e4Finding('warn', 'needs_input',
+          `${c.name} over ${lc.name}: two upper holes line up with the same lower hole Ø${l.d}, so only one bolt can go there; the second hole got no bolt.`,
+          `${c.name} di atas ${lc.name}: dua lubang atas sejajar dengan lubang bawah Ø${l.d} yang sama, jadi hanya satu baut yang bisa masuk; lubang kedua tidak diberi baut.`)); continue; }
+        usedLower.add(lowerKey);
+        a.mates.push({ type: 'concentric+flush', upper: c.cid, lower: lc.cid, x: u.wx, y: u.wy, z: topOf(c), M: u.M, series: upCheck.series, offset: off, upperHole: { ...u, series: upCheck.series }, lowerHole: l, lowerKind: l.kind, L: null, bolt: null, mass_g: null });
       }
+      a.alignments.push(alignRec);
       placed.push(c);
     }
     /* pick a standard length and check every bolt with the solver; offered fixes become questions */
     for (const m of a.mates) {
       const up = parts.find((p) => p.cid === m.upper), lo = parts.find((p) => p.cid === m.lower), nut = m.lowerKind !== 'tap' && m.lowerHole.thru;
-      const clamp = nut ? topOf(up) - botOf(lo) : topOf(up) - botOf(up);
-      let dm; try { dm = await catBoltDims(m.M); } catch (e) { a.findings.push({ level: 'warn', message: e.message, fix: '', source: 'catalog' }); continue; }
-      const thrMat = lo.part.material || 'aluminium', depth = m.lowerHole.thru ? topOf(lo) - botOf(lo) : m.lowerHole.depth;
-      if (nut && !(dm.nut.m && dm.washer.h)) a.findings.push({ level: 'warn', message: L(`No nut/washer size for ${m.M} in the catalog answer.`, `Ukuran mur/ring ${m.M} tidak ada di jawaban katalog.`), fix: '', source: 'catalog' });
-      let Lb = dm.lengths.find((x) => x >= clamp + dm.d) || dm.lengths[dm.lengths.length - 1], res = null;
-      for (let k = 0; k < 6; k++) {
-        const q = { size: m.M, hole_d: m.upperHole.d, hole_kind: 'clearance', series: m.upperHole.series || 'medium', clamp_mm: +clamp.toFixed(2), bolt_length_mm: Lb, washers: nut ? 1 : 0, thread_material: thrMat,
-          thread_depth_mm: nut ? 0 : +depth.toFixed(2), nut, lower_hole_d: m.lowerHole.d, lower_hole_kind: m.lowerKind === 'tap' ? 'tapped' : 'clearance', clamp_material: up.part.material || 'aluminium' };
-        if (+a.loadN > 0) { q.load_n = +a.loadN; q.property_class = a.pclass || '8.8'; }
-        try { res = await boltCheck(q); } catch (e) { res = { error: e.message }; break; }
-        const fl = res.findings || [], byCode = fl.find((x) => ['engagement_short', 'nut_too_short', 'too_long_for_thread'].includes(x.code) && isFinite(+x.fix_value) && +x.fix_value !== Lb);
-        if (byCode) { Lb = +byCode.fix_value; continue; }
-        const lenIssue = !fl.some((x) => x.code) && fl.some((x) => /short|insufficient|not enough|too little|kurang|pendek/i.test(`${x.message} ${x.fix}`) && !/too long|bottom|deeper|terlalu panjang/i.test(`${x.message}`) && x.level !== 'info');
-        const nxt = dm.lengths.find((x) => x > Lb); if (!lenIssue || !nxt) break; Lb = nxt;
+      /* E4 length: grip is measured from the placed stack; engagement is nut height + washer
+         thickness (through clearance below) or the thread depth (tapped below). Lb is the
+         smallest ISO 4762 standard length from the catalog that covers grip + engagement.
+         No measured grip, no engagement, or no standard length long enough means no bolt:
+         never L=0 and never the longest catalog length as a fallback. */
+      const grip = nut ? topOf(up) - botOf(lo) : topOf(up) - botOf(up);
+      let dm; try { dm = await catBoltDims(m.M); } catch (e) { a.findings.push({ level: 'warn', code: 'not_checked', status: 'not_checked', message: e.message, fix: '', source: 'catalog' }); continue; }
+      const thrMat = lo.part.material || 'aluminium', depth = m.lowerHole.thru ? topOf(lo) - botOf(lo) : +m.lowerHole.depth;
+      const engagement = nut ? ((dm.nut.m > 0 && dm.washer.h > 0) ? dm.nut.m + dm.washer.h : null) : (depth > 0 ? depth : null);
+      const lengths = [...new Set((dm.lengths || []).map(Number).filter((x) => x > 0))].sort((x, y) => x - y);
+      m.grip = grip; m.engagement = engagement; m.nut = nut;
+      if (!(grip > 0) || engagement == null || !lengths.length) {
+        a.findings.push(e4Finding('warn', 'needs_input',
+          `${up.name} over ${lo.name}: no ${m.M} bolt was placed because ${!(grip > 0) ? `the measured grip is ${f(grip, 2)} mm` : engagement == null ? (nut ? `the catalog answer has no nut/washer size for ${m.M}, so the engagement is unknown` : 'the thread depth below is not measured') : `the catalog answer has no ISO 4762 standard lengths for ${m.M}`}. A bolt length is never guessed and never 0.`,
+          `${up.name} di atas ${lo.name}: baut ${m.M} tidak dipasang karena ${!(grip > 0) ? `grip terukur ${f(grip, 2)} mm` : engagement == null ? (nut ? `jawaban katalog tidak berisi ukuran mur/ring ${m.M}, jadi engagement tidak diketahui` : 'kedalaman ulir di bawah tidak terukur') : `jawaban katalog tidak berisi panjang standar ISO 4762 untuk ${m.M}`}. Panjang baut tidak pernah ditebak dan tidak pernah 0.`));
+        continue;
       }
-      m.L = Lb; m.check = res; m.nut = nut;
+      const required = grip + engagement;
+      const Lb = lengths.find((x) => x >= required - 1e-9);
+      m.required = required;
+      if (!Lb) {
+        a.findings.push(e4Finding('warn', 'needs_input',
+          `${up.name} over ${lo.name}: no ${m.M} bolt was placed because grip ${f(grip, 2)} mm + engagement ${f(engagement, 2)} mm needs a standard length of at least ${f(required, 2)} mm and the longest ISO 4762 length in the catalog is ${lengths[lengths.length - 1]} mm.`,
+          `${up.name} di atas ${lo.name}: baut ${m.M} tidak dipasang karena grip ${f(grip, 2)} mm + engagement ${f(engagement, 2)} mm butuh panjang standar minimal ${f(required, 2)} mm dan panjang ISO 4762 terpanjang di katalog adalah ${lengths[lengths.length - 1]} mm.`));
+        continue;
+      }
+      let res = null;
+      const q = { size: m.M, hole_d: m.upperHole.d, hole_kind: 'clearance', series: m.series || m.upperHole.series || 'medium', clamp_mm: +grip.toFixed(2), bolt_length_mm: Lb, washers: nut ? 1 : 0, thread_material: thrMat,
+        thread_depth_mm: nut ? 0 : +depth.toFixed(2), nut, lower_hole_d: m.lowerHole.d, lower_hole_kind: m.lowerKind === 'tap' ? 'tapped' : 'clearance', clamp_material: up.part.material || 'aluminium' };
+      if (+a.loadN > 0) { q.load_n = +a.loadN; q.property_class = a.pclass || '8.8'; }
+      try { res = await boltCheck(q); } catch (e) { res = { error: e.message }; }
+      m.L = Lb; m.check = res;
       a.comps.push({ cid: assyNextId(), src: 'bolt', bolt: { M: m.M, L: Lb, dims: dm }, name: `ISO 4762 ${m.M}×${Lb}`, t: [m.x, m.y, m.z], rz: 0, auto: true }); m.bolt = a.comps[a.comps.length - 1].cid;
       if (nut && dm.nut.m && dm.nut.s && dm.washer.h && dm.washer.d1 && dm.washer.d2) { const zb = botOf(lo);
         a.comps.push({ cid: assyNextId(), src: 'washer', washer: { ...dm.washer }, name: `ISO 7089 ${m.M}`, t: [m.x, m.y, zb - dm.washer.h], rz: 0, auto: true });
@@ -12425,14 +12505,44 @@ async function assyAuto() {
       /* clearance hole too small for this bolt → ask: make the hole the ISO 273 size, or use the bolt the hole fits */
       try { const fine = await catClearance(m.M, 'fine'); if (fine && m.upperHole.d && m.upperHole.d < fine - 1e-6) a.findings.push({ level: 'error', ask: true, mate: a.mates.indexOf(m), small: true,
         message: L(`${up.name}: hole Ø${m.upperHole.d} is too small for ${m.M} (ISO 273 fine is Ø${fine}).`, `${up.name}: lubang Ø${m.upperHole.d} terlalu kecil untuk ${m.M} (ISO 273 fine Ø${fine}).`),
-        options: m.upperHole.ai ? [{ kind: 'bolt', label: L('Use the bolt this hole is made for', 'Pakai baut yang cocok untuk lubang ini') }] : [{ kind: 'hole', label: L(`Make the hole ISO 273 medium for ${m.M}`, `Jadikan lubang ISO 273 medium untuk ${m.M}`) }, { kind: 'bolt', label: L('Use the bolt this hole is made for', 'Pakai baut yang cocok untuk lubang ini') }], source: 'ISO 273 (solver catalog)' }); } catch (e) { /* catalog missing: reported above */ }
+        options: m.upperHole.ai ? [] : [{ kind: 'hole', label: L(`Make the hole ISO 273 medium for ${m.M}`, `Jadikan lubang ISO 273 medium untuk ${m.M}`) }], source: 'ISO 273 (solver catalog)' }); } catch (e) { /* catalog missing: reported above */ }
     }
     await assyRebuild(false);
+    /* E4 bolt mass from the built bolt volume; a non-positive volume is an error, never 0 g */
+    let massTotal = 0, massCount = 0;
+    for (const m of a.mates) {
+      if (!m.bolt) continue;
+      const inf = assyInfo(m.bolt), vol = inf && inf.ok ? +inf.vol : null;
+      const comp = a.comps.find((c) => c.cid === m.bolt);
+      if (!(vol > 0)) { m.mass_g = null; if (comp) comp.mass_g = null;
+        a.findings.push(e4Finding('error', 'bolt_mass',
+          `${m.M}×${m.L}: the built bolt volume is ${vol == null ? 'not measured' : f(vol, 2) + ' mm³'}, so its mass is not 0 g and not claimed. Rebuild the assembly; if it stays, the bolt shape failed.`,
+          `${m.M}×${m.L}: volume baut yang dibangun ${vol == null ? 'tidak terukur' : f(vol, 2) + ' mm³'}, jadi massanya bukan 0 g dan tidak diklaim. Rebuild assembly-nya; bila tetap, bentuk bautnya gagal.`));
+        continue; }
+      m.mass_g = vol / 1000 * e4SteelRho(); m.massSource = `kernel volume × steel ${e4SteelRho()} g/cm³ (${e4SteelSrc()})`;
+      if (comp) { comp.mass_g = m.mass_g; comp.massSource = m.massSource; }
+      massTotal += m.mass_g; massCount++;
+    }
+    a.boltMass_g = massCount ? massTotal : null;
+    if (massCount) a.log.push(L(`Bolt mass: ${massCount} bolt(s), ${f(massTotal, 1)} g total (kernel volume × steel ${e4SteelRho()} g/cm³, ${e4SteelSrc()}).`, `Massa baut: ${massCount} baut, total ${f(massTotal, 1)} g (volume kernel × baja ${e4SteelRho()} g/cm³, ${e4SteelSrc()}).`));
     await assyInterference(true);
   } catch (e) { say(para(L(`Auto Assembly stopped: ${e.message}`, `Auto Assembly berhenti: ${e.message}`), 'm')); }
   finally { assyBusy = false; }
   const real = (a.clash || []).filter((x) => !x.thread), errs = assyGroup(a.findings).filter((x) => /error|fail|bad/i.test(x.level || ''));
-  say(para(L(`Auto Assembly: ${a.mates.length} bolt(s) placed, ${errs.length} problem(s) to answer, ${real.length} clash(es).`, `Auto Assembly: ${a.mates.length} baut dipasang, ${errs.length} masalah perlu dijawab, ${real.length} tabrakan.`)),
+  /* E4 final alignment claim: only when every candidate hole is within the written tolerance
+     AND no error finding and no failed component stands at claim time. */
+  const aligns = a.alignments || [], alignedN = aligns.reduce((n, r) => n + r.aligned, 0),
+    notList = aligns.flatMap((r) => r.notAligned.map((x) => ({ ...x, name: r.name }))),
+    failedN = (a.info || []).filter((x) => !x.ok).length,
+    claimed = alignedN > 0 && notList.length === 0 && errs.length === 0 && failedN === 0;
+  a.alignment = { tolerance: ASSY_ALIGN_TOL, aligned: alignedN, notAligned: notList.length, claimed, offsets: notList.map((x) => x.offset) };
+  if (claimed) a.log.push(L(`${alignedN} hole(s) lined up within ${ASSY_ALIGN_TOL} mm tolerance.`, `${alignedN} lubang sejajar dalam toleransi ${ASSY_ALIGN_TOL} mm.`));
+  else if (notList.length) a.log.push(L(`${notList.length} hole(s) not lined up (tolerance ${ASSY_ALIGN_TOL} mm): ${notList.map((x) => `${x.name} Ø${x.d} offset ${x.offset == null ? 'no hole below' : f(x.offset, 2) + ' mm'}`).join('; ')}.`,
+    `${notList.length} lubang tidak segaris (toleransi ${ASSY_ALIGN_TOL} mm): ${notList.map((x) => `${x.name} Ø${x.d} geser ${x.offset == null ? 'tidak ada lubang di bawah' : f(x.offset, 2) + ' mm'}`).join('; ')}.`));
+  else if (alignedN > 0) a.log.push(L(`${alignedN} hole pair(s) within ${ASSY_ALIGN_TOL} mm, but alignment is not claimed: ${errs.length} error finding(s), ${failedN} failed component(s).`,
+    `${alignedN} pasang lubang dalam ${ASSY_ALIGN_TOL} mm, tetapi kesejajaran tidak diklaim: ${errs.length} temuan error, ${failedN} komponen gagal.`));
+  const placedN = a.mates.filter((m) => m.bolt).length;
+  say(para(L(`Auto Assembly: ${placedN} bolt(s) placed, ${errs.length} problem(s) to answer, ${real.length} clash(es).`, `Auto Assembly: ${placedN} baut dipasang, ${errs.length} masalah perlu dijawab, ${real.length} tabrakan.`)),
     ...a.log.map((t) => para(t, 'm')), errs.length ? para(L('The questions are in the right panel. Nothing is changed until you choose.', 'Pertanyaannya ada di panel kanan. Tidak ada yang diubah sebelum kamu memilih.'), 'm') : null);
   saveAssy(); renderCad();
 }
@@ -12444,11 +12554,8 @@ async function assyFix(fd, opt) {
     lt.p.type = 'tap'; lt.p.M = m.M; say(para(L(`${lo.name}: tapped hole set to ${m.M}. Running Auto Assembly again.`, `${lo.name}: lubang ulir diubah ke ${m.M}. Menjalankan Auto Assembly lagi.`), 'm')); return assyAuto(); }
   if (opt.kind === 'hole') { const ft = up.part.features.find((x) => x.id === m.upperHole.fid); if (!ft) return say(para(L('That hole comes from a repeat; change the original hole in the part.', 'Lubang itu hasil repeat; ubah lubang aslinya di part.'), 'm'));
     ft.p.type = 'clear'; ft.p.M = m.M; ft.p.series = 'medium'; say(para(L(`${up.name}: hole changed to ISO 273 medium clearance for ${m.M} (from the solver catalog). Running Auto Assembly again.`, `${up.name}: lubang diubah ke clearance ISO 273 medium untuk ${m.M} (dari katalog solver). Menjalankan Auto Assembly lagi.`), 'm')); }
-  else { let fitM = null; try { const fit = await catHoleFits(m.upperHole.d); const m0 = (fit.matches || fit.fits || fit.results || []).find((x) => x && (x.size || x.M)); fitM = m0 && (m0.size || m0.M); } catch (e) { /* none */ }
-    if (!fitM) return say(para(L('The catalog has no bolt for that hole size.', 'Katalog tidak punya baut untuk ukuran lubang itu.'), 'm'));
-    const lo = a.comps.find((c) => c.cid === m.lower), lt = lo.part.features.find((x) => x.id === m.lowerHole.fid);
-    if (m.lowerKind === 'tap' && lt) { lt.p.M = fitM; say(para(L(`Using ${fitM}: the tapped hole in ${lo.name} becomes ${fitM} too. Running Auto Assembly again.`, `Memakai ${fitM}: lubang ulir di ${lo.name} ikut menjadi ${fitM}. Menjalankan Auto Assembly lagi.`), 'm')); }
-    else say(para(L(`Using ${fitM}. Running Auto Assembly again.`, `Memakai ${fitM}. Menjalankan Auto Assembly lagi.`), 'm')); }
+  else { /* E4: a bolt size is declared, never guessed from a hole diameter */
+    return say(para(L('Declare the bolt size on the hole (ISO 273 clearance with its M size, or a tapped hole); IDRIS does not guess a bolt size from a hole diameter.', 'Nyatakan ukuran baut pada lubangnya (clearance ISO 273 dengan ukuran M-nya, atau lubang ulir); IDRIS tidak menebak ukuran baut dari diameter lubang.'), 'm')); }
   await assyAuto();
 }
 /* ---- picker: saved parts and Library parts */
@@ -19144,8 +19251,11 @@ function bomRows() {
   if (a && a.comps && a.comps.length) {
     const rows = new Map();
     for (const c of a.comps) { const inf = (a.info || []).find((x) => x.cid === c.cid);
-      const material = c.src === 'part' ? mat(c.part.material)[0] : L('standard part (catalog)', 'part standar (katalog)');
-      const mass = c.src === 'part' && inf && inf.ok ? inf.vol / 1000 * mat(c.part.material)[1] : null;
+      const material = c.src === 'part' ? mat(c.part.material)[0] : L('steel · standard part (catalog)', 'baja · part standar (katalog)');
+      /* E4: a bolt/nut/washer is weighed from its built kernel volume x PMAT steel density
+         (7.85 g/cm3, EN 10025-2 S235JR); an unmeasured volume or unknown material is null, never 0 g */
+      const rho = c.src === 'part' ? mat(c.part.material)[1] : PMAT.steel[1];
+      const mass = inf && inf.ok && inf.vol > 0 && rho != null ? inf.vol / 1000 * rho : null;
       const conf = c.src === 'part' && c.part && c.part.config ? String(c.part.config) : '';
       /* E8: quantity only counts copies with the same geometry (and material); different geometry stays its own row */
       const geo = c.src === 'part' && c.part
@@ -19153,7 +19263,7 @@ function bomRows() {
         : JSON.stringify([c.src, c.bolt || c.nut || c.washer || null, c.mir || null]);
       const key = [c.name, material, geo].join('|'), r = rows.get(key) || { name: c.name, qty: 0, material, mass: 0, allMass: true, config: conf, mixed: false };
       r.qty++; if (mass == null) r.allMass = false; else r.mass += mass; rows.set(key, r); }
-    const list = [...rows.values()].map((r) => ({ ...r, config: r.mixed ? '' : r.config }));
+    const list = [...rows.values()].map((r) => ({ ...r, mass: r.allMass && r.mass > 0 ? r.mass : null, config: r.mixed ? '' : r.config }));
     return { source: L('the open assembly, measured by OpenCascade in this browser', 'assembly yang terbuka, diukur OpenCascade di browser ini'), rows: list, hasConfig: list.some((r) => r.config) };
   }
   if (typeof asmJob !== 'undefined' && asmJob && Array.isArray(asmJob.parts) && asmJob.parts.length) {
@@ -19167,14 +19277,14 @@ async function asmBom() {
   const d = bomRows(); if (!d) return say(para(L('Insert components first (Insert Component), then Auto Assembly or Bill of Materials.', 'Masukkan komponen dulu (Insert Component), lalu Auto Assembly atau Bill of Materials.'), 'm'));
   const old = $('#bomdlg'); if (old) old.remove();
   const table = h('table', { class: 'grid' }, h('thead', null, h('tr', null, ...['#', L('Part', 'Part'), L('Qty', 'Jml'), L('Configuration', 'Konfigurasi'), L('Material', 'Material'), L('Mass', 'Massa')].map((t) => h('th', null, t)))),
-    h('tbody', null, d.rows.map((r, i) => h('tr', null, h('td', null, String(i + 1)), h('td', { style: 'text-align:left' }, h('b', null, r.name)), h('td', null, String(r.qty)), h('td', null, r.config ? r.config : '—'), h('td', { style: 'text-align:left' }, r.material), h('td', null, r.mass != null ? `${f(r.mass, 1)} g` : '—')))));
+    h('tbody', null, d.rows.map((r, i) => h('tr', null, h('td', null, String(i + 1)), h('td', { style: 'text-align:left' }, h('b', null, r.name)), h('td', null, String(r.qty)), h('td', null, r.config ? r.config : '—'), h('td', { style: 'text-align:left' }, r.material), h('td', null, r.mass != null && r.mass > 0 ? `${f(r.mass, 1)} g` : '—')))));
   const csv = () => { const lines = ['item,name,qty,configuration,material,mass_g', ...d.rows.map((r, i) => [i + 1, '"' + r.name.replace(/"/g, '""') + '"', r.qty, '"' + String(r.config || '').replace(/"/g, '""') + '"', '"' + r.material.replace(/"/g, '""') + '"', r.mass != null ? r.mass.toFixed(2) : ''].join(','))]; dlText(lines.join('\n'), 'idris-bom.csv', 'text/csv'); };
   const close = () => { const el = $('#bomdlg'); if (el) el.remove(); };
   const dlg = h('div', { class: 'libdlg', id: 'bomdlg', role: 'dialog', 'aria-modal': 'true', 'aria-label': L('Bill of Materials', 'Bill of Materials'), onclick: (e) => { if (e.target === dlg) close(); } },
     h('div', { class: 'lib-in tool-in' }, h('div', { class: 'lib-h' }, h('b', null, L('Bill of Materials', 'Bill of Materials')), h('button', { class: 'x', 'aria-label': L('Close', 'Tutup'), onclick: close }, '✕')),
       para(L('Item, quantity, material and mass. Source: ', 'Item, jumlah, material, dan massa. Sumber: ') + d.source + '.', 'm'), table,
       d.hasConfig ? h('p', { class: 'hint' }, L('Configuration is the set of parameter values the part was built with; a part whose components mix configurations shows “—”.', 'Konfigurasi adalah set nilai parameter yang dipakai part; part yang komponennya mencampur konfigurasi menampilkan “—”.')) : null,
-      h('p', { class: 'hint' }, L('Mass = kernel volume × the density of the material table; standard parts come from the solver catalog and are not weighed here.', 'Massa = volume kernel × densitas tabel material; part standar berasal dari katalog solver dan tidak ditimbang di sini.')),
+      h('p', { class: 'hint' }, L('Mass = kernel volume × the density of the material table; standard parts (bolts, nuts, washers) use the steel density of that table. A mass that was not measured shows —, never 0 g.', 'Massa = volume kernel × densitas tabel material; part standar (baut, mur, ring) memakai densitas baja dari tabel itu. Massa yang tidak terukur tampil —, tidak pernah 0 g.')),
       h('div', { class: 'pact' }, h('button', { class: 'chip', onclick: csv }, L('Download CSV', 'Unduh CSV')), h('button', { class: 'chip', onclick: () => window.print() }, L('Print', 'Cetak')))));
   document.body.append(dlg);
 }
@@ -20724,7 +20834,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
   /* read-only: what the ribbon shows for every tool, so a spec can check a tool is really active */
   ribbon: () => RIBBON.flatMap(([tab, , , groups]) => groups.flatMap(([, list]) => list)
     .map((t) => ({ n: t.n, st: t.st, run: ribRunnable(t), grey: ribGrey(t), tab }))), genCall: (m, ms) => genCall(m, ms), asm: { setJob: (a) => { asmJob = a; renderAsm(); }, job: () => asmJob, assemble: () => asmAssemble(), render: () => renderAsm(),
-    start: () => assyStart(), insert: (p) => assyInsertPart(p), rebuild: (f2) => assyRebuild(f2), tryInfo: () => state.assy2 && state.assy2.info,
+    start: () => assyStart(), insert: (p) => assyInsertPart(p), rebuild: (f2) => assyRebuild(f2), auto: () => assyAuto(), tryInfo: () => state.assy2 && state.assy2.info,
     review: { rung: (pt) => reviewRung(pt), numbers: (pt) => reviewNumbers(pt), assumptions: (pt) => reviewAssumptions(pt), failure: (pt) => reviewFailure(pt), unresolved: (parts) => reviewUnresolved(parts), locked: (parts) => reviewApproveLocked(parts), reason: (parts) => reviewApproveReason(parts), post: (a2, b) => asmReviewPost(a2, b), restart: () => asmRestart(), editSizes: (a2, pt) => asmEditSizes(a2, pt), redesign: (a2, pt) => asmRedesign(a2, pt), dims: (pt) => asmRedesignDims(pt), syncSkipped: (a2, d) => asmSyncSkipped(a2, d), startDesign: () => assemblyStart(), poll: (a2) => asmPoll(a2) },
     state: () => state.assy2, select: (cid) => { assySel = cid; renderCad(); }, tool: (k) => { asmTool = k; renderCad(); },
     run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), dfmPart, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
