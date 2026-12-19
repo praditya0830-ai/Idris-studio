@@ -1,0 +1,182 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="420.0mm" height="297.0mm" viewBox="0 0 420.0 297.0">
+<rect width="100%" height="100%" fill="#fff"/>
+<rect x="10" y="10" width="400.0" height="277.0" fill="none" stroke="#111" stroke-width="0.7"/>
+<rect x="230.0" y="255.0" width="180" height="32" fill="none" stroke="#111" stroke-width="0.5"/>
+<text x="30.00" y="41.00" font-family="Helvetica, Arial, sans-serif" font-size="3.4" fill="#111" text-anchor="start">INPUT SHAFT  scale 1:1  length 89.0</text>
+<line x1="30.00" y1="54.50" x2="69.00" y2="54.50" stroke="#111" stroke-width="0.35"/>
+<line x1="30.00" y1="64.50" x2="69.00" y2="64.50" stroke="#111" stroke-width="0.35"/>
+<line x1="69.00" y1="51.00" x2="105.00" y2="51.00" stroke="#111" stroke-width="0.35"/>
+<line x1="69.00" y1="68.00" x2="105.00" y2="68.00" stroke="#111" stroke-width="0.35"/>
+<line x1="105.00" y1="54.50" x2="119.00" y2="54.50" stroke="#111" stroke-width="0.35"/>
+<line x1="105.00" y1="64.50" x2="119.00" y2="64.50" stroke="#111" stroke-width="0.35"/>
+<line x1="30.00" y1="54.50" x2="30.00" y2="64.50" stroke="#111" stroke-width="0.35"/>
+<line x1="69.00" y1="51.00" x2="69.00" y2="68.00" stroke="#111" stroke-width="0.35"/>
+<line x1="105.00" y1="51.00" x2="105.00" y2="68.00" stroke="#111" stroke-width="0.35"/>
+<line x1="119.00" y1="54.50" x2="119.00" y2="64.50" stroke="#111" stroke-width="0.35"/>
+<line x1="27.00" y1="59.50" x2="122.00" y2="59.50" stroke="#8a8a8a" stroke-width="0.2" stroke-dasharray="6,1.5,1,1.5"/>
+<line x1="57.50" y1="54.50" x2="63.12" y2="47.47" stroke="#1f4e9c" stroke-width="0.2"/>
+<circle cx="63.12" cy="47.47" r="2.4" fill="#fff" stroke="#1f4e9c" stroke-width="0.25"/>
+<text x="63.12" y="48.47" font-family="Helvetica, Arial, sans-serif" font-size="2.6" fill="#1f4e9c" text-anchor="middle">1</text>
+<line x1="113.50" y1="54.50" x2="119.12" y2="47.47" stroke="#1f4e9c" stroke-width="0.2"/>
+<circle cx="119.12" cy="47.47" r="2.4" fill="#fff" stroke="#1f4e9c" stroke-width="0.25"/>
+<text x="119.12" y="48.47" font-family="Helvetica, Arial, sans-serif" font-size="2.6" fill="#1f4e9c" text-anchor="middle">2</text>
+<line x1="30.00" y1="68.00" x2="30.00" y2="74.50" stroke="#1f4e9c" stroke-width="0.18"/>
+<line x1="69.00" y1="68.00" x2="69.00" y2="74.50" stroke="#1f4e9c" stroke-width="0.18"/>
+<line x1="30.00" y1="73.00" x2="69.00" y2="73.00" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="30.00" y1="73.00" x2="32.35" y2="72.14" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="30.00" y1="73.00" x2="32.35" y2="73.86" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="69.00" y1="73.00" x2="66.65" y2="73.86" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="69.00" y1="73.00" x2="66.65" y2="72.14" stroke="#1f4e9c" stroke-width="0.25"/>
+<text x="49.50" y="71.80" font-family="Helvetica, Arial, sans-serif" font-size="2.8" fill="#1f4e9c" text-anchor="middle">39.0</text>
+<text x="49.50" y="60.50" font-family="Helvetica, Arial, sans-serif" font-size="2.4" fill="#111" text-anchor="middle">Ø10</text>
+<line x1="69.00" y1="68.00" x2="69.00" y2="78.50" stroke="#1f4e9c" stroke-width="0.18"/>
+<line x1="105.00" y1="68.00" x2="105.00" y2="78.50" stroke="#1f4e9c" stroke-width="0.18"/>
+<line x1="69.00" y1="77.00" x2="105.00" y2="77.00" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="69.00" y1="77.00" x2="71.35" y2="76.14" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="69.00" y1="77.00" x2="71.35" y2="77.86" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="105.00" y1="77.00" x2="102.65" y2="77.86" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="105.00" y1="77.00" x2="102.65" y2="76.14" stroke="#1f4e9c" stroke-width="0.25"/>
+<text x="87.00" y="75.80" font-family="Helvetica, Arial, sans-serif" font-size="2.8" fill="#1f4e9c" text-anchor="middle">36.0</text>
+<text x="87.00" y="60.50" font-family="Helvetica, Arial, sans-serif" font-size="2.4" fill="#111" text-anchor="middle">Ø17</text>
+<line x1="105.00" y1="68.00" x2="105.00" y2="74.50" stroke="#1f4e9c" stroke-width="0.18"/>
+<line x1="119.00" y1="68.00" x2="119.00" y2="74.50" stroke="#1f4e9c" stroke-width="0.18"/>
+<line x1="105.00" y1="73.00" x2="119.00" y2="73.00" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="105.00" y1="73.00" x2="107.35" y2="72.14" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="105.00" y1="73.00" x2="107.35" y2="73.86" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="119.00" y1="73.00" x2="116.65" y2="73.86" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="119.00" y1="73.00" x2="116.65" y2="72.14" stroke="#1f4e9c" stroke-width="0.25"/>
+<text x="112.00" y="71.80" font-family="Helvetica, Arial, sans-serif" font-size="2.8" fill="#1f4e9c" text-anchor="middle">14.0</text>
+<text x="112.00" y="60.50" font-family="Helvetica, Arial, sans-serif" font-size="2.4" fill="#111" text-anchor="middle">Ø10</text>
+<text x="30.00" y="86.00" font-family="Helvetica, Arial, sans-serif" font-size="3.4" fill="#111" text-anchor="start">INTERMEDIATE SHAFT  scale 1:1  length 147.0</text>
+<line x1="30.00" y1="101.00" x2="48.00" y2="101.00" stroke="#111" stroke-width="0.35"/>
+<line x1="30.00" y1="126.00" x2="48.00" y2="126.00" stroke="#111" stroke-width="0.35"/>
+<line x1="48.00" y1="96.00" x2="84.00" y2="96.00" stroke="#111" stroke-width="0.35"/>
+<line x1="48.00" y1="131.00" x2="84.00" y2="131.00" stroke="#111" stroke-width="0.35"/>
+<line x1="84.00" y1="100.00" x2="118.00" y2="100.00" stroke="#111" stroke-width="0.35"/>
+<line x1="84.00" y1="127.00" x2="118.00" y2="127.00" stroke="#111" stroke-width="0.35"/>
+<line x1="118.00" y1="100.00" x2="154.00" y2="100.00" stroke="#111" stroke-width="0.35"/>
+<line x1="118.00" y1="127.00" x2="154.00" y2="127.00" stroke="#111" stroke-width="0.35"/>
+<line x1="154.00" y1="101.00" x2="177.00" y2="101.00" stroke="#111" stroke-width="0.35"/>
+<line x1="154.00" y1="126.00" x2="177.00" y2="126.00" stroke="#111" stroke-width="0.35"/>
+<line x1="30.00" y1="101.00" x2="30.00" y2="126.00" stroke="#111" stroke-width="0.35"/>
+<line x1="48.00" y1="96.00" x2="48.00" y2="131.00" stroke="#111" stroke-width="0.35"/>
+<line x1="84.00" y1="96.00" x2="84.00" y2="131.00" stroke="#111" stroke-width="0.35"/>
+<line x1="118.00" y1="100.00" x2="118.00" y2="127.00" stroke="#111" stroke-width="0.35"/>
+<line x1="154.00" y1="100.00" x2="154.00" y2="127.00" stroke="#111" stroke-width="0.35"/>
+<line x1="177.00" y1="101.00" x2="177.00" y2="126.00" stroke="#111" stroke-width="0.35"/>
+<line x1="27.00" y1="113.50" x2="180.00" y2="113.50" stroke="#8a8a8a" stroke-width="0.2" stroke-dasharray="6,1.5,1,1.5"/>
+<line x1="36.00" y1="101.00" x2="40.99" y2="93.51" stroke="#1f4e9c" stroke-width="0.2"/>
+<circle cx="40.99" cy="93.51" r="2.4" fill="#fff" stroke="#1f4e9c" stroke-width="0.25"/>
+<text x="40.99" y="94.51" font-family="Helvetica, Arial, sans-serif" font-size="2.6" fill="#1f4e9c" text-anchor="middle">3</text>
+<line x1="168.50" y1="101.00" x2="173.49" y2="93.51" stroke="#1f4e9c" stroke-width="0.2"/>
+<circle cx="173.49" cy="93.51" r="2.4" fill="#fff" stroke="#1f4e9c" stroke-width="0.25"/>
+<text x="173.49" y="94.51" font-family="Helvetica, Arial, sans-serif" font-size="2.6" fill="#1f4e9c" text-anchor="middle">4</text>
+<line x1="30.00" y1="131.00" x2="30.00" y2="137.50" stroke="#1f4e9c" stroke-width="0.18"/>
+<line x1="48.00" y1="131.00" x2="48.00" y2="137.50" stroke="#1f4e9c" stroke-width="0.18"/>
+<line x1="30.00" y1="136.00" x2="48.00" y2="136.00" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="30.00" y1="136.00" x2="32.35" y2="135.14" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="30.00" y1="136.00" x2="32.35" y2="136.86" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="48.00" y1="136.00" x2="45.65" y2="136.86" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="48.00" y1="136.00" x2="45.65" y2="135.14" stroke="#1f4e9c" stroke-width="0.25"/>
+<text x="39.00" y="134.80" font-family="Helvetica, Arial, sans-serif" font-size="2.8" fill="#1f4e9c" text-anchor="middle">18.0</text>
+<text x="39.00" y="114.50" font-family="Helvetica, Arial, sans-serif" font-size="2.4" fill="#111" text-anchor="middle">Ø25</text>
+<line x1="48.00" y1="131.00" x2="48.00" y2="141.50" stroke="#1f4e9c" stroke-width="0.18"/>
+<line x1="84.00" y1="131.00" x2="84.00" y2="141.50" stroke="#1f4e9c" stroke-width="0.18"/>
+<line x1="48.00" y1="140.00" x2="84.00" y2="140.00" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="48.00" y1="140.00" x2="50.35" y2="139.14" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="48.00" y1="140.00" x2="50.35" y2="140.86" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="84.00" y1="140.00" x2="81.65" y2="140.86" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="84.00" y1="140.00" x2="81.65" y2="139.14" stroke="#1f4e9c" stroke-width="0.25"/>
+<text x="66.00" y="138.80" font-family="Helvetica, Arial, sans-serif" font-size="2.8" fill="#1f4e9c" text-anchor="middle">36.0</text>
+<text x="66.00" y="114.50" font-family="Helvetica, Arial, sans-serif" font-size="2.4" fill="#111" text-anchor="middle">Ø35</text>
+<line x1="84.00" y1="131.00" x2="84.00" y2="137.50" stroke="#1f4e9c" stroke-width="0.18"/>
+<line x1="118.00" y1="131.00" x2="118.00" y2="137.50" stroke="#1f4e9c" stroke-width="0.18"/>
+<line x1="84.00" y1="136.00" x2="118.00" y2="136.00" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="84.00" y1="136.00" x2="86.35" y2="135.14" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="84.00" y1="136.00" x2="86.35" y2="136.86" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="118.00" y1="136.00" x2="115.65" y2="136.86" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="118.00" y1="136.00" x2="115.65" y2="135.14" stroke="#1f4e9c" stroke-width="0.25"/>
+<text x="101.00" y="134.80" font-family="Helvetica, Arial, sans-serif" font-size="2.8" fill="#1f4e9c" text-anchor="middle">34.0</text>
+<text x="101.00" y="114.50" font-family="Helvetica, Arial, sans-serif" font-size="2.4" fill="#111" text-anchor="middle">Ø27</text>
+<line x1="118.00" y1="131.00" x2="118.00" y2="141.50" stroke="#1f4e9c" stroke-width="0.18"/>
+<line x1="154.00" y1="131.00" x2="154.00" y2="141.50" stroke="#1f4e9c" stroke-width="0.18"/>
+<line x1="118.00" y1="140.00" x2="154.00" y2="140.00" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="118.00" y1="140.00" x2="120.35" y2="139.14" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="118.00" y1="140.00" x2="120.35" y2="140.86" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="154.00" y1="140.00" x2="151.65" y2="140.86" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="154.00" y1="140.00" x2="151.65" y2="139.14" stroke="#1f4e9c" stroke-width="0.25"/>
+<text x="136.00" y="138.80" font-family="Helvetica, Arial, sans-serif" font-size="2.8" fill="#1f4e9c" text-anchor="middle">36.0</text>
+<text x="136.00" y="114.50" font-family="Helvetica, Arial, sans-serif" font-size="2.4" fill="#111" text-anchor="middle">Ø27</text>
+<line x1="154.00" y1="131.00" x2="154.00" y2="137.50" stroke="#1f4e9c" stroke-width="0.18"/>
+<line x1="177.00" y1="131.00" x2="177.00" y2="137.50" stroke="#1f4e9c" stroke-width="0.18"/>
+<line x1="154.00" y1="136.00" x2="177.00" y2="136.00" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="154.00" y1="136.00" x2="156.35" y2="135.14" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="154.00" y1="136.00" x2="156.35" y2="136.86" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="177.00" y1="136.00" x2="174.65" y2="136.86" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="177.00" y1="136.00" x2="174.65" y2="135.14" stroke="#1f4e9c" stroke-width="0.25"/>
+<text x="165.50" y="134.80" font-family="Helvetica, Arial, sans-serif" font-size="2.8" fill="#1f4e9c" text-anchor="middle">23.0</text>
+<text x="165.50" y="114.50" font-family="Helvetica, Arial, sans-serif" font-size="2.4" fill="#111" text-anchor="middle">Ø25</text>
+<text x="30.00" y="149.00" font-family="Helvetica, Arial, sans-serif" font-size="3.4" fill="#111" text-anchor="start">OUTPUT SHAFT  scale 1:1  length 95.0</text>
+<line x1="30.00" y1="162.50" x2="47.00" y2="162.50" stroke="#111" stroke-width="0.35"/>
+<line x1="30.00" y1="182.50" x2="47.00" y2="182.50" stroke="#111" stroke-width="0.35"/>
+<line x1="47.00" y1="159.00" x2="83.00" y2="159.00" stroke="#111" stroke-width="0.35"/>
+<line x1="47.00" y1="186.00" x2="83.00" y2="186.00" stroke="#111" stroke-width="0.35"/>
+<line x1="83.00" y1="162.50" x2="125.00" y2="162.50" stroke="#111" stroke-width="0.35"/>
+<line x1="83.00" y1="182.50" x2="125.00" y2="182.50" stroke="#111" stroke-width="0.35"/>
+<line x1="30.00" y1="162.50" x2="30.00" y2="182.50" stroke="#111" stroke-width="0.35"/>
+<line x1="47.00" y1="159.00" x2="47.00" y2="186.00" stroke="#111" stroke-width="0.35"/>
+<line x1="83.00" y1="159.00" x2="83.00" y2="186.00" stroke="#111" stroke-width="0.35"/>
+<line x1="125.00" y1="162.50" x2="125.00" y2="182.50" stroke="#111" stroke-width="0.35"/>
+<line x1="27.00" y1="172.50" x2="128.00" y2="172.50" stroke="#8a8a8a" stroke-width="0.2" stroke-dasharray="6,1.5,1,1.5"/>
+<line x1="37.00" y1="162.50" x2="42.62" y2="155.47" stroke="#1f4e9c" stroke-width="0.2"/>
+<circle cx="42.62" cy="155.47" r="2.4" fill="#fff" stroke="#1f4e9c" stroke-width="0.25"/>
+<text x="42.62" y="156.47" font-family="Helvetica, Arial, sans-serif" font-size="2.6" fill="#1f4e9c" text-anchor="middle">5</text>
+<line x1="96.00" y1="162.50" x2="101.62" y2="155.47" stroke="#1f4e9c" stroke-width="0.2"/>
+<circle cx="101.62" cy="155.47" r="2.4" fill="#fff" stroke="#1f4e9c" stroke-width="0.25"/>
+<text x="101.62" y="156.47" font-family="Helvetica, Arial, sans-serif" font-size="2.6" fill="#1f4e9c" text-anchor="middle">6</text>
+<line x1="30.00" y1="186.00" x2="30.00" y2="192.50" stroke="#1f4e9c" stroke-width="0.18"/>
+<line x1="47.00" y1="186.00" x2="47.00" y2="192.50" stroke="#1f4e9c" stroke-width="0.18"/>
+<line x1="30.00" y1="191.00" x2="47.00" y2="191.00" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="30.00" y1="191.00" x2="32.35" y2="190.14" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="30.00" y1="191.00" x2="32.35" y2="191.86" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="47.00" y1="191.00" x2="44.65" y2="191.86" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="47.00" y1="191.00" x2="44.65" y2="190.14" stroke="#1f4e9c" stroke-width="0.25"/>
+<text x="38.50" y="189.80" font-family="Helvetica, Arial, sans-serif" font-size="2.8" fill="#1f4e9c" text-anchor="middle">17.0</text>
+<text x="38.50" y="173.50" font-family="Helvetica, Arial, sans-serif" font-size="2.4" fill="#111" text-anchor="middle">Ø20</text>
+<line x1="47.00" y1="186.00" x2="47.00" y2="196.50" stroke="#1f4e9c" stroke-width="0.18"/>
+<line x1="83.00" y1="186.00" x2="83.00" y2="196.50" stroke="#1f4e9c" stroke-width="0.18"/>
+<line x1="47.00" y1="195.00" x2="83.00" y2="195.00" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="47.00" y1="195.00" x2="49.35" y2="194.14" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="47.00" y1="195.00" x2="49.35" y2="195.86" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="83.00" y1="195.00" x2="80.65" y2="195.86" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="83.00" y1="195.00" x2="80.65" y2="194.14" stroke="#1f4e9c" stroke-width="0.25"/>
+<text x="65.00" y="193.80" font-family="Helvetica, Arial, sans-serif" font-size="2.8" fill="#1f4e9c" text-anchor="middle">36.0</text>
+<text x="65.00" y="173.50" font-family="Helvetica, Arial, sans-serif" font-size="2.4" fill="#111" text-anchor="middle">Ø27</text>
+<line x1="83.00" y1="186.00" x2="83.00" y2="192.50" stroke="#1f4e9c" stroke-width="0.18"/>
+<line x1="125.00" y1="186.00" x2="125.00" y2="192.50" stroke="#1f4e9c" stroke-width="0.18"/>
+<line x1="83.00" y1="191.00" x2="125.00" y2="191.00" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="83.00" y1="191.00" x2="85.35" y2="190.14" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="83.00" y1="191.00" x2="85.35" y2="191.86" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="125.00" y1="191.00" x2="122.65" y2="191.86" stroke="#1f4e9c" stroke-width="0.25"/>
+<line x1="125.00" y1="191.00" x2="122.65" y2="190.14" stroke="#1f4e9c" stroke-width="0.25"/>
+<text x="104.00" y="189.80" font-family="Helvetica, Arial, sans-serif" font-size="2.8" fill="#1f4e9c" text-anchor="middle">42.0</text>
+<text x="104.00" y="173.50" font-family="Helvetica, Arial, sans-serif" font-size="2.4" fill="#111" text-anchor="middle">Ø20</text>
+<line x1="30.00" y1="198.00" x2="37.72" y2="202.63" stroke="#1f4e9c" stroke-width="0.2"/>
+<circle cx="37.72" cy="202.63" r="2.4" fill="#fff" stroke="#1f4e9c" stroke-width="0.25"/>
+<text x="37.72" y="203.63" font-family="Helvetica, Arial, sans-serif" font-size="2.6" fill="#1f4e9c" text-anchor="middle">7</text>
+<text x="30.00" y="208.00" font-family="Helvetica, Arial, sans-serif" font-size="2.7" fill="#111" text-anchor="start">Gear seats: k6 with parallel key DIN 6885-A where a gear is mounted (keyway not drawn); integral pinions are cut on the shaft (see notes).</text>
+<text x="20.00" y="244.60" font-family="Helvetica, Arial, sans-serif" font-size="3.2" fill="#111" text-anchor="start">NOTES</text>
+<text x="20.00" y="249.60" font-family="Helvetica, Arial, sans-serif" font-size="2.7" fill="#111" text-anchor="start">1.  Ø10 k5 (+0.007/+0.001) · 6300</text>
+<text x="20.00" y="253.80" font-family="Helvetica, Arial, sans-serif" font-size="2.7" fill="#111" text-anchor="start">2.  Ø10 k5 (+0.007/+0.001) · 6300</text>
+<text x="20.00" y="258.00" font-family="Helvetica, Arial, sans-serif" font-size="2.7" fill="#111" text-anchor="start">3.  Ø25 k5 (+0.011/+0.002) · 6005</text>
+<text x="20.00" y="262.20" font-family="Helvetica, Arial, sans-serif" font-size="2.7" fill="#111" text-anchor="start">4.  Ø25 k5 (+0.011/+0.002) · 6305</text>
+<text x="20.00" y="266.40" font-family="Helvetica, Arial, sans-serif" font-size="2.7" fill="#111" text-anchor="start">5.  Ø20 k5 (+0.011/+0.002) · 6204</text>
+<text x="20.00" y="270.60" font-family="Helvetica, Arial, sans-serif" font-size="2.7" fill="#111" text-anchor="start">6.  Ø20 k5 (+0.011/+0.002) · 6204</text>
+<text x="20.00" y="274.80" font-family="Helvetica, Arial, sans-serif" font-size="2.7" fill="#111" text-anchor="start">7.  Pinion (stage 2): cut directly on the shaft (integral pinion shaft, Ø27 mm core): its root Ø31.0 mm leaves no room for a keyed Ø35 mm seat.</text>
+<text x="233.0" y="262.0" font-family="Helvetica, Arial" font-size="5" font-weight="bold">SHAFTS</text>
+<text x="233.0" y="268.0" font-family="Helvetica, Arial" font-size="3">stepped shafts · AISI 4140 Q&amp;T · bearing seats per ISO 286</text>
+<text x="233.0" y="274.0" font-family="Helvetica, Arial" font-size="2.6">Material: AISI 4140 Q&amp;T (Sut 760 MPa) · ISO 2768-mK</text>
+<text x="233.0" y="278.0" font-family="Helvetica, Arial" font-size="2.6">Bearing seats Ra 0.8, seal seats Ra 0.4 (plunge-ground), shoulder fillets r ≤ bearing chamfer</text>
+<text x="233.0" y="282.0" font-family="Helvetica, Arial" font-size="2.6">Generated by Idris (ACE)</text>
+</svg>
