@@ -16596,7 +16596,9 @@ function sourcesCard(p) {
   /* S3-4 (15 Dec 2026): sanity rows are shown in the same sources/contract panel, in executor and normal mode. */
   const srows = (lastSanity && lastSanity.length) ? lastSanity : ((state.part && state.part.sanity) || []);
   const sblock = sanityBlock(srows);
-  const jblock = (typeof judgeBlock === 'function') ? judgeBlock('', true) : null;
+  /* brief 97: with two or more variants the block (and its ranking line) shows even without a contract */
+  let manyVariants = false; try { manyVariants = (execState.variants || []).length > 1; } catch (e) { /* executor not set up */ }
+  const jblock = (typeof judgeBlock === 'function') ? judgeBlock('', !manyVariants) : null;
   if (!tree && !frows.length && !sblock && !jblock) return null;
   const box = h('div', { class: 'tree-src', id: tree ? 'treeSources' : 'featureSources', 'data-panel': 'sizes-and-sources' },
     h('div', { class: 'lphdrow' }, h('span', null, L('Sizes and their sources', 'Ukuran dan sumbernya')),
@@ -21373,13 +21375,15 @@ function execContractSet(input, brief) {
 }
 function judgeNoContractRow() {
   return { id: 'contract:brief', kind: 'contract', check: 'brief contract', state: 'not_checked', measured: null, limit: null,
-    unit: '', comparison: 'built sizes vs the brief contract', origin: 'given', repairable_by: 'brain',
+    /* brief 97 (20 Dec): this row holds no number, so it has no origin; it used to say `given`, which read as if the
+       made-up sizes of the build came from the brief */
+    unit: '', comparison: 'built sizes vs the brief contract', origin: null, repairable_by: 'brain',
     reason: L('no brief contract; sizes are only measured, not judged', 'tidak ada kontrak brief; ukuran hanya diukur, tidak dinilai'),
     suggestion_hint: 'hand the locked brief contract to the executor before building', source: 'POST /v1/judge' };
 }
 function judgeUnreachableRow(why) {
   return { id: 'contract:judge', kind: 'contract', check: 'brief contract', state: 'not_checked', measured: null, limit: null,
-    unit: '', comparison: 'built sizes vs the brief contract', origin: 'given', repairable_by: 'brain',
+    unit: '', comparison: 'built sizes vs the brief contract', origin: null, repairable_by: 'brain',
     reason: L('solver unreachable, contract not judged: ', 'solver tidak terjangkau, kontrak tidak dinilai: ') + why,
     suggestion_hint: 'retry when the solver answers; do not call this build a pass', source: 'POST /v1/judge' };
 }
@@ -21397,7 +21401,9 @@ function judgeVariantsSorted() {
 function setJudgeResult(j) {
   execState.judge = j;
   if (j && j.name) {
-    const i = execState.variants.findIndex((v) => v.name === j.name);
+    /* brief 97: two different parts with the same name are two variants, not one; a rebuild of the same part replaces it */
+    if (!j.key) j.key = `${(state.part && state.part.id) || ''}|${j.name}`;
+    const i = execState.variants.findIndex((v) => (v.key || `|${v.name}`) === j.key);
     if (i >= 0) execState.variants[i] = j; else execState.variants.push(j);
   }
   renderExecPanel();
@@ -21569,11 +21575,14 @@ function judgeBlock(idSuffix, onlyWithContract) {
       h('span', { class: 'cdot ' + sanityDot(r.state), 'aria-hidden': 'true' }), h('div', null,
         h('b', null, String(r.id || r.kind || 'row') + ' · ' + r.state),
         h('span', null, judgeRowText(r) + (r.origin ? ' · origin: ' + r.origin : '') + (r.repairable_by ? ' · repairable_by: ' + r.repairable_by : '')))))));
-  if (vars.length > 1 || (vars.length === 1 && vars[0].state === 'fail')) {
-    const unranked = vars.every((v) => v.state === vars[0].state);
+  if (vars.length) {
+    /* brief 97: the ranking line is shown for every set of variants; with no contract, or with no variant passing or
+       failing it, there is no basis to rank and it says so (stable order, no winner) */
+    const unranked = !execState.contract || vars.every((v) => v.state === vars[0].state);
     box.append(h('div', { class: 'lphdrow', style: 'margin-top:6px' }, h('span', null, L('Variants by contract', 'Varian menurut kontrak')),
       h('small', { 'data-variant-ranking': unranked ? 'none' : 'contract' }, unranked
-        ? L('not ranked: no variant passes or fails the contract, so there is no basis to call one most correct', 'tidak di-ranking: tidak ada varian yang lulus/gagal kontrak, jadi tidak ada dasar menyebut satu paling benar')
+        ? (!execState.contract ? L('not ranked: no basis — no brief contract or expected values to judge the variants against', 'tidak di-ranking: tak ada dasar — tidak ada kontrak brief atau nilai harapan untuk menilai varian')
+          : L('not ranked: no variant passes or fails the contract, so there is no basis to call one most correct', 'tidak di-ranking: tidak ada varian yang lulus/gagal kontrak, jadi tidak ada dasar menyebut satu paling benar'))
         : L('passing first', 'yang lulus di atas'))),
       h('ul', { class: 'gen-checks judge-variants', id: 'judgeVariants' + (idSuffix || '') }, ...vars.map((v) => h('li',
         { 'data-judge-variant': v.name, 'data-state': v.state, class: v.state === 'fail' ? 'judge-bad' : '' },
