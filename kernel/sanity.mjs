@@ -372,7 +372,10 @@ function wallCavity(recipe, dims) {
   const axes = ["x", "y", "z"];
   const openAxis = wall.open === "top" || wall.open === "bottom" ? "z"
     : wall.open === "front" || wall.open === "back" ? "y"
-    : wall.open === "left" || wall.open === "right" ? "x" : null;
+    : wall.open === "left" || wall.open === "right" ? "x"
+    /* Tim solver review: the Studio kernel's wall always removes one Z face (top if open = "top", else bottom),
+       so an unstated open face is still a Z opening with one wall, never a closed box */
+    : "z";
   const inners = dims.map((dim, i) => {
     const walls = axes[i] === openAxis ? 1 : 2;
     return { axis: axes[i], dim, walls, inner: dim - walls * wall.t };
