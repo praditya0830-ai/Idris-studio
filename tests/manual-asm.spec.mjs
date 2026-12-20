@@ -17,7 +17,11 @@
  *  5. Undo reverts the last feature change; changing the cover 10 → 12 mm re-runs Auto Assembly on reopening the
  *     assembly: the cover top and the bolt length follow and the mass goes up;
  *  6. a picked top face of the housing places the cover on it, centred, with no Z typed;
- *  7. Shop files downloads the STEP and a BOM CSV with housing, cover and the bolts. */
+ *  7. Shop files downloads the STEP, a BOM CSV with housing, cover and the bolts, and one drawing per part.
+ * v2 (same day): the Hole Wizard makes a 2 × 2 grid 100 × 60 in one dialog (4 holes at ±50, ±30); without expected
+ * values the Checks show sanity rows and a not_checked contract and no overall pass; with the engineer's expected values
+ * (M6 × 4, 100 × 60, housing 4 × Ø5.0, cover 4 × Ø6.6) every contract row is judged on kernel-measured holes and the
+ * overall is pass; the bolt length is reported with its working; each component shows its material. */
 import { readFileSync } from 'node:fs';
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:3000/index.html';
 const PW = process.env.PW_MODULE || process.env.PW || '/tmp/pw2/node_modules/playwright/index.mjs';
@@ -100,6 +104,23 @@ const volBox = (L, W, H) => L * W * H, cyl = (d, h) => Math.PI * d * d / 4 * h;
   check('engine answers 6.7: the engine number is used (Ø6.7 in the kernel)', () => ok(r2.src === 'solver' && near(r2.vol, volBox(120, 80, 10) - cyl(6.7, 10), 1), JSON.stringify({ vol: r2.vol, src: r2.src })));
   check('the difference is recorded and said, not overwritten silently', () => ok(r2.diff && r2.diff.some((d) => d.key === 'clearance.medium' && d.solver === 6.7 && d.studio === 6.6) && /differ|berbeda/.test(r2.chat), JSON.stringify(r2.diff)));
   await p2.close();
+  console.log('\n2b. Hole Wizard grid in one dialog');
+  const p3 = await open('down');
+  await buildPart(p3, 'Housing', [box(120, 80, 20)]);
+  await p3.locator('button', { hasText: 'Hole Wizard' }).first().click();
+  await p3.selectOption('[data-k="type"]', 'tap');
+  await p3.selectOption('[data-k="M"]', 'M6');
+  await p3.selectOption('[data-k="depthMode"]', 'value');
+  await p3.fill('[data-k="depth"]', '12');
+  await p3.selectOption('[data-k="pattern"]', 'grid');
+  for (const [k, v] of [['nx', '2'], ['ny', '2'], ['px', '100'], ['py', '60'], ['x', '0'], ['y', '0']]) await p3.fill(`[data-k="${k}"]`, v);
+  await p3.locator('button', { hasText: /Add & build|Tambah & bangun/ }).first().click();
+  await p3.waitForFunction(() => window.__idris.manual.part().features.length === 5);
+  await waitPart(p3);
+  const g = await p3.evaluate(() => ({ holes: window.__idris.manual.part().features.filter((f) => f.type === 'hole').map((f) => [f.p.x, f.p.y, f.p.type, f.p.M, f.p.pattern]), vol: window.__idris.partInfo().vol }));
+  check('one dialog, grid 2 × 2 pitch 100 × 60 → 4 hole steps at (±50, ±30)', () => ok(g.holes.length === 4 && [[-50, -30], [50, -30], [-50, 30], [50, 30]].every(([x, y]) => g.holes.some((q) => q[0] === x && q[1] === y && q[2] === 'tap' && q[3] === 'M6' && q[4] === undefined)), JSON.stringify(g.holes)));
+  check('the 4 tap drills are Ø5.0 × 12 in the kernel volume', () => ok(near(g.vol, volBox(120, 80, 20) - 4 * cyl(5.0, 12), 2), `vol ${g.vol}`));
+  await p3.close();
 }
 
 /* ---- 1, 3, 4, 6, 7: the manual test ---- */
@@ -122,6 +143,15 @@ const volBox = (L, W, H) => L * W * H, cyl = (d, h) => Math.PI * d * d / 4 * h;
   check('bolt length = smallest standard ≥ grip + engagement (10 + 12 = 22 → 25)', () => ok(s2.mates.every((x) => x.L === 25 && near(x.grip + x.eng, 22, 0.01)), JSON.stringify(s2.mates)));
   check('total mass > housing + cover', () => ok(s2.total > s1.total + 1, `${s2.total} vs ${s1.total}`));
   check('Checks: holes lined up, bolts and total mass pass, measured (Studio kernel)', () => ok(['align', 'bolts', 'mass'].every((k) => s2.ck.some(([id, st, src]) => id === k && st === 'pass' && /measured \(Studio kernel\)/.test(src))), JSON.stringify(s2.ck)));
+  const v2a = await page.evaluate(() => ({ all: window.__idris.manual.all(), log: window.__idris.asm.state().log, mats: [...document.querySelectorAll('[data-comp-material]')].map((e) => e.textContent) }));
+  check('no expected values: contract not_checked and no overall pass', () => ok(v2a.all.rows.some((r) => r.kind === 'contract' && r.state === 'not_checked') && v2a.all.overall.state === 'not_checked', JSON.stringify(v2a.all.overall)));
+  check('bolt length reported with its working (grip 10 + engagement 12 = 22 → M6×25)', () => ok(v2a.log.some((t) => /4 × M6.*grip 10(\.0+)? mm.*engagement 12(\.0+)? mm.*= 22(\.0+)? mm.*M6×25/.test(t)), JSON.stringify(v2a.log)));
+  check('each component shows its material', () => ok(v2a.mats.length >= 2 && v2a.mats.slice(0, 2).every((t) => /alumin|6061/i.test(t)), JSON.stringify(v2a.mats)));
+  await page.evaluate(() => { const a = window.__idris.asm.state(), hc = a.comps.find((c) => c.name === 'Housing').cid, cc = a.comps.find((c) => c.name === 'Cover').cid;
+    return window.__idris.manual.setExpect({ M: 'M6', bolts: 4, px: 100, py: 60, parts: { [hc]: { count: 4, d: 5 }, [cc]: { count: 4, d: 6.6 } } }); });
+  const v2b = await page.evaluate(() => ({ all: window.__idris.manual.all(), dom: [...document.querySelectorAll('[data-manual-check]')].map((li) => [li.dataset.manualCheck, li.dataset.state]) }));
+  check('expected values entered: holes, pattern and bolts judged on kernel-measured geometry, all pass', () => ok(v2b.all.rows.filter((r) => r.kind === 'contract').length === 5 && v2b.all.rows.filter((r) => r.kind === 'contract').every((r) => r.state === 'pass' && /measured \(Studio kernel\) vs given/.test(r.source)), JSON.stringify(v2b.all.rows)));
+  check('overall pass only now, and it is in the Checks bar', () => ok(v2b.all.overall.state === 'pass' && v2b.dom.some(([id, st]) => id === 'overall' && st === 'pass'), JSON.stringify(v2b.dom)));
   /* 6: pick the top face of the housing, move the cover away, place it back */
   const placed = await page.evaluate(async () => {
     const I = window.__idris, a = I.asm.state(), v = I.viewer, cover = a.comps.find((c) => c.name === 'Cover'), hi = a.viewCids.indexOf(a.comps[0].cid), T = v.parts[hi].tris;
@@ -137,11 +167,14 @@ const volBox = (L, W, H) => L * W * H, cyl = (d, h) => Math.PI * d * d / 4 * h;
   const dl = [];
   page.on('download', (d) => dl.push(d));
   await page.click('#assyShop');
-  await page.waitForTimeout(4000);
+  await page.waitForTimeout(9000);
   const names = dl.map((d) => d.suggestedFilename());
   const csvD = dl.find((d) => /_bom\.csv$/.test(d.suggestedFilename())), csv = csvD ? readFileSync(await csvD.path(), 'utf8') : '';
   const stepD = dl.find((d) => /\.step$/.test(d.suggestedFilename())), step = stepD ? readFileSync(await stepD.path(), 'utf8') : '';
   check('Shop files: STEP and BOM CSV downloaded in one click', () => ok(stepD && csvD, JSON.stringify(names)));
+  const dws = dl.filter((d) => /_drawing\.svg$/.test(d.suggestedFilename()));
+  const svg0 = dws[0] ? readFileSync(await dws[0].path(), 'utf8') : '';
+  check('and one drawing per part (Housing, Cover) in the same click', () => ok(dws.length === 2 && /<svg/.test(svg0), JSON.stringify(names)));
   check('BOM CSV lists Housing, Cover and 4 × ISO 4762 M6', () => ok(/Housing/.test(csv) && /Cover/.test(csv) && /ISO 4762 M6×25",4/.test(csv), csv));
   check('STEP holds the two components and the bolts', () => ok(/Housing/.test(step) && /Cover/.test(step) && (step.match(/ISO 4762 M6/g) || []).length >= 1, `${step.length} bytes`));
   check('no page error', () => ok(!page.__errors.length, page.__errors.join(' | ')));
@@ -195,11 +228,17 @@ const volBox = (L, W, H) => L * W * H, cyl = (d, h) => Math.PI * d * d / 4 * h;
   await auto(page);
   const c1 = await page.evaluate(() => window.__idris.manual.checks());
   check('cover pattern 105 × 60 over 100 × 60: holes lined up = fail, not green', () => ok(c1.find((r) => r.id === 'align').state === 'fail', JSON.stringify(c1)));
+  await page.evaluate(() => { const a = window.__idris.asm.state(), cc = a.comps.find((c) => c.name === 'Cover').cid; return window.__idris.manual.setExpect({ M: 'M6', bolts: 4, px: 100, py: 60, parts: { [cc]: { count: 4, d: 6.6 } } }); });
+  const c1b = await page.evaluate(() => window.__idris.manual.all());
+  check('…and with expected 100 × 60 the cover pattern row fails (measured 105 × 60), overall fail', () => ok(c1b.rows.some((r) => /^pattern:/.test(r.id) && r.state === 'fail' && /105/.test(r.text)) && c1b.overall.state === 'fail', JSON.stringify(c1b)));
   await page.close();
   const p2 = await open('up');
   await housingAndCover(p2, pattern(tapM6, 100, 60, 5), pattern(clearM6, 100, 60));
   await auto(p2);
   const c2 = await p2.evaluate(() => ({ checks: window.__idris.manual.checks(), cover: window.__idris.asm.state().comps.find((c) => c.name === 'Cover').t }));
+  await p2.evaluate(() => { const a = window.__idris.asm.state(), hc = a.comps.find((c) => c.name === 'Housing').cid, cc = a.comps.find((c) => c.name === 'Cover').cid; return window.__idris.manual.setExpect({ M: 'M6', bolts: 4, px: 100, py: 60, parts: { [hc]: { count: 4, d: 5 }, [cc]: { count: 4, d: 6.6 } } }); });
+  const c2b = await p2.evaluate(() => window.__idris.manual.all());
+  check('moved 5 mm with expected values met hole by hole: overall still fail (sanity: not lined up with the outline)', () => ok(c2b.overall.state === 'fail', JSON.stringify(c2b.overall)));
   check('housing pattern moved 5 mm: holes line up only with the cover 5 mm off the outline → fail', () => ok(c2.checks.find((r) => r.id === 'align').state === 'fail' && /5(\.0+)? mm/.test(c2.checks.find((r) => r.id === 'align').text), JSON.stringify(c2)));
   await p2.close();
 }

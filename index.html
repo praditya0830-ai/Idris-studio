@@ -7587,6 +7587,10 @@ const FEAT = {
       S('series', 'Fit (ISO 273)', 'Kelonggaran (ISO 273)', [['fine', ['Fine', 'Fine']], ['medium', ['Medium', 'Medium']], ['coarse', ['Coarse', 'Coarse']]], 'medium', { show: (p) => p.type === 'clear' }),
       N('cbD', 'Counterbore Ø', 'Ø counterbore', 'mm', 14, { show: (p) => p.type === 'cbore' }), N('cbH', 'Counterbore depth', 'Dalam counterbore', 'mm', 5, { show: (p) => p.type === 'cbore' }),
       S('depthMode', 'Depth', 'Kedalaman', [['thru', ['Through all', 'Tembus']], ['value', ['Value', 'Nilai']]], 'thru'), N('depth', 'Depth', 'Dalam', 'mm', 10, { show: (p) => p.depthMode === 'value' }),
+      /* manual path v2 (20 Dec): a grid of holes in one dialog; Add makes one hole step per position, centred on X, Y */
+      S('pattern', 'Pattern', 'Pola', [['one', ['One hole', 'Satu lubang']], ['grid', ['Grid (columns × rows, centred on X, Y)', 'Grid (kolom × baris, di tengah X, Y)']]], 'one'),
+      N('nx', 'Columns (along X)', 'Kolom (arah X)', '', 2, { show: (p) => p.pattern === 'grid', min: 1 }), N('ny', 'Rows (along Y)', 'Baris (arah Y)', '', 2, { show: (p) => p.pattern === 'grid', min: 1 }),
+      N('px', 'Pitch X', 'Jarak X', 'mm', 100, { show: (p) => p.pattern === 'grid' }), N('py', 'Pitch Y', 'Jarak Y', 'mm', 60, { show: (p) => p.pattern === 'grid' }),
       N('x', 'Position X', 'Posisi X', 'mm', 0), N('y', 'Position Y', 'Posisi Y', 'mm', 0)],
     label: (p) => `${p.type === 'tap' ? `${p.M} ${L('tapped', 'ulir')}` : p.type === 'clear' ? `${p.M} ${L('clearance', 'clearance')} ${p.series || 'medium'}${p.Dcat ? ` Ø${p.Dcat}` : ''}` : `Ø${p.D}${p.type === 'cbore' ? ` cb Ø${p.cbD}` : ''}`} · ${p.depthMode === 'thru' ? L('through', 'tembus') : p.depth + ' mm'} @ ${p.x}, ${p.y}` },
   edge: { en: 'Edge', id: 'Edge', fields: [S('mode', 'Edge', 'Tepi', [['fillet', ['Round (fillet)', 'Bulat (fillet)']], ['chamfer', ['Bevel (chamfer)', 'Miring (chamfer)']]], 'fillet'), N('r', 'Size', 'Ukuran', 'mm', 2, { min: 0.1 }),
@@ -11231,7 +11235,7 @@ function renderPartCad() {
   else if (partArm) {
     pr.append(h('h2', null, h('span', null, partArm.n || L(`New ${FEAT[partArm.type].en}`, `${FEAT[partArm.type].id} baru`)), h('span', { class: 'phd' }, h('small', null, 'OpenCascade'))),
       h('p', { class: 'hint' }, partArm.d && partArm.d.en ? L(partArm.d.en, partArm.d.id) : (TOOL_GROUPS.find((g) => g[0] === partArm.type) || [null, null, ''])[2]),
-      pform(partArm.type, partArm.p, () => { const p0 = { ...partArm.p }; const org = { ...(p0.__origins || {}) }; delete p0.__origins; p.features.push({ id: Date.now().toString(36), type: partArm.type, p: p0, origins: org }); partSel = p.features.length - 1; const fit = p.features.length === 1; partArm = null; viewer.setPreview(null); hideSkLabel(); if (narrow()) setChat(false); setLpTab('tree'); rebuildPart(fit); },
+      pform(partArm.type, partArm.p, () => { const p0 = { ...partArm.p }; const org = { ...(p0.__origins || {}) }; delete p0.__origins; const steps = partArm.type === 'hole' ? holeGridSteps(p0) : [p0]; const id0 = Date.now().toString(36); steps.forEach((q, i) => p.features.push({ id: steps.length > 1 ? `${id0}-${i + 1}` : id0, type: partArm.type, p: q, origins: org })); if (steps.length > 1) say(para(L(`${steps.length} holes added as ${steps.length} steps (${p0.nx} × ${p0.ny}, pitch ${p0.px} × ${p0.py} mm, centred on ${p0.x}, ${p0.y}); each one can be edited or removed in the tree.`, `${steps.length} lubang ditambahkan sebagai ${steps.length} langkah (${p0.nx} × ${p0.ny}, jarak ${p0.px} × ${p0.py} mm, di tengah ${p0.x}, ${p0.y}); masing-masing bisa diubah atau dihapus di pohon.`), 'm')); partSel = p.features.length - 1; const fit = p.features.length === 1; partArm = null; viewer.setPreview(null); hideSkLabel(); if (narrow()) setChat(false); setLpTab('tree'); rebuildPart(fit); },
         L('Add & build', 'Tambah & bangun'), () => { partArm = null; viewer.setPreview(null); hideSkLabel(); renderCad(); setLpTab('tree'); }));
   } else if (fsel && fsel.type === 'sketch' && fsel.p.prof === 'ents') {
     /* P1a: a lines-and-arcs sketch keeps its entities: show them, and reopen the session to change them */
@@ -12540,6 +12544,7 @@ async function assyRebuild(fit) {
       catch (e) { info.push({ cid: c.cid, ok: false, err: String((e && e.message) || e).slice(0, 200) }); }
     }
     a.info = info; a.viewCids = viewCids;
+    try { await assyMeasureHoles(a); } catch (e) { a.measuredHoles = {}; }   /* v2: the contract reads holes from the kernel */
     a.lastRebuild = { s: +((performance.now() - t0) / 1000).toFixed(2), comps: a.comps.length, unique };
     if (parts.length) { const cam = fit ? null : [viewer.yaw, viewer.pitch, viewer.dist, viewer.target]; viewer.setParts(parts); if (cam) { [viewer.yaw, viewer.pitch, viewer.dist, viewer.target] = cam; viewer.dirty = true; } $('#vempty').classList.add('hide'); }
     else { viewer.clear(); $('#vempty').classList.remove('hide'); }
@@ -12729,6 +12734,12 @@ async function assyAuto() {
         message: L(`${up.name}: hole Ø${m.upperHole.d} is too small for ${m.M} (ISO 273 fine is Ø${fine}).`, `${up.name}: lubang Ø${m.upperHole.d} terlalu kecil untuk ${m.M} (ISO 273 fine Ø${fine}).`),
         options: m.upperHole.ai ? [] : [{ kind: 'hole', label: L(`Make the hole ISO 273 medium for ${m.M}`, `Jadikan lubang ISO 273 medium untuk ${m.M}`) }], source: 'ISO 273 (solver catalog)' }); } catch (e) { /* catalog missing: reported above */ }
     }
+    /* v2: the bolt length is shown with its working, not only the result */
+    { const grp = new Map();
+      for (const m of a.mates) { if (!m.L) continue; const up = parts.find((p) => p.cid === m.upper), lo = parts.find((p) => p.cid === m.lower);
+        const k = [up.name, lo.name, m.M, f(m.grip, 2), f(m.engagement, 2), m.nut, m.L].join('|'); const g = grp.get(k) || { n: 0, m, up, lo }; g.n++; grp.set(k, g); }
+      for (const { n, m, up, lo } of grp.values()) a.log.push(L(`${n} × ${m.M}, ${up.name} over ${lo.name}: grip ${f(m.grip, 2)} mm (${m.nut ? `top of ${up.name} to bottom of ${lo.name}` : `thickness of ${up.name}`}) + engagement ${f(m.engagement, 2)} mm (${m.nut ? 'nut + washer' : `thread depth in ${lo.name}`}) = ${f(m.required, 2)} mm → ISO 4762 ${m.M}×${m.L}, the smallest standard length ≥ ${f(m.required, 2)} mm.`,
+        `${n} × ${m.M}, ${up.name} di atas ${lo.name}: grip ${f(m.grip, 2)} mm (${m.nut ? `atas ${up.name} sampai bawah ${lo.name}` : `tebal ${up.name}`}) + engagement ${f(m.engagement, 2)} mm (${m.nut ? 'mur + ring' : `dalam ulir di ${lo.name}`}) = ${f(m.required, 2)} mm → ISO 4762 ${m.M}×${m.L}, panjang standar terkecil ≥ ${f(m.required, 2)} mm.`)); }
     await assyRebuild(false);
     /* E4 bolt mass from the built bolt volume; a non-positive volume is an error, never 0 g */
     let massTotal = 0, massCount = 0;
@@ -13208,8 +13219,11 @@ function renderAssyCad() {
     h('li', null, h('span', { class: 'cdot ' + (!a.clashDone ? '' : clash.length ? 'bad' : 'ok'), 'aria-hidden': 'true' }), h('b', null, L('Interference', 'Interferensi')), h('span', null, !a.clashDone ? L('not checked', 'belum dicek') : clash.length ? `${clash.length}` : L('none', 'tidak ada'))),
     h('li', null, h('span', { class: 'cdot ' + (!a.mates.length ? '' : errs.length ? 'bad' : 'ok'), 'aria-hidden': 'true' }), h('b', null, L('Bolts', 'Baut')), h('span', null, a.mates.length ? L(`${a.mates.length} · ${errs.length} to answer`, `${a.mates.length} · ${errs.length} perlu dijawab`) : '—')),
     /* manual path (20 Dec): verdicts measured by the kernel (alignment, bolts placed, total mass) */
-    ...assyManualChecks(a).map((r) => h('li', { 'data-manual-check': r.id, 'data-state': r.state, title: r.source },
-      h('span', { class: 'cdot ' + (r.state === 'pass' ? 'ok' : r.state === 'fail' ? 'bad' : 'warn'), 'aria-hidden': 'true' }), h('b', null, r.label), h('span', null, `${r.state} · ${r.text}`)))),
+    ...(() => { const all = assyAllChecks(a);
+      return [...all.rows.map((r) => h('li', { 'data-manual-check': r.id, 'data-kind': r.kind, 'data-state': r.state, title: r.source },
+        h('span', { class: 'cdot ' + (r.state === 'pass' ? 'ok' : r.state === 'fail' ? 'bad' : 'warn'), 'aria-hidden': 'true' }), h('b', null, r.label), h('span', null, `${r.state} · ${r.text}`))),
+        h('li', { 'data-manual-check': 'overall', 'data-state': all.overall.state, title: L('pass only when expected values exist and every row passes', 'lulus hanya bila ada nilai harapan dan semua baris lulus') },
+          h('span', { class: 'cdot ' + (all.overall.state === 'pass' ? 'ok' : all.overall.state === 'fail' ? 'bad' : 'warn'), 'aria-hidden': 'true' }), h('b', null, L('Overall', 'Keseluruhan')), h('span', null, `${all.overall.state} · ${all.overall.text}`))]; })()),
     h('span', { class: 'u' }, 'mm'));
   requestAnimationFrame(() => { $('#viewport').style.setProperty('--ckH', ck.offsetHeight + 'px'); });
   const lf = $('#cadLeft'); lf.innerHTML = '';
@@ -13221,7 +13235,8 @@ function renderAssyCad() {
     a.mates.length ? h('div', { class: 'gen-src' }, h('b', null, L('Mates', 'Mate')), ...a.mates.map((m) => h('p', { class: 'hint' }, L(`${m.M}×${m.L || '?'} · concentric + flush · ${a.comps.find((c) => c.cid === m.upper).name} → ${a.comps.find((c) => c.cid === m.lower).name}`, `${m.M}×${m.L || '?'} · konsentris + rata · ${a.comps.find((c) => c.cid === m.upper).name} → ${a.comps.find((c) => c.cid === m.lower).name}`)))) : '',
     h('div', { class: 'pact', style: 'padding:8px 12px;flex-wrap:wrap' }, h('button', { class: 'chip', disabled: assyBusy, onclick: assyPicker }, L('Insert component', 'Masukkan komponen')),
       h('button', { class: 'chip', id: 'assyNewComp', disabled: assyBusy, onclick: () => newComponent() }, L('New component', 'Komponen baru')),
-      h('button', { class: 'chip', id: 'assyShop', disabled: assyBusy || !info.some((x) => x.ok), onclick: () => assyShopFiles() }, L('Shop files (STEP + BOM)', 'File bengkel (STEP + BOM)')),
+      h('button', { class: 'chip', id: 'assyShop', disabled: assyBusy || !info.some((x) => x.ok), onclick: () => assyShopFiles() }, L('Shop files (STEP + BOM + drawings)', 'File bengkel (STEP + BOM + gambar)')),
+      h('button', { class: 'chip', id: 'assyExpect', disabled: assyBusy, onclick: () => assyExpectDialog() }, a.expect ? L('Expected values ✓', 'Nilai harapan ✓') : L('Expected values…', 'Nilai harapan…')),
       h('button', { class: 'chip primary', disabled: assyBusy, onclick: assyAuto }, 'Auto Assembly'), h('button', { class: 'chip', disabled: assyBusy || !info.length, onclick: () => assyInterference(false) }, L('Check interference', 'Cek interferensi'))),
     (a.joints || []).length ? h('div', { class: 'gen-src' }, h('b', null, L('Mates (kernel probe)', 'Mate (probe kernel)')), ...(a.joints).map((m) => h('p', { class: 'hint' }, L(`${(a.comps.find((c) => c.cid === m.upper) || {}).name || m.upper} \u2192 ${(a.comps.find((c) => c.cid === m.lower) || {}).name || m.lower} \u00b7 ${m.d ? `\u00d8${f(m.d, 1)} concentric, faces flush \u00b7 probe ${f(m.clear, 2)} mm\u00b3 clear, ${f(m.wall, 2)} mm\u00b3 material` : 'faces flush'} \u00b7 gap ${f(m.gap, 3)} mm`,
       `${(a.comps.find((c) => c.cid === m.upper) || {}).name || m.upper} \u2192 ${(a.comps.find((c) => c.cid === m.lower) || {}).name || m.lower} \u00b7 ${m.d ? `\u00d8${f(m.d, 1)} konsentris, muka rata \u00b7 probe ${f(m.clear, 2)} mm\u00b3 bebas, ${f(m.wall, 2)} mm\u00b3 material` : 'muka rata'} \u00b7 celah ${f(m.gap, 3)} mm`)))) : '',
@@ -13251,7 +13266,7 @@ function renderAssyCad() {
   /* manual path (20 Dec): Auto Assembly removes its old bolts before the rebuild, so info can still name a component
      that is gone; such a row is skipped instead of crashing the panel on c.t[0] */
   pr.append(info.length ? h('ul', { class: 'gen-checks' }, info.filter((x) => a.comps.some((q) => q.cid === x.cid)).map((x) => { const c = a.comps.find((q) => q.cid === x.cid) || {};
-    const mg = c.cid ? compMass(a, c) : null; return h('li', { 'data-comp-mass': mg == null ? '' : mg.toFixed(2) }, h('span', { class: 'cdot ' + (x.ok ? 'ok' : 'bad'), 'aria-hidden': 'true' }), h('div', null, h('b', null, (c.name || x.cid) + (mg != null ? ` · ${f(mg, 1)} g` : '')), h('span', null, x.ok ? `${L('position', 'posisi')} x ${f(c.t[0], 1)} · y ${f(c.t[1], 1)} · z ${f(c.t[2], 1)} mm` : x.err))); }))
+    const mg = c.cid ? compMass(a, c) : null; return h('li', { 'data-comp-mass': mg == null ? '' : mg.toFixed(2) }, h('span', { class: 'cdot ' + (x.ok ? 'ok' : 'bad'), 'aria-hidden': 'true' }), h('div', null, h('b', null, (c.name || x.cid) + (mg != null ? ` · ${f(mg, 1)} g` : '')), h('small', { 'data-comp-material': '' }, ' · ' + (c.src === 'part' ? (() => { const ms = matStatus(c.part); return (ms.display || L('material not set', 'material belum diisi')) + (ms.prov && !/assumed/.test(ms.display || '') ? ` (${ms.prov})` : ''); })() : L('steel · standard part (catalog)', 'baja · part standar (katalog)'))), h('span', null, x.ok ? `${L('position', 'posisi')} x ${f(c.t[0], 1)} · y ${f(c.t[1], 1)} · z ${f(c.t[2], 1)} mm` : x.err))); }))
     : para(L('No components yet. Insert Component brings in saved parts, Library parts or ISO bolts.', 'Belum ada komponen. Insert Component memasukkan part tersimpan, part Library, atau baut ISO.'), 'm'));
   if (info.length) { const ms = assyMassSummary(a);
     pr.append(h('p', { class: 'm', id: 'assyTotalMass', 'data-total-mass': ms.total == null ? '' : ms.total.toFixed(2), title: MEASURED_KERNEL },
@@ -13290,6 +13305,16 @@ function renderAssyCad() {
       h('span', { class: 'two' }, h('span', { class: 'nm' }, x.name), h('span', { class: 'tg' }, L(`${x.comps.length} components`, `${x.comps.length} komponen`))))), l.length)); };
   const sp = startPart; startPart = function () { if (state.assy2) { saveAssy(); state.assy2 = null; } return sp.apply(this, arguments); }; }
 
+/* v2: a grid from the Hole Wizard becomes one plain hole step per position, so every later reader (Auto Assembly,
+   drawings, the judge's recipe) sees ordinary holes; positions are centred on X, Y */
+function holeGridSteps(p0) {
+  const q = { ...p0 }; delete q.pattern; delete q.nx; delete q.ny; delete q.px; delete q.py;
+  if (p0.pattern !== 'grid') return [q];
+  const nx = Math.max(1, Math.round(+p0.nx || 1)), ny = Math.max(1, Math.round(+p0.ny || 1)), px = +p0.px || 0, py = +p0.py || 0, out = [];
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++)
+    out.push({ ...q, x: +(+p0.x + (i - (nx - 1) / 2) * px).toFixed(4), y: +(+p0.y + (j - (ny - 1) / 2) * py).toFixed(4) });
+  return out;
+}
 /* ---- Manual path (20 Dec 2026, Arya: "Studio manual mengungguli SolidCraft") ---------------------------------------------
  * 1. New component: the part being built becomes component 1 of an assembly, and the next part is a separate body
  *    ("Component 2"), never fused into the first. "Add to assembly" puts it on top of the stack, linked to its saved part.
@@ -13404,10 +13429,116 @@ async function assyShopFiles() {
   const d = bomRows(); if (!d) return;
   const name = `${assyFile(a)}_bom.csv`, url = URL.createObjectURL(new Blob([bomCsvText(d)], { type: 'text/csv' })), el = h('a', { href: url, download: name });
   document.body.append(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
-  const parts = a.comps.filter((c) => c.src === 'part');
-  say(para(L(`BOM downloaded: ${name}, ${d.rows.length} row(s) (${d.rows.map((r) => `${r.qty}× ${r.name}`).join(', ')}). Drawings: open a component's part and use Drawing (A3 from the kernel's projections).`,
-    `BOM terunduh: ${name}, ${d.rows.length} baris (${d.rows.map((r) => `${r.qty}× ${r.name}`).join(', ')}). Gambar kerja: buka part komponen lalu Drawing (A3 dari proyeksi kernel).`), 'm'),
+  const parts = a.comps.filter((c) => c.src === 'part'), done = new Set(), drawn = [], failed = [];
+  for (const c of parts) { const sp = (c.link && loadParts().find((x) => x.id === c.link)) || c.part, key = JSON.stringify(sp.features || []);
+    if (done.has(key)) continue; done.add(key);
+    try { const svg = await compDrawingSVG(sp); if (!svg) throw new Error('no sheet');
+      const dn = `${assyFile(a)}_${String(c.name).replace(/[^\w.-]+/g, '_')}_drawing.svg`, du = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' })), de = h('a', { href: du, download: dn });
+      document.body.append(de); de.click(); de.remove(); setTimeout(() => URL.revokeObjectURL(du), 4000); drawn.push(dn); }
+    catch (e) { failed.push(`${c.name}: ${String((e && e.message) || e).slice(0, 80)}`); } }
+  say(para(L(`BOM downloaded: ${name}, ${d.rows.length} row(s) (${d.rows.map((r) => `${r.qty}× ${r.name}`).join(', ')}). Drawings (A3 from the kernel's projections): ${drawn.join(', ') || 'none'}${failed.length ? `; not made: ${failed.join('; ')}` : ''}.`,
+    `BOM terunduh: ${name}, ${d.rows.length} baris (${d.rows.map((r) => `${r.qty}× ${r.name}`).join(', ')}). Gambar kerja (A3 dari proyeksi kernel): ${drawn.join(', ') || 'tidak ada'}${failed.length ? `; tidak dibuat: ${failed.join('; ')}` : ''}.`), 'm'),
     chips(parts.map((c) => ({ label: L(`Drawing: ${c.name}`, `Gambar: ${c.name}`), fn: () => { const sp = loadParts().find((x) => x.id === c.link) || c.part; assyLeave(); startPart(JSON.parse(JSON.stringify(sp))); setTimeout(() => partDrawing(state.part), 600); } }))));
+}
+/* ---- Manual path v2 (20 Dec 2026): expected values from the engineer, the kernel measures, the contract judges ----
+ * Without expected values only sanity rows and a reasoned not_checked show: the design is never passed for agreeing
+ * with itself. Expected values are typed by the engineer (Expected… in the assembly panel) and stored as `given`;
+ * every measured number is `measured (Studio kernel)`, never `given`. */
+function shapeHolesZ(R, shape) {
+  const OC = typeof R.getOC === 'function' ? R.getOC() : null, out = []; if (!OC) return out;
+  for (const fc of shape.faces || []) {
+    if (fc.geomType !== 'CYLINDRE') continue;
+    let ad = null, cyl = null, ax = null, loc = null, dir = null;
+    try {
+      ad = new OC.BRepAdaptor_Surface(fc.wrapped, false); cyl = ad.Cylinder(); ax = cyl.Axis(); loc = ax.Location(); dir = ax.Direction();
+      const d = [dir.X(), dir.Y(), dir.Z()]; if (Math.abs(Math.abs(d[2]) - 1) > 1e-3) continue;
+      const pt = fc.pointOnSurface(0.5, 0.5), nrm = fc.normalAt(pt), rx = pt.x - loc.X(), ry = pt.y - loc.Y(), rl = Math.hypot(rx, ry) || 1;
+      if ((nrm.x * rx + nrm.y * ry) / rl >= 0) continue;                  /* convex (a boss or a bolt), not a hole */
+      const bb = fc.boundingBox.bounds;
+      out.push({ d: Math.round(2 * cyl.Radius() * 1000) / 1000, x: Math.round(loc.X() * 1000) / 1000, y: Math.round(loc.Y() * 1000) / 1000, z0: bb[0][2], z1: bb[1][2] });
+    } catch (e) { /* one unreadable face is skipped */ }
+    finally { for (const o of [dir, loc, ax, cyl, ad]) try { o && o.delete(); } catch (e) { /* freed */ } }
+  }
+  /* a seam can split one hole into two faces with the same axis: one hole */
+  const seen = new Map(); for (const hh of out) { const k = `${hh.d}|${hh.x}|${hh.y}`; const o = seen.get(k); if (!o) seen.set(k, { ...hh }); else { o.z0 = Math.min(o.z0, hh.z0); o.z1 = Math.max(o.z1, hh.z1); } }
+  return [...seen.values()];
+}
+async function assyMeasureHoles(a) {
+  const R = await kernel(); a.measuredHoles = {};
+  for (const x of a.info || []) { const c = a.comps.find((q) => q.cid === x.cid); if (!c || c.src !== 'part' || !x.ok || !x.shape) continue;
+    try { a.measuredHoles[c.cid] = shapeHolesZ(R, x.shape); } catch (e) { a.measuredHoles[c.cid] = null; } }
+}
+const span = (v) => (v.length ? Math.max(...v) - Math.min(...v) : 0);
+function assyContractRows(a) {
+  const ex = a.expect, rows = [];
+  if (!ex) return [{ id: 'contract', kind: 'contract', label: L('Contract', 'Kontrak'), state: 'not_checked', text: L('no expected values entered (Expected…): nothing to judge the design against', 'belum ada nilai harapan (Harapan…): tidak ada acuan untuk menilai desain'), source: 'given: —' }];
+  const mh = a.measuredHoles || {}, tolD = 0.05, tolP = 0.05;
+  for (const c of a.comps.filter((q) => q.src === 'part')) {
+    const e = (ex.parts || {})[c.cid]; if (!e || !(+e.count > 0)) continue;
+    const holes = mh[c.cid];
+    if (!holes) { rows.push({ id: 'holes:' + c.cid, kind: 'contract', label: L(`Holes · ${c.name}`, `Lubang · ${c.name}`), state: 'not_checked', text: L('not measured (component not built)', 'tidak terukur (komponen belum dibangun)') }); continue; }
+    const match = holes.filter((hh) => !(+e.d > 0) || Math.abs(hh.d - +e.d) <= tolD);
+    const okN = match.length === +e.count, ds = [...new Set(holes.map((hh) => hh.d))];
+    rows.push({ id: 'holes:' + c.cid, kind: 'contract', label: L(`Holes · ${c.name}`, `Lubang · ${c.name}`), state: okN && (!(+e.d > 0) || match.length === holes.length) ? 'pass' : 'fail',
+      text: L(`expected ${e.count} × Ø${+e.d > 0 ? e.d : 'any'}, measured ${holes.length} hole(s) Ø${ds.join('/') || '—'}`, `harapan ${e.count} × Ø${+e.d > 0 ? e.d : 'bebas'}, terukur ${holes.length} lubang Ø${ds.join('/') || '—'}`) });
+    if (+ex.px > 0 || +ex.py > 0) { const sx = span(match.map((hh) => hh.x)), sy = span(match.map((hh) => hh.y)),
+        okP = (!(+ex.px > 0) || Math.abs(sx - +ex.px) <= tolP) && (!(+ex.py > 0) || Math.abs(sy - +ex.py) <= tolP);
+      rows.push({ id: 'pattern:' + c.cid, kind: 'contract', label: L(`Pattern · ${c.name}`, `Pola · ${c.name}`), state: match.length ? (okP ? 'pass' : 'fail') : 'fail',
+        text: L(`expected ${ex.px || '—'} × ${ex.py || '—'} mm, measured ${f(sx, 2)} × ${f(sy, 2)} mm`, `harapan ${ex.px || '—'} × ${ex.py || '—'} mm, terukur ${f(sx, 2)} × ${f(sy, 2)} mm`) }); }
+  }
+  if (+ex.bolts > 0) { const bolts = a.comps.filter((c) => c.src === 'bolt'), sizeOk = !ex.M || bolts.every((b) => b.bolt && b.bolt.M === ex.M);
+    rows.push({ id: 'contract:bolts', kind: 'contract', label: L('Bolts (expected)', 'Baut (harapan)'), state: bolts.length === +ex.bolts && sizeOk ? 'pass' : 'fail',
+      text: L(`expected ${ex.bolts} × ${ex.M || 'any'}, placed ${bolts.length}${bolts.length ? ' × ' + [...new Set(bolts.map((b) => `${b.bolt.M}×${b.bolt.L}`))].join(', ') : ''}`, `harapan ${ex.bolts} × ${ex.M || 'bebas'}, terpasang ${bolts.length}${bolts.length ? ' × ' + [...new Set(bolts.map((b) => `${b.bolt.M}×${b.bolt.L}`))].join(', ') : ''}`) }); }
+  if (!rows.length) rows.push({ id: 'contract', kind: 'contract', label: L('Contract', 'Kontrak'), state: 'not_checked', text: L('expected values are empty', 'nilai harapan kosong') });
+  return rows.map((r) => ({ ...r, source: `${MEASURED_KERNEL} vs given (engineer)` }));
+}
+/* the overall verdict: pass only when there is a contract and every contract and sanity row passes */
+function assyOverall(rows) {
+  const contract = rows.filter((r) => r.kind === 'contract');
+  if (!contract.length || contract.every((r) => r.state === 'not_checked')) return { state: 'not_checked', text: L('no overall pass without expected values', 'tidak ada lulus keseluruhan tanpa nilai harapan') };
+  if (rows.some((r) => r.state === 'fail')) return { state: 'fail', text: L(`${rows.filter((r) => r.state === 'fail').length} row(s) fail`, `${rows.filter((r) => r.state === 'fail').length} baris gagal`) };
+  if (rows.some((r) => r.state === 'not_checked')) return { state: 'not_checked', text: L(`${rows.filter((r) => r.state === 'not_checked').length} row(s) not checked`, `${rows.filter((r) => r.state === 'not_checked').length} baris belum dicek`) };
+  return { state: 'pass', text: L('every expected value met, measured by the kernel', 'semua nilai harapan terpenuhi, diukur kernel') };
+}
+function assyAllChecks(a) {
+  const rows = [...assyManualChecks(a).map((r) => ({ ...r, kind: 'sanity', label: L(`Sanity · ${r.label}`, `Sanity · ${r.label}`) })), ...assyContractRows(a)];
+  return { rows, overall: assyOverall(rows) };
+}
+function assyExpectDialog() {
+  const a = state.assy2; if (!a) return;
+  const ex = JSON.parse(JSON.stringify(a.expect || { M: '', bolts: '', px: '', py: '', parts: {} }));
+  const parts = a.comps.filter((c) => c.src === 'part'), num = (o, k, lab, unit) => h('label', null, h('span', null, lab), h('span', { class: 'pnum' },
+    h('input', { type: 'number', step: 'any', value: o[k] == null ? '' : o[k], 'data-k': k, oninput: (e) => { o[k] = e.target.value === '' ? '' : +e.target.value; } }), unit ? h('em', null, unit) : null));
+  const close = () => { const d = $('#expectDlg'); if (d) d.remove(); };
+  const dlg = h('div', { class: 'libdlg', id: 'expectDlg', role: 'dialog', 'aria-modal': 'true', 'aria-label': L('Expected values', 'Nilai harapan') },
+    h('div', { class: 'lib-in tool-in' }, h('div', { class: 'lib-h' }, h('b', null, L('Expected values (engineer)', 'Nilai harapan (engineer)')), h('button', { class: 'x', 'aria-label': L('Close', 'Tutup'), onclick: close }, '✕')),
+      h('p', { class: 'hint' }, L('What the design must be. The kernel measures the built assembly and every row is judged against these numbers; nothing here is filled in for you.', 'Seperti apa desain ini seharusnya. Kernel mengukur assembly yang dibangun dan setiap baris dinilai terhadap angka ini; tidak ada yang diisikan otomatis.')),
+      h('div', { class: 'pform' }, h('label', null, h('span', null, L('Bolt size', 'Ukuran baut')), h('input', { type: 'text', value: ex.M || '', placeholder: 'M6', 'data-k': 'M', oninput: (e) => { ex.M = e.target.value.trim().toUpperCase(); } })),
+        num(ex, 'bolts', L('Bolt count', 'Jumlah baut')), num(ex, 'px', L('Hole pattern X', 'Pola lubang X'), 'mm'), num(ex, 'py', L('Hole pattern Y', 'Pola lubang Y'), 'mm'),
+        ...parts.flatMap((c) => { const o = ex.parts[c.cid] = ex.parts[c.cid] || { count: '', d: '' };
+          return [num(o, 'count', L(`${c.name}: hole count`, `${c.name}: jumlah lubang`)), num(o, 'd', L(`${c.name}: hole Ø`, `${c.name}: Ø lubang`), 'mm')]; })),
+      h('div', { class: 'pact' }, h('button', { class: 'chip primary', id: 'expectSave', onclick: () => { a.expect = ex; saveAssy(); close(); renderCad(); } }, L('Save', 'Simpan')),
+        h('button', { class: 'chip', onclick: () => { delete a.expect; saveAssy(); close(); renderCad(); } }, L('Clear', 'Hapus')))));
+  document.body.append(dlg);
+}
+/* v2 item 7: an A3-style drawing of one component, from the kernel's projections of its own part (not the placed copy) */
+async function compDrawingSVG(p) {
+  const R = await kernel(), shape = await shapeOfPart(p), views = {};
+  for (const v of ['front', 'bottom', 'right', 'iso']) {
+    const cam = v === 'iso' ? new R.ProjectionCamera([0, 0, 0], [1, -1, 1], [1, 1, 0]) : v;
+    const pr = R.drawProjection(shape, cam), bb = (d) => { try { const b = d.boundingBox; return { x: b.bounds[0][0], y: -b.bounds[1][1], w: b.width, h: b.height }; } catch (e) { return null; } };
+    const vis = pr.visible.toSVGPaths ? pr.visible.toSVGPaths() : [], hid = v === 'iso' || !pr.hidden.toSVGPaths ? [] : pr.hidden.toSVGPaths();
+    views[v] = { visible: vis.flat ? vis.flat() : vis, hidden: hid.flat ? hid.flat() : hid, box: bb(pr.visible) };
+  }
+  const circles = [], planes = [], oc = R.getOC();
+  for (const e of shape.edges) { if (e.geomType !== 'CIRCLE') continue; try { const a2 = new oc.BRepAdaptor_Curve(e.wrapped);
+    if (Math.abs(a2.LastParameter() - a2.FirstParameter()) > 2 * Math.PI - 1e-3) { const c = a2.Circle(), o = c.Location(), d = c.Axis().Direction(); circles.push({ c: [o.X(), o.Y(), o.Z()], r: c.Radius(), n: [d.X(), d.Y(), d.Z()] }); }
+    a2.delete(); } catch (e2) { /* the views still draw */ } }
+  const b0 = shape.boundingBox.bounds, geo = { bounds: [[...b0[0]], [...b0[1]]], vol: R.measureVolume(shape) };
+  const keep = s6ctx;
+  s6ctx = { arcs: [], segs: { front: s6VecAll(views.front.visible), top: s6VecAll(views.bottom.visible), left: s6VecAll(views.right.visible) }, oblique: s6Oblique(circles), section: null, make: null, mid: (b0[0][1] + b0[1][1]) / 2 };
+  try { return drawingSheet(p, { front: views.front, top: views.bottom, left: views.right, iso: views.iso }, circles, false, planes, geo).svg; }
+  finally { s6ctx = keep; }
 }
 /* 5: undo per feature. A snapshot of the feature list is kept after every rebuild; Undo steps back one change. */
 const partHist = new Map(); let partUndoing = false;
@@ -21487,7 +21618,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
   demos: { library: () => openLibrary(), starterCards: () => starterCards(), text: (t) => handleText(t) },
   /* manual path (20 Dec): the same actions as the buttons, for specs */
   manual: { newComp: () => newComponent(), finish: () => finishComponent(), undo: () => partUndo(), canUndo: () => partCanUndo(), placeOnFace: (cid) => { const c = state.assy2 && state.assy2.comps.find((x) => x.cid === cid); return c ? assyPlaceOnFace(c) : null; },
-    checks: () => (state.assy2 ? assyManualChecks(state.assy2) : null), mass: () => (state.assy2 ? assyMassSummary(state.assy2) : null), shop: () => assyShopFiles(), catSrc: (M) => CAT.src[M] || null, catDiff: (M) => CAT.diff[M] || null, part: () => state.part,
+    checks: () => (state.assy2 ? assyManualChecks(state.assy2) : null), all: () => (state.assy2 ? assyAllChecks(state.assy2) : null), setExpect: (ex) => { if (!state.assy2) return false; state.assy2.expect = ex; saveAssy(); renderCad(); return true; }, mass: () => (state.assy2 ? assyMassSummary(state.assy2) : null), shop: () => assyShopFiles(), catSrc: (M) => CAT.src[M] || null, catDiff: (M) => CAT.diff[M] || null, part: () => state.part,
     leavePart: () => leavePart(), openAssy: (id) => { if (state.part) { savePart(); state.part = null; } const x = loadAssys().find((q) => q.id === id); if (!x) return false; state.assy2 = JSON.parse(JSON.stringify(x)); assySel = null; return assyRebuild(true); } }, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo, exec: { state: () => execState, answer: (k, v) => execAnswer(k, v), brief: (t) => executorBrief(t), originOf, dimFmt, sanity: () => lastSanity.slice(), setSanity: (rows) => setSanityRows(rows), contract: (items, brief) => execContractSet(items, brief), briefMaterial: (t) => briefMaterial(t), applyBriefMaterial: (t) => applyBriefMaterial(t), judge: () => execState.judge, judgeNow: () => judgeAfterBuild(), measured: () => kernelMeasured(), variants: () => judgeVariantsSorted(), recipe: () => studioRecipe() },
   /* read-only: the design-flow bar, so a spec checks the stages the job really sent */
   proc: () => ({ kind: procState.kind, rule: procState.rule, open: procState.open,
