@@ -9143,6 +9143,19 @@ async function rebuildPart(fit) {
   if (!state.part) return;
   /* D4: deterministic pre-build sanity from the recipe + origins before the kernel is called. A conflict/fail blocks
    * the kernel; warnings pass through and stay visible in Checks and the contract panel. */
+  /* PR S brief-first: with a brief on record the interface guard runs before a manual build,
+   * so an unstated interface pattern is needs_input instead of an invented pattern passing. */
+  if (EXECUTOR_MODE && execState.briefText) {
+    const guard = executorBriefGuard(execState.briefText);
+    if (guard) {
+      const pname = state.part ? state.part.name : 'Part';
+      logAction('rebuild', 'fail', `${pname} · brief guard: ${guard.status} (kernel not run)`);
+      const dm = document.querySelector('#doneMark');
+      if (dm) dm.textContent = guard.status + ' · ' + pname;
+      execSet(guard.status, guard.text, guard.questions || []);
+      renderCad(); renderTree(); return;
+    }
+  }
   const preRows = sanityPreRows(execState.briefText || '');
   if (sanityHasBad(preRows)) {
     lastSanityPost = []; setSanityRows(preRows);
@@ -21120,7 +21133,20 @@ const sayLogText = (t) => {
 /* S2-1 / S2-4 / S2-3 (tahap 1): executor brief layer. A brief the executor can answer locally is handled here:
  * status, structured questions and answers are shown in #execPanel and written to the action log. An agent value
  * without a stated origin is assumed (the agent is not the user). No live call is made for these briefs. */
-const execState = { status: EXECUTOR_MODE ? 'idle' : null, text: EXECUTOR_MODE ? L('Executor ready.', 'Eksekutor siap.') : '', questions: [], answers: {}, briefText: '', sanity: [], contract: null, judge: null, variants: [] };
+const EXEC_BRIEF_KEY = 'idris-exec-brief';
+const execBriefStored = (() => { try { return String(localStorage.getItem(EXEC_BRIEF_KEY) || '').trim(); } catch (e) { return ''; } })();
+/* PR S brief-first: the executor panel asks for the brief before any manual build is judged;
+ * briefText persists (localStorage + the part) so the guard and sanity keep their context. */
+const execState = { status: EXECUTOR_MODE ? (execBriefStored ? 'idle' : 'needs_input') : null,
+  text: EXECUTOR_MODE ? (execBriefStored ? L('Executor ready.', 'Eksekutor siap.')
+    : L('needs_input: brief first.', 'needs_input: brief dulu.')) : '',
+  questions: [], answers: {}, briefText: execBriefStored, sanity: [], contract: null, judge: null, variants: [] };
+function setBriefText(t) {
+  execState.briefText = String(t || '').trim();
+  try { if (execState.briefText) localStorage.setItem(EXEC_BRIEF_KEY, execState.briefText); else localStorage.removeItem(EXEC_BRIEF_KEY); } catch (e) { /* in-memory only */ }
+  if (state.part) state.part.briefText = execState.briefText;
+  return execState.briefText;
+}
 /* D4 of 15 Dec 2026: one shared sanity judge. Studio loads kernel/sanity.mjs (the same module and sha256 as
  * cad_worker/sanity.mjs on the server); there is no hand-written regex judge of brief text here. Pre-build checks
  * receive the feature recipe and the origins as contract items; post-build checks receive the kernel's measured
@@ -21178,7 +21204,7 @@ function studioRecipe(p) {
       const cut = (q.op || 'add') === 'cut';
       steps.push({ id, type: cut ? 'cut' : 'push', satisfies: [id], p: cut ? { depth: Math.abs(+q.dist), from: 'top' } : { depth: +q.dist } });
     } else {
-      steps.push({ id, type: ft.type, satisfies: [id], p: { ...q } });
+      steps.push({ id, type: ft.type, satisfies: [id], p: { ...q, ...(ft.err ? { err: String(ft.err) } : {}) } });
     }
   }
   return { steps };
@@ -21319,7 +21345,7 @@ function execContractSet(input, brief) {
   }
   execState.contract = { brief_text: briefText, items: JSON.parse(JSON.stringify(items)) };
   if (ignored) execState.contract.ignored = ignored;
-  if (briefText) { execState.briefText = briefText; applyBriefMaterial(briefText); }
+  if (briefText) { setBriefText(briefText); applyBriefMaterial(briefText); }
   execState.judge = null; execState.variants = []; /* variant results are only comparable under one contract */
   logAction('contract', 'ok', L(`brief contract locked: ${items.length} items`, `kontrak brief terkunci: ${items.length} item`));
   renderExecPanel(); try { if (isCad()) renderCad(); } catch (e) { /* early render */ }
@@ -21454,7 +21480,7 @@ async function judgeAfterBuild() {
   const name = state.part.name || 'Part';
   if (!execState.contract) {
     const rows = [judgeNoContractRow()];
-    setJudgeResult({ name, state: 'not_checked', status: 'not_checked', rows, at: Date.now() });
+    setJudgeResult({ name, state: 'not_checked', status: 'not_checked', rows, at: Date.now(), assumed: studioContract().items.filter((it) => it.provenance === 'assumed').length });
     return execState.judge;
   }
   const seq = ++judgeSeq, recipe = studioRecipe();
@@ -21474,7 +21500,8 @@ async function judgeAfterBuild() {
     for (const r of sanity) if (!rows.some((x) => x && r && x.id === r.id && x.state === r.state)) rows = rows.concat([r]);
     if (!rows.length) rows = [judgeUnreachableRow('the judge answer carried no contract rows (status ' + String(data.status || res.status) + ')')];
     const status = String(data.status || result.verdict || 'unknown').toLowerCase();
-    const j = { name, state: judgeStateOf(rows, status), status, rows, recipe, measured, at: Date.now() };
+    const j = { name, state: judgeStateOf(rows, status), status, rows, recipe, measured, at: Date.now(),
+      assumed: studioContract().items.filter((it) => it.provenance === 'assumed').length }; /* buffer 97 */
     setJudgeResult(j);
     logAction('judge', j.state === 'pass' ? 'ok' : j.state === 'fail' ? 'fail' : 'warn',
       `${name} · /v1/judge ${status} · ${rows.filter((r) => r.state === 'fail' || r.state === 'conflict').length} failing row(s)`);
@@ -21483,7 +21510,7 @@ async function judgeAfterBuild() {
   } catch (e) {
     if (seq !== judgeSeq) return null;
     const rows = [judgeUnreachableRow(kernelErrText(e).slice(0, 140))];
-    setJudgeResult({ name, state: 'not_checked', status: 'not_checked', rows, recipe, at: Date.now() });
+    setJudgeResult({ name, state: 'not_checked', status: 'not_checked', rows, recipe, at: Date.now(), assumed: studioContract().items.filter((it) => it.provenance === 'assumed').length });
     logAction('judge', 'warn', name + ' · /v1/judge not_checked: ' + rows[0].reason);
     return execState.judge;
   } } catch (e) { return null; /* executor section not initialised yet */ }
@@ -21523,15 +21550,19 @@ function judgeBlock(idSuffix, onlyWithContract) {
         h('b', null, String(r.id || r.kind || 'row') + ' · ' + r.state),
         h('span', null, judgeRowText(r) + (r.origin ? ' · origin: ' + r.origin : '') + (r.repairable_by ? ' · repairable_by: ' + r.repairable_by : '')))))));
   if (vars.length > 1 || (vars.length === 1 && vars[0].state === 'fail')) {
+    const unranked = vars.every((v) => v.state === vars[0].state);
     box.append(h('div', { class: 'lphdrow', style: 'margin-top:6px' }, h('span', null, L('Variants by contract', 'Varian menurut kontrak')),
-      h('small', null, L('passing first', 'yang lulus di atas'))),
+      h('small', { 'data-variant-ranking': unranked ? 'none' : 'contract' }, unranked
+        ? L('not ranked: no variant passes or fails the contract, so there is no basis to call one most correct', 'tidak di-ranking: tidak ada varian yang lulus/gagal kontrak, jadi tidak ada dasar menyebut satu paling benar')
+        : L('passing first', 'yang lulus di atas'))),
       h('ul', { class: 'gen-checks judge-variants', id: 'judgeVariants' + (idSuffix || '') }, ...vars.map((v) => h('li',
         { 'data-judge-variant': v.name, 'data-state': v.state, class: v.state === 'fail' ? 'judge-bad' : '' },
         h('span', { class: 'cdot ' + (v.state === 'pass' ? 'ok' : v.state === 'fail' ? 'bad' : 'warn'), 'aria-hidden': 'true' }),
         h('div', null, h('b', null, v.name + ' · ' + v.state),
-          h('span', null, v.state === 'fail' ? L('violates the brief contract', 'melanggar kontrak brief')
+          h('span', null, (v.state === 'fail' ? L('violates the brief contract', 'melanggar kontrak brief')
             : v.state === 'pass' ? L('meets the brief contract', 'memenuhi kontrak brief')
-            : L('contract not checked', 'kontrak belum dinilai')))))));
+            : L('contract not checked', 'kontrak belum dinilai'))
+            + (typeof v.assumed === 'number' ? ' · ' + v.assumed + ' ' + L('assumed size(s)', 'ukuran assumed') : '')))))));
   }
   return box;
 }
@@ -21539,7 +21570,7 @@ function renderExecPanel() {
   if (!EXECUTOR_MODE) return;
   let el = document.querySelector('#execPanel');
   if (!el) { el = document.createElement('div'); el.id = 'execPanel'; el.setAttribute('data-panel', 'executor-status');
-    el.style.cssText = 'position:fixed;right:12px;bottom:52px;z-index:60;max-width:420px;background:var(--glass,#fff);border:1px solid var(--line,#ccd);border-radius:10px;padding:8px 12px;font-size:12px;box-shadow:0 6px 18px rgba(0,0,0,.12)';
+    el.style.cssText = 'position:fixed;right:12px;bottom:52px;z-index:60;max-width:420px;max-height:42vh;overflow:auto;background:var(--glass,#fff);border:1px solid var(--line,#ccd);border-radius:10px;padding:8px 12px;font-size:12px;box-shadow:0 6px 18px rgba(0,0,0,.12)';
     document.body.append(el); }
   el.setAttribute('data-status', execState.status || 'idle');
   el.innerHTML = '';
@@ -21552,9 +21583,20 @@ function renderExecPanel() {
         h('button', { class: 'chip primary', 'data-idris-action': 'answer', onclick: () => execAnswer(q.k, inp.value) }, L('Answer', 'Jawab')))));
   });
   Object.keys(execState.answers || {}).forEach((k) => el.append(h('div', { 'data-answer': k }, k + ' = ' + execState.answers[k].value + ' · ' + execState.answers[k].origin.kind + ' (' + execState.answers[k].origin.source + ')')));
+  /* PR S brief-first: the panel asks for the brief; it persists and is read before manual builds. */
+  const briefTa = h('textarea', { 'data-exec-brief': 'text', rows: 1, style: 'width:100%;margin-top:6px;font-size:11px',
+    placeholder: L('Brief first: what part, which interface pattern, pocket, bearing…', 'Brief dulu: part apa, pola interface apa, pocket, bearing…'),
+    'aria-label': L('Brief', 'Brief') });
+  briefTa.value = execState.briefText || '';
+  el.append(h('div', { style: 'margin-top:6px', 'data-brief-first': execState.briefText ? 'set' : 'missing' },
+    h('div', { style: 'display:flex;gap:6px;align-items:start' }, briefTa,
+    h('button', { class: 'chip', 'data-idris-action': 'brief', onclick: () => {
+      const r = executorBrief(briefTa.value);
+      if (!r && execState.briefText) execSet('idle', L('Brief recorded; it is read before every manual build.', 'Brief tercatat; dibaca sebelum setiap build manual.'), []);
+    } }, L('Record brief', 'Catat brief')))));
   const sb = sanityBlock(execState.sanity || []); if (sb) el.append(sb);
   const jb = judgeBlock('Exec'); if (jb) el.append(jb);
-  const ta = h('textarea', { 'data-exec-contract': 'items', rows: 3, style: 'width:100%;margin-top:6px;font-size:11px',
+  const ta = h('textarea', { 'data-exec-contract': 'items', rows: 1, style: 'width:100%;margin-top:6px;font-size:11px',
     placeholder: L('Brief contract items JSON (the /v1/judge item shape)', 'JSON item kontrak brief (bentuk item /v1/judge)'),
     'aria-label': L('Brief contract items JSON', 'JSON item kontrak brief') });
   el.append(h('div', { style: 'margin-top:6px' }, ta,
@@ -21575,9 +21617,27 @@ function execAnswer(k, value) {
   renderExecPanel();
 }
 function execDefaultWhy() { return L('not in the brief; the executor filled it as an assumption', 'tidak ada di brief; eksekutor mengisinya sebagai asumsi'); }
+/* PR S: the interface guard, shared by the chat door and the manual-build door. An interface
+ * pattern the brief does not state is a general needs_input; no pattern is invented. */
+function executorBriefGuard(t) {
+  if (/\b(gear|gigi)\b/i.test(t) && !/gearbox/i.test(t) && !/gear_ratio|rasio/i.test(t)) {
+    return { status: 'needs_feature', questions: [], text: L('needs_feature: the gear action is not in the executor for a free-text brief yet (use Gear: module, teeth, face width, bore); no empty design was made and no pass is claimed.', 'needs_feature: aksi gear belum ada di eksekutor untuk brief bebas (pakai Gear: modul, gigi, lebar muka, bore); tidak ada desain kosong dan tidak ada klaim lulus.') };
+  }
+  if (/dudukan\s+motor|motor\s+mount|mount(ing)?\s+motor/i.test(t)) {
+    const hasPattern = /(pola baut|bolt pattern|pcd|nema\s*(17|23|34)|\bm\d+(?:\.\d+)?\b|\d+\s*[x×]\s*m\d)/i.test(t);
+    const answered = !!(execState.answers && execState.answers.bolt_pattern && execState.answers.bolt_pattern.value);
+    if (!hasPattern && !answered) {
+      return { status: 'needs_input', text: L('needs_input: the motor bolt pattern is missing.', 'needs_input: pola baut motor belum disebut.'), questions: [{
+        k: 'bolt_pattern', question: L('What bolt pattern or motor type does the mount use?', 'Pola baut atau tipe motor apa yang dipakai dudukan ini?'),
+        options: ['NEMA 17', 'NEMA 23', 'Sebutkan pola baut (mis. 4x M5, PCD 47.14)'],
+        why: L('The bolt pattern decides whether the part fits the motor. It is not invented and labelled given.', 'Pola baut menentukan kecocokan dengan motor. Tidak dikarang dan tidak dilabeli given.') }] };
+    }
+  }
+  return null;
+}
 function executorBrief(text) {
   const t = String(text || '').trim(); if (!t) return null;
-  execState.briefText = t;
+  setBriefText(t);
   applyBriefMaterial(t);   /* PR M: the brief's material binds before any build/check reads a default */
   /* D4: pre-build sanity through the shared module with the current recipe + origins; the brief is only context
      for bearing/pocket, as on the server. No hand-written regex judge and no network/LLM call here. */
@@ -21592,22 +21652,9 @@ function executorBrief(text) {
     return Promise.resolve();
   }
   if (allRows.length) setSanityRows(allRows);
-  /* B3: guards only. Gear -> needs_feature; motor mount without a bolt pattern -> needs_input;
-   * motor mount with a pattern falls through to the normal chat path. Never build a part from brief keywords. */
-  if (/\b(gear|gigi)\b/i.test(t) && !/gearbox/i.test(t) && !/gear_ratio|rasio/i.test(t)) {
-    execSet('needs_feature', L('needs_feature: the gear action is not in the executor for a free-text brief yet (use Gear: module, teeth, face width, bore); no empty design was made and no pass is claimed.', 'needs_feature: aksi gear belum ada di eksekutor untuk brief bebas (pakai Gear: modul, gigi, lebar muka, bore); tidak ada desain kosong dan tidak ada klaim lulus.'));
-    return Promise.resolve();
-  }
-  if (/dudukan\s+motor|motor\s+mount|mount(ing)?\s+motor/i.test(t)) {
-    const hasPattern = /(pola baut|bolt pattern|pcd|nema\s*(17|23|34)|\bm\d+(?:\.\d+)?\b|\d+\s*[x×]\s*m\d)/i.test(t);
-    if (!hasPattern) {
-      execSet('needs_input', L('needs_input: the motor bolt pattern is missing.', 'needs_input: pola baut motor belum disebut.'), [{
-        k: 'bolt_pattern', question: L('What bolt pattern or motor type does the mount use?', 'Pola baut atau tipe motor apa yang dipakai dudukan ini?'),
-        options: ['NEMA 17', 'NEMA 23', 'Sebutkan pola baut (mis. 4x M5, PCD 47.14)'],
-        why: L('The bolt pattern decides whether the part fits the motor. It is not invented and labelled given.', 'Pola baut menentukan kecocokan dengan motor. Tidak dikarang dan tidak dilabeli given.') }]);
-      return Promise.resolve();
-    }
-  }
+  /* B3/PR S: guards only, through the shared interface guard. */
+  const guard = executorBriefGuard(t);
+  if (guard) { execSet(guard.status, guard.text, guard.questions || []); return Promise.resolve(); }
   return null;
 }
 { const ca = chatAI; chatAI = async function (text) { if (EXECUTOR_MODE) { const r = executorBrief(text); if (r) return r; } return ca.apply(this, arguments); }; }
