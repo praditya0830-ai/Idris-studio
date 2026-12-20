@@ -9,6 +9,9 @@
 <script src="account.js" defer></script>
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<!-- Sentry (errors only, scrubbed; see sentry-lite.js). Paste the idris-studio DSN here; empty = off. -->
+<meta name="idris-sentry-dsn" content="">
+<script src="sentry-lite.js"></script>
 <title>IDRIS Design Studio</title>
 <meta name="description" content="AI-native engineering design studio: describe a requirement, get physics-checked design variants.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -3329,6 +3332,7 @@ async function selectVariant(i) {
     setAdvice(null); askEnvBasis(v, state.envCheck);
   } catch (e) {
     /* S14 D: a 503/502/empty /chat answer must never surface as a raw TypeError ("… reading 'length'"). */
+    if (window.idrisReport && !(e && e.status)) window.idrisReport(e, 'selectVariant');   /* Sentry: a code fault, not an HTTP answer */
     const raw = String((e && e.message) || e);
     const msg = /Cannot read propert/.test(raw) ? L('IDRIS AI is not available right now (HTTP 503). The variant is open; its numbers come from the solver.',
       'IDRIS AI tidak tersedia sekarang (HTTP 503). Variannya tetap terbuka; angkanya dari solver.') : raw;
@@ -12561,7 +12565,7 @@ async function assyRebuild(fit) {
     a.lastRebuild = { s: +((performance.now() - t0) / 1000).toFixed(2), comps: a.comps.length, unique };
     if (parts.length) { const cam = fit ? null : [viewer.yaw, viewer.pitch, viewer.dist, viewer.target]; viewer.setParts(parts); if (cam) { [viewer.yaw, viewer.pitch, viewer.dist, viewer.target] = cam; viewer.dirty = true; } $('#vempty').classList.add('hide'); }
     else { viewer.clear(); $('#vempty').classList.remove('hide'); }
-  } catch (e) { say(para(L(`The CAD kernel could not build the assembly: ${e.message}`, `Kernel CAD tidak bisa membangun assembly: ${e.message}`), 'm')); }
+  } catch (e) { if (window.idrisReport) window.idrisReport(e, 'assyRebuild'); say(para(L(`The CAD kernel could not build the assembly: ${e.message}`, `Kernel CAD tidak bisa membangun assembly: ${e.message}`), 'm')); }
   finally { assyBuildCaption(0, 0, {}, true); assyBusy = false; logRebuild(a.name, a.comps.length, _t0); saveAssy(); renderCad(); renderTree(); }
   /* manual path (20 Dec): a linked part changed since the bolts were placed, so the stack, the hole alignment and the
      bolt lengths are worked out again; the old bolts are not left where the old part was */
