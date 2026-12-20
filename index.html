@@ -7063,6 +7063,12 @@ function matShortName(name) {
   if (short[k]) return short[k];
   return String(name == null ? '' : name).split(' (')[0].trim() || k;
 }
+/* Uji final 20 Dec (brief 10/28): a part that was not built has no volume; its mass is not_checked for that reason,
+   never "material … tidak ada di katalog" when the catalog row and its density are there. */
+function massNotCheckedReason(ms, what) {
+  if (ms && ms.rho != null) return L('the part is not built yet (no measured volume)', 'belum dicek — part belum dibangun (volume belum terukur)');
+  return (ms && ms.notChecked) || matNotCheckedReason(what);
+}
 function matNotCheckedReason(what) {
   const w = String(what == null ? '' : what).trim() || L('material', 'material');
   return `belum dicek — material ${w} tidak ada di katalog; densitas bersumber tidak tersedia`;
@@ -11177,7 +11183,7 @@ function renderPartCad() {
       return h('li', { 'data-mass-check': mg != null ? 'ok' : 'not_checked', title: ms.source || ms.notChecked || '' },
         h('span', { class: 'cdot ' + (mg != null ? 'ok' : 'warn'), 'aria-hidden': 'true' }), h('b', null, L('Mass', 'Massa')),
         h('span', null, mg != null ? `${f(mg, 1)} g · ${ms.display} · ${f(ms.rho / 1000, 3)} g/cm³`
-          : `not_checked · ${ms.notChecked || matNotCheckedReason(ms.what || ms.display || p.material)}`)); })(),
+          : `not_checked · ${massNotCheckedReason(ms, ms.what || ms.display || p.material)}`)); })(),
     (() => {
       /* a strength result keeps its provenance (when, where, which loads) and is never shown as a pass once the
          part or the load case has changed under it */
@@ -11282,7 +11288,7 @@ function renderPartCad() {
         [L('Size X × Y × Z', 'Ukuran X × Y × Z'), I.size.map((x) => dimFmt(x)).join(' × ') + ' mm'],
         [L('Density', 'Densitas'), rhoKg != null ? `${f(rhoKg / 1000, 3)} g/cm³ · ${I.rho === 7.85 ? L('steel (structural members)', 'baja (structural member)') : mat[0]}` : 'not_checked'],
         [L('Material origin', 'Asal material'), ms.provLabel || matProvLabel(state.part)],
-        [L('Mass', 'Massa'), mg != null ? `${f(mg, 1)} g` : `not_checked · ${ms.notChecked || matNotCheckedReason(ms.what || mat[0])}`]]),
+        [L('Mass', 'Massa'), mg != null ? `${f(mg, 1)} g` : `not_checked · ${massNotCheckedReason(ms, ms.what || mat[0])}`]]),
         I.weld ? h('p', { class: 'hint' }, weldMassNote(I.weld)) : document.createTextNode(''),
         h('div', { class: 'pform' }, h('label', null, h('span', null, L('Material (drives the density)', 'Material (menentukan densitas)')),
           h('select', { onchange: (e) => { setPartMaterial(state.part, e.target.value); rebuildPart(); }, 'aria-label': L('Material', 'Material') }, [{ value: '', label: pmatKey(state.part.material) ? null : pmatName(state.part.material) }, ...pmatOptions().map(([k, label]) => ({ value: k, label }))].map((o) => o.label == null ? null : h('option', { value: o.value, selected: o.value === state.part.material }, o.label))))),
@@ -12104,7 +12110,7 @@ function renderGenCad() {
     r ? (() => { const ms = matStatus(p), mg = genMass(p, r);
       return h('span', null, mg != null
         ? L(`Mass ${f(mg, 1)} g${g.process === 'fdm' ? ' at 100 % infill (a normal print weighs less)' : ''} — kernel volume × ${f(ms.rho / 1000, 3)} g/cm³`, `Massa ${f(mg, 1)} g${g.process === 'fdm' ? ' pada infill 100 % (cetakan biasa lebih ringan)' : ''} — volume kernel × ${f(ms.rho / 1000, 3)} g/cm³`)
-        : `Mass not checked: ${ms.notChecked || matNotCheckedReason(ms.what || p.material)}`); })() : null));
+        : `Mass not checked: ${massNotCheckedReason(ms, ms.what || p.material)}`); })() : null));
   lf.append(h('div', { class: 'pdoc' }, h('button', { class: 'linkbtn', onclick: () => renamePart() }, L('Rename part', 'Ganti nama part')), ' · ', h('button', { class: 'linkbtn', onclick: () => leavePart() }, L('Close part', 'Tutup part'))));
   /* right: parameters, checks, export */
   const pr = propsEl(); pr.innerHTML = '';
@@ -21160,12 +21166,22 @@ let lastSanityPost = [];
 function studioRecipe(p) {
   const src = p || state.part, steps = [];
   const feats = (src && Array.isArray(src.features)) ? src.features : [];
+  let top = null;          /* the highest face of the solid added so far (Z), for a cut shape's depth from the top */
   for (const ft of feats) {
     if (!ft || ft.off) continue;
     const q = ft.p || {}, id = String(ft.id || (ft.type + '_' + steps.length));
     const at = [+q.x || 0, +q.y || 0];
-    if (ft.type === 'shape') {
+    if (ft.type === 'shape' && q.op === 'cut' && ['box', 'cyl'].includes(q.kind || 'box') && top != null) {
+      /* Uji final 20 Dec (brief 28): a Box or Cylinder with op Cut is a pocket, not material added; the recipe said
+         `push`, so the judge saw no pocket and a 10 mm deep pocket in a 10 mm plate was never called through. */
+      const kind = q.kind || 'box', z0 = +q.z || 0, depth = Math.min(+q.H, top - z0);
+      steps.push(kind === 'box'
+        ? { id: id + ':s', type: 'sketch', satisfies: [id], p: { shape: 'rect', w: +q.L, h: +q.W, at: [at[0] - (+q.L) / 2, at[1] - (+q.W) / 2] } }
+        : { id: id + ':s', type: 'sketch', satisfies: [id], p: { shape: 'circle', d: +q.D, at } });
+      steps.push({ id: id + ':c', type: 'cut', satisfies: [id], p: { depth, from: 'top', ...(q.r != null ? { r: +q.r } : {}) } });
+    } else if (ft.type === 'shape') {
       const kind = q.kind || 'box';
+      if (q.op !== 'cut' && isFinite(+q.H)) top = Math.max(top == null ? -Infinity : top, (+q.z || 0) + +q.H);
       if (kind === 'box') {
         /* Studio centres a box on (x, y); the shared recipe reader takes `at` as the lower-left corner. */
         steps.push({ id: id + ':s', type: 'sketch', satisfies: [id], p: { shape: 'rect', w: +q.L, h: +q.W, at: [at[0] - (+q.L) / 2, at[1] - (+q.W) / 2] } });
