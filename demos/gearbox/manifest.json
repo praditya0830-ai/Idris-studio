@@ -1,0 +1,45 @@
+{
+ "made": "2026-12-19",
+ "solver_sha": "9eb7ca4",
+ "demos": [
+  {
+   "id": "vtol-actuator",
+   "title": "VTOL actuator",
+   "sentence": "gearbox 15 kW, 6000 rpm input, ratio 8:1, envelope 200 x 200 x 150 mm",
+   "body": {
+    "power_kw": 15,
+    "input_rpm": 6000,
+    "gear_ratio": 8,
+    "envelope_width": 200,
+    "envelope_height": 200,
+    "envelope_depth": 150
+   },
+   "variants": 2,
+   "parts_per_variant": [
+    23,
+    23
+   ]
+  },
+  {
+   "id": "demo-reducer",
+   "title": "Demo reducer",
+   "sentence": "reducer 15 hp, rasio 8, muat 20x20x15 cm",
+   "body": {
+    "power_kw": 11.186,
+    "gear_ratio": 8,
+    "envelope_width": 200,
+    "envelope_height": 200,
+    "envelope_depth": 150
+   },
+   "variants": 5,
+   "parts_per_variant": [
+    23,
+    23,
+    23,
+    23,
+    23
+   ]
+  }
+ ],
+ "solver_version": "0.44.0"
+}
