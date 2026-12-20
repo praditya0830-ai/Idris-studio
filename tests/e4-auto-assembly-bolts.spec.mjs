@@ -30,6 +30,9 @@ async function open() {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.setDefaultTimeout(30000);
   const errors = []; page.on('pageerror', (e) => errors.push(e.message)); page.__errors = errors;
+  /* manual path (20 Dec): "catalog down" also takes away the Studio copy of the solver catalog
+     (kernel/fastener-catalog.json), so case 6 keeps testing the no-catalog-at-all path */
+  if (catalogDown) await page.route('**/kernel/fastener-catalog.json', (route) => route.fulfill({ status: 404, body: 'gone' }));
   await page.route('**/catalog/**', async (route) => {
     const url = route.request().url();
     if (url.includes('/catalog/hole')) { calls.hole++;
