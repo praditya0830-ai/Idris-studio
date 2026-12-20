@@ -18,7 +18,7 @@ function helpers() {
   const PMAT = { aluminium: ['Aluminium 6061-T6', 2.7], steel: ['Structural steel S235', 7.85],
     stainless: ['Stainless 304 (annealed)', 8.0], titanium: ['Titanium Ti-6Al-4V', 4.43],
     brass: ['Brass CW614N', 8.47], pla: ['PLA (FDM, 100 % infill)', 1.24], abs: ['ABS (FDM, 100 % infill)', 1.05],
-    nylon: ['Nylon PA12 (SLS/FDM)', 1.01] };
+    nylon: ['Nylon PA12 (SLS/FDM)', 1.01], en_aw_6082_t6: ['EN AW-6082 T6 (AlMgSi1 F31)', 2.71], c45: ['C45 (1.0503)', 7.85], '42crmo4': ['42CrMo4 (1.7225, AISI 4140) +QT assumed', 7.85], bronze_cusn8: ['Bronze CuSn8 (CW453K) R450 assumed', 8.79] };
   const PMAT_SRC = { aluminium: 'ASM Handbook Vol. 2: 6061-T6', steel: 'EN 10025-2 S235JR' };
   const L = (en) => en;
   return new Function('L', 'PMAT', 'PMAT_SRC', `${src}; return { pmatKey, pmatName, pmatRho, pmatSrc, pmatOptions };`)(L, PMAT, PMAT_SRC);
@@ -45,7 +45,7 @@ test('the six grades Arya named are in the alias table with a source', () => {
     'S235JRG1', 'S355J0']) {
     assert.match(html, new RegExp(`'${name.replace(/[-]/g, '\\-')}'`), name);
   }
-  assert.match(html, /EN 10083-3/, '42CrMo4 names its standard');
+  assert.match(html, /EN ISO 683-2/, '42CrMo4 names its standard');
   assert.match(html, /EN 573-3/, 'AlMgSi1 F31 names its standard');
   assert.match(html, /EN 10025-2/, 'the S grades name their standard');
 });
