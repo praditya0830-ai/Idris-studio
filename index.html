@@ -17381,7 +17381,10 @@ async function asmAssemble() {
   catch (e) { a.built = { error: e.message }; }
   a.assembling = false; renderAsm();
 }
-async function asmRedesign(pt) {
+/* Bug sweep 20 Dec (Tim solver): renamed from asmRedesign. The review gate's `function asmRedesign(a, pt)` further down
+   has the same name in the same scope and won, so "Design again" / "Redesign" in the parts list and the review card
+   called it with (pt) only and crashed on pt = undefined. */
+async function asmRedesignPart(pt) {
   const a = asmJob, ifs = ((a.plan && a.plan.interfaces) || []).filter((x) => (x.between || []).includes(pt.id));
   pt.status = 'designing'; pt.error = null; renderAsm();
   const msg = `${a.request}\nDesign only this part of the assembly: ${pt.name}.` + (ifs.length ? `\nInterface sizes fixed by the assembly plan (do not change them): ${JSON.stringify(ifs.map((x) => ({ with: x.between, kind: x.kind, params: x.params })))}` : '');
@@ -17678,7 +17681,7 @@ function renderAsm() {
     if (a.status !== 'awaiting_review') box.append(h('ul', { class: 'asm-parts' }, parts.map((pt) => h('li', null, h('span', { class: 'cdot ' + (pt.status === 'done' || pt.status === 'standard' ? 'ok' : pt.status === 'failed' ? 'bad' : pt.status === 'designing' ? 'run' : 'muted'), 'aria-hidden': 'true' }),
       h('div', null, h('b', null, `${pt.name}${pt.qty > 1 ? ' ×' + pt.qty : ''}`), h('span', null, ` ${pt.status}${pt.fidelity ? ' · ' + pt.fidelity : ''}`), pt.error ? h('small', null, ' · ' + pt.error) : null),
       pt.cad && pt.cad.code ? h('button', { class: 'chip', onclick: () => asmOpenPart(pt) }, L('View', 'Lihat')) : null,
-      a.status !== 'running' && pt.status !== 'standard' ? h('button', { class: 'chip', onclick: () => asmRedesign(pt) }, L('Design again', 'Desain ulang')) : null))));
+      a.status !== 'running' && pt.status !== 'standard' ? h('button', { class: 'chip', onclick: () => asmRedesignPart(pt) }, L('Design again', 'Desain ulang')) : null))));
     if (a.status !== 'running' && a.status !== 'paused' && a.status !== 'awaiting_review'
         && a.status !== 'awaiting_part_choice') box.append(h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', disabled: a.assembling, onclick: asmAssemble }, a.assembling ? L('Assembling…', 'Merakit…') : L('Assemble', 'Rakit'))));
     if (a.built) { const b = a.built;
@@ -17721,7 +17724,7 @@ function asmReviewCard(blocked) {
     h('b', null, L(`Review ${blocked.length} part(s) before assembling`, `Tinjau ${blocked.length} part sebelum merakit`)),
     h('ul', { class: 'asm-review-list' }, blocked.map((pt) => h('li', { 'data-part': String(pt.id || pt.name) },
       h('div', null, h('b', null, String(pt.name || pt.id)), h('span', null, ' · ' + asmReviewReason(pt))),
-      h('button', { class: 'chip', onclick: () => asmRedesign(pt) }, L('Redesign', 'Desain ulang'))))),
+      h('button', { class: 'chip', onclick: () => asmRedesignPart(pt) }, L('Redesign', 'Desain ulang'))))),
     h('p', { class: 'hint' }, L('Assemble is blocked until every part here is designed again: an assembly with a part missing is not an assembly.',
       'Rakit diblokir sampai semua part di sini didesain ulang: rakitan yang kehilangan satu part bukan rakitan.')));
 }
