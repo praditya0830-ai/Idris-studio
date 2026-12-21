@@ -5,6 +5,7 @@
  * Brief 29: housing bore 47 for bearing 6209 = bearing_bore conflict 47 vs 85 (catalog D).
  * Brief 34: enclosure 60x40x30 wall 20 = wall_positive conflict (inner_y = 40 - 2x20 = 0);
  * a failed shell never becomes a solid pass. Control: wall 2 builds and passes.
+ * Holdout H8: open box 100x40x50 with 20 mm wall, built solid with no wall step = the same conflict (brief read).
  * No live Claude, no live solver: /v1/judge is routed to a local refusal. */
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:3000/index.html';
 const URLX = BASE + (BASE.includes('?') ? '&' : '?') + 'mode=executor';
@@ -119,6 +120,18 @@ check('34: wall_positive conflict, inner_y = 40 - 2x20 = 0 named, no solid pass'
   ok(wall && wall.state === 'conflict' && wall.measured === 0 && /inner_y = 40 - 2x20 = 0/.test(wall.reason || '')
     && !s.info && /wall_positive/.test(s.panel), JSON.stringify(s.sanity)));
 await shot(page, 'brief-34.png');
+await page.close();
+
+/* ---- holdout H8 (21 Dec): wall read from the brief when the recipe has no wall step ---- */
+page = await open();
+await enterBrief(page, 'open box 100 x 40 x 50 with 20 mm wall');
+await build(page, 'Open box H8', [box(100, 40, 50)]);
+s = await snap(page);
+const wallH8 = s.sanity.find((r) => r.id === 'sanity:wall_positive');
+check('H8: solid box, brief wall 20 = wall_positive conflict inner_y = 40 - 2x20 = 0, kernel not run', () =>
+  ok(wallH8 && wallH8.state === 'conflict' && wallH8.measured === 0 && /inner_y = 40 - 2x20 = 0/.test(wallH8.reason || '')
+    && !s.info && /wall_positive/.test(s.panel), JSON.stringify(s.sanity)));
+await shot(page, 'holdout-h8.png');
 await page.close();
 
 /* ---- control: wall 2 enclosure builds, cavity passes ---- */
