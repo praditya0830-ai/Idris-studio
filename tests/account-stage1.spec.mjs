@@ -187,7 +187,6 @@ const browser = await chromium.launch({ args: ['--no-sandbox', '--disable-gpu', 
     });
     await page.click('#accountBtn');
     await page.waitForFunction(() => window.IDRIS_ACCOUNT.state().authenticated);
-    await page.click('#accountRefreshBtn');
     await page.waitForSelector('[data-open-design="dsg_open_1"]');
     const gets = await page.evaluate(() => window.__accountCalls.filter((c) => c.path === '/v1/account/designs' && c.method === 'GET'));
     ok(gets.length >= 1 && gets.every((c) => c.authorization === 'Bearer test-token'), 'list did not carry the Bearer token: ' + JSON.stringify(gets));
@@ -197,10 +196,12 @@ const browser = await chromium.launch({ args: ['--no-sandbox', '--disable-gpu', 
       partName: window.__idris.state.part.name,
       features: window.__idris.state.part.features,
       panelHidden: document.getElementById('accountPanel').hidden,
+      expanded: document.getElementById('accountBtn').getAttribute('aria-expanded'),
     }));
     ok(res.partName === 'SavedBracket', 'unexpected opened part name: ' + res.partName);
     ok(Array.isArray(res.features) && res.features.length === 0, 'expected empty features array: ' + JSON.stringify(res.features));
     ok(res.panelHidden === true && !(await page.locator('#accountPanel').isVisible()), 'account panel stayed open after Open');
+    ok(res.expanded === 'false', 'expected aria-expanded="false" after Open, got: ' + res.expanded);
     ok(external.length === 0, 'external request(s) were attempted: ' + external.join(' | '));
     ok(errors.length === 0, 'page errors: ' + errors.join(' | '));
   });

@@ -234,7 +234,6 @@
     const tok = await freshToken();
     if (!tok) { throw new Error('Clerk returned no session token'); }
     await fetchAccount();
-    state.listener = state.listener;
     paintUi();
     return state.account;
   }
@@ -252,6 +251,9 @@
       const panel = document.getElementById('accountPanel');
       if (panel) panel.hidden = false;
       paintUi();
+      if (state.account) {
+        try { await listDesigns(); } catch (e) { showError(e); }
+      }
       return state.account;
     } finally { state.busy = false; paintUi(); }
   }
@@ -311,8 +313,8 @@
     } finally { state.busy = false; paintUi(); }
   }
 
-  /* Opens a saved design in the editor. Needs the design's part in its payload; if the list does not carry it,
-   * the single-design route is asked. Neither route is verified against the live server yet. */
+  /* Opens a saved design in the editor. Both /v1/account/designs and /v1/account/designs/{id} return payload in
+   * Idris-ai (account_ext.py + accounts.py), pending live check once Clerk and DATABASE_URL are enabled. */
   async function openDesign(id) {
     const hit = state.designs.find((d) => String(d.id) === String(id));
     let part = hit && hit.payload && hit.payload.part;
@@ -326,6 +328,8 @@
     if (!api2(part)) throw new Error('This saved design has no part to open.');
     const panel = document.getElementById('accountPanel');
     if (panel) panel.hidden = true;
+    const btn = document.getElementById('accountBtn');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
     return true;
   }
 
