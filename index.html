@@ -21979,7 +21979,7 @@ loadSanity().then(() => {
       + '<button class="chip" id="wlClose" title="Close">×</button></div>'
       + '<div class="wlmeta" id="wlMeta"></div><div class="wlbody" id="wlBody"></div>'
       + '<div class="wlfoot"><button class="chip" id="wlRun">Run the work loop</button>'
-      + '<button class="chip hide" id="wlMore">Continue working</button></div>';
+      + '<button class="chip hide" id="wlMore" style="display:none">Continue working</button></div>';
     document.body.append(el);
     const chip = document.createElement('button');
     chip.id = 'wlChip'; chip.className = 'chip wlchip'; chip.textContent = 'Work loop';
@@ -22134,7 +22134,7 @@ loadSanity().then(() => {
   /* Manual test 21 Dec 2026: no rule hid .hide here, so the Work loop panel sat open over the feature tree, Checks
    * and the Add & build button of a long form from the first step of every hand-built part (it blocked the click). */
   st.textContent = `.wlchip{position:fixed;left:14px;bottom:14px;z-index:60}
- .wlpanel.hide,.wlpanel .chip.hide{display:none}
+ .wlpanel.hide{display:none}
  .wlpanel{position:fixed;left:14px;bottom:52px;width:min(460px,94vw);max-height:64vh;overflow:auto;z-index:61;
    background:#15171b;color:#e8e9ec;border:1px solid #333842;border-radius:10px;box-shadow:0 10px 30px #0008;font-size:12px}
  .wlhead{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid #2a2e36;position:sticky;top:0;background:#15171b}
