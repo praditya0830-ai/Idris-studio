@@ -5982,6 +5982,10 @@ function paletteItems() {
   out.push(it(L('Workspace', 'Ruang kerja'), L('Engineer (current) · Designer (planned)', 'Engineer (aktif) · Designer (rencana)'), () => toggleWorkspaceMenu(), true, 'workspace ruang kerja engineer designer'));
   out.push(it('Library', L('example parts and gearbox demos', 'contoh part dan demo gearbox'), () => openLibrary(), true, 'library pustaka contoh example demo gearbox sample'));
   out.push(it(L('New design', 'Desain baru'), L('empty design in a new tab; the current one stays saved', 'desain kosong di tab baru; yang sekarang tetap tersimpan'), () => newDesign(), !state.busy, 'new design baru file blank kosong'));
+  /* Manual test 21 Dec 2026: "material" found nothing here; the list sits at the bottom of the Tree panel. */
+  out.push(it(L('Material', 'Material'), state.part ? L(`part material: ${pmatName(state.part.material) || 'none'} · drives the density and the checks`, `material part: ${pmatName(state.part.material) || 'tidak ada'} · menentukan densitas dan cek`) : L('open a part first', 'buka part dulu'),
+    () => { if (typeof setLpTab === 'function') setLpTab('tree'); setTimeout(() => { const sel = document.querySelector('.cmat select'); if (sel) { sel.scrollIntoView({ block: 'center' }); sel.focus(); } }, 80); },
+    !!state.part, 'material bahan density densitas steel baja aluminium abs pla nylon c45 cast iron besi cor'));
   out.push(it(L('Appearance', 'Tampilan'), L('theme, accent, viewport, model colour', 'tema, aksen, viewport, warna model'), () => toggleAppearance(true), true, 'theme dark light accent colour color warna tema appearance'));
   out.push(it(L('Classic layout', 'Tata letak Classic'), L('ribbon and results panel', 'ribbon dan panel hasil'), () => setLayout('classic'), true, 'classic ribbon layout'));
   if (viewer.parts && viewer.parts.some((q) => !q.visible)) out.push(it(L('Show all parts', 'Tampilkan semua part'), '', () => { viewer.parts.forEach((q, k) => viewer.setVisible(k, true)); renderCad(); }, true, 'show all hidden unhide'));
@@ -7024,7 +7028,9 @@ const PMAT = { aluminium: ['Aluminium 6061-T6', 2.70], steel: ['Structural steel
   /* PR M (19 Dec 2026): own catalog rows, never the 6061/S235/brass row. Densities labelled catalog:<source>
      (typical) and strength minimums standard:<name> in PMAT_SRC / the solver table; accessed 2026-12-19. */
   en_aw_6082_t6: ['EN AW-6082 T6 (AlMgSi1 F31)', 2.71], c45: ['C45 (1.0503)', 7.85],
-  '42crmo4': ['42CrMo4 (1.7225, AISI 4140) +QT assumed', 7.85], bronze_cusn8: ['Bronze CuSn8 (CW453K) R450 assumed', 8.79] };
+  '42crmo4': ['42CrMo4 (1.7225, AISI 4140) +QT assumed', 7.85], bronze_cusn8: ['Bronze CuSn8 (CW453K) R450 assumed', 8.79],
+  /* Manual test 21 Dec 2026: a molded housing could only be 'ABS (FDM, 100 % infill)'. */
+  abs_molded: ['ABS, injection molded (Terluran GP-35)', 1.04] };
 /* Rule 3 / review item B: a grade the engine knows by its standard name maps to its density family, so the name
    shown is the grade the engineer wrote. A material neither table knows is shown as unknown - never as S235 or
    aluminium - and its mass stays empty instead of being computed with another material's density. */
@@ -7476,6 +7482,11 @@ function mouldSection(R, OC3, shape, z) {
 /* the corner at (x, y): the two straight lines that end there, and their directions away from it */
 /* Manual test 21 Dec 2026: a frame drawn as a Corner Rectangle has no line entities, so members, end caps, gussets,
  * beads and trims all said "no straight line". A rectangle sketch is its four sides, as lines, for all of them. */
+function featWarns(ft) {
+  if (!ft || ft.err) return false;
+  if (ft.miss || ft.warn || (ft.check && (ft.check.state === 'fail'))) return true;
+  return /\b(FAIL|NOT|misses|not judged|not run|refus|above the|below the|could not|cannot|warning)\b/.test(ft.note || '');
+}
 function sketchEnts(s) {
   const ents = (s && s.ents) || [];
   if (ents.some((e) => e.t === 'line' && !e.c) || !s || s.prof !== 'rect' || !(+s.W > 0) || !(+s.Hh > 0)) return ents;
@@ -9125,8 +9136,8 @@ async function buildPart(pArg) {
         apply(plate, 'add');
         sm.t = t; sm.R = r; sm.k = k; sm.mat = mat; sm.L = Lx; sm.W = Wy; sm.folds = []; sm.flat = Lx; sm.folded = null;
         ft.sheet = { t, R: r, k, mat, L: Lx, W: Wy, flat: Lx, folds: 0 };
-        ft.note = L(`Base flange ${f(Lx, 1)}×${f(Wy, 1)}×${f(t, 2)} mm, inside radius R${f(r, 1)}, K ${k} (${+q.k > 0 ? 'typed by you' : 'workshop table for ' + mat + ', a default you can change'}). Volume ${f(R.measureVolume(plate) / 1000, 3)} cm³ (kernel).`,
-          `Flange dasar ${f(Lx, 1)}×${f(Wy, 1)}×${f(t, 2)} mm, radius dalam R${f(r, 1)}, K ${k} (${+q.k > 0 ? 'diketik kamu' : 'tabel bengkel untuk ' + mat + ', default yang bisa diubah'}). Volume ${f(R.measureVolume(plate) / 1000, 3)} cm³ (kernel).`);
+        ft.note = L(`Base flange ${f(Lx, 1)}×${f(Wy, 1)}×${f(t, 2)} mm from its corner at 0, 0 (X 0…${f(Lx, 1)}, Y 0…${f(Wy, 1)}), inside radius R${f(r, 1)}, K ${k} (${+q.k > 0 ? 'typed by you' : 'workshop table for ' + mat + ', a default you can change'}). Volume ${f(R.measureVolume(plate) / 1000, 3)} cm³ (kernel).`,
+          `Flange dasar ${f(Lx, 1)}×${f(Wy, 1)}×${f(t, 2)} mm dari pojoknya di 0, 0 (X 0…${f(Lx, 1)}, Y 0…${f(Wy, 1)}), radius dalam R${f(r, 1)}, K ${k} (${+q.k > 0 ? 'diketik kamu' : 'tabel bengkel untuk ' + mat + ', default yang bisa diubah'}). Volume ${f(R.measureVolume(plate) / 1000, 3)} cm³ (kernel).`);
       } else if (ft.type === 'smedge') {
         smReady();
         const edge = q.edge || 'x+', th = +q.angle || 90, F = pos(q.F);
@@ -9433,6 +9444,10 @@ function partTool(k, preset, label) {
   if (k === 'push' && !state.part.features.some((f) => f.type === 'sketch')) { say(para(L('Extrude needs a sketch: draw one first.', 'Extrude butuh sketch: buat sketch dulu.'), 'm')); k = 'sketch'; preset = null; label = null; }
   if (k === 'revolve' && !state.part.features.some((f) => f.type === 'sketch')) { say(para(L('Revolve needs a sketch: draw the profile first.', 'Revolve butuh sketch: buat profilnya dulu.'), 'm')); k = 'sketch'; preset = null; label = null; }
   if (k === 'dim' && !state.part.features.some((f) => f.type === 'sketch')) { say(para(L('Smart Dimension drives a sketch size: draw a sketch first.', 'Smart Dimension mengatur ukuran sketch: buat sketch dulu.'), 'm')); k = 'sketch'; preset = null; label = null; }
+  /* Manual test 21 Dec 2026: a Base Flange runs from its corner at 0, 0 (X 0…L, Y 0…W) while a Box is centred, so a
+     Hole Wizard grid "centred on 0, 0" landed three of four holes off the sheet. On a sheet part a new hole starts at
+     the centre of the plate. */
+  if (k === 'hole' && !preset && typeof partInfo !== 'undefined' && partInfo && partInfo.sheet) preset = { x: +(partInfo.sheet.L / 2).toFixed(3), y: +(partInfo.sheet.W / 2).toFixed(3) };
   partArm = { type: k, p: { ...defaults(k), ...(preset || {}) }, n: label || null, d: label && typeof RIB_ALL !== 'undefined' ? (RIB_ALL.find((t) => t.n === label) || {}) : null }; partSel = null; cadTab = 'design';
   /* S10-A: opening a tool shows the panel that holds its form, scrolls the form into view and focuses its first field */
   if (narrow() || document.body.classList.contains('hide-chat')) setChat(true);
@@ -11343,7 +11358,10 @@ function renderPartCad() {
       ondblclick: () => { partSel = i; partArm = null; renderCad(); setLpTab('edit'); setTimeout(() => { const inp = document.querySelector('#cadProps .pform input') || document.querySelector('#cadProps .pform select'); if (inp) { inp.focus(); if (inp.select) inp.select(); } }, 40); },
       title: (ft.err || ft.note || '') + '\n' + L('Double-click to edit', 'Dobel-klik untuk mengubah') },
       h('span', { class: 'pfi', 'aria-hidden': 'true' }, ribIcon(FEAT_ICON[ft.type] || 'box')),
-      h('span', { class: 'cdot ' + (ft.off ? '' : ft.err ? 'bad' : ft.note ? 'warn' : 'ok'), 'aria-hidden': 'true' }),
+      /* Manual test 21 Dec 2026: every step with a note (e.g. "Ø9 = ISO 273 medium clearance") showed an orange dot,
+         so orange did not mean "look at this". Orange is a step that warns: a hole that misses, a check that fails,
+         a guideline exceeded or a step that says something is NOT done. */
+      h('span', { class: 'cdot ' + (ft.off ? '' : ft.err ? 'bad' : featWarns(ft) ? 'warn' : 'ok'), 'aria-hidden': 'true', title: ft.err ? '' : featWarns(ft) ? L('this step warns: read its note', 'langkah ini memberi peringatan: baca catatannya') : '' }),
       h('b', null, `${i + 1}. ${featName(ft)}`), h('span', null, featOf(ft).label(ft.p))),
     h('button', { class: 'pfx', title: ft.off ? L('Turn on', 'Nyalakan') : L('Suppress (keep, but skip)', 'Nonaktifkan (disimpan, dilewati)'), 'aria-label': ft.off ? L('Turn on', 'Nyalakan') : L('Suppress', 'Nonaktifkan'), onclick: () => { ft.off = !ft.off; rebuildPart(); } }, ft.off ? '○' : '◉'),
     h('button', { class: 'pfx', title: L('Delete this step', 'Hapus langkah ini'), 'aria-label': L('Delete step', 'Hapus langkah'), onclick: () => { p.features.splice(i, 1); partSel = null; rebuildPart(); } }, '×')))
@@ -13953,7 +13971,7 @@ function feaWhere(mesh, map, id) {
  *  - FEA compares von Mises with the row's yield. The steel row is S235 (ReH 235 MPa), below C45 and 42CrMo4, so it
  *    is conservative and used with a note; the aluminium row is 6061-T6 (Rp0.2 276 MPa), above EN AW-6082 T6, so it
  *    is NOT substituted; bronze has no row at all. Those two refuse with the reason. */
-const SOLVER_FAMILY = { c45: { fam: 'steel', fea: true }, '42crmo4': { fam: 'steel', fea: true }, en_aw_6082_t6: { fam: 'aluminium', fea: false }, bronze_cusn8: { fam: null, fea: false } };
+const SOLVER_FAMILY = { abs_molded: { fam: 'abs', fea: true }, c45: { fam: 'steel', fea: true }, '42crmo4': { fam: 'steel', fea: true }, en_aw_6082_t6: { fam: 'aluminium', fea: false }, bronze_cusn8: { fam: null, fea: false } };
 function solverMat(p, use) {
   const k = p && p.material, row = SOLVER_FAMILY[k];
   if (!row) return { mat: k, note: null, refuse: null };
@@ -13961,7 +13979,8 @@ function solverMat(p, use) {
   if (!row.fam) return { mat: null, note: null, refuse: L(`The solver has no ${use === 'fea' ? 'FEA' : 'DFM'} row for ${name}; no other material is used in its place.`, `Solver tidak punya baris ${use === 'fea' ? 'FEA' : 'DFM'} untuk ${name}; tidak ada material lain yang dipakai sebagai gantinya.`) };
   if (use === 'fea' && !row.fea) return { mat: null, note: null, refuse: L(`The solver's ${row.fam} row (6061-T6, Rp0.2 276 MPa) is stronger than ${name}, so it is not used in its place: FEA not run for this material.`, `Baris ${row.fam} di solver (6061-T6, Rp0.2 276 MPa) lebih kuat dari ${name}, jadi tidak dipakai sebagai gantinya: FEA tidak dijalankan untuk material ini.`) };
   return { mat: row.fam, refuse: null, note: use === 'fea'
-    ? L(`${name} is sent as the solver's steel row (S235, ReH 235 MPa, E 210 GPa): the stresses are the same, the safety factor is conservative.`, `${name} dikirim sebagai baris baja solver (S235, ReH 235 MPa, E 210 GPa): tegangannya sama, faktor keamanannya konservatif.`)
+    ? (row.fam === 'abs' ? L(`${name} is sent as the solver's ABS row (FDM printed, tensile about 35 MPa, E about 2.2 GPa): a molded part is at least as strong, so the safety factor is conservative; the deflection uses that E.`, `${name} dikirim sebagai baris ABS solver (cetak FDM, tarik sekitar 35 MPa, E sekitar 2,2 GPa): part molding setidaknya sekuat itu, jadi faktor keamanannya konservatif; defleksi memakai E itu.`)
+      : L(`${name} is sent as the solver's steel row (S235, ReH 235 MPa, E 210 GPa): the stresses are the same, the safety factor is conservative.`, `${name} dikirim sebagai baris baja solver (S235, ReH 235 MPa, E 210 GPa): tegangannya sama, faktor keamanannya konservatif.`))
     : L(`${name} is checked with the solver's ${row.fam} rules (DFM rules are per material family).`, `${name} dicek dengan aturan ${row.fam} solver (aturan DFM per keluarga material).`) };
 }
 /* request in the solver's v0.30 contract: kernel triangles + selectors; the face picked is sent as its box or cylinder */
@@ -14873,7 +14892,7 @@ function conceptCards(p) {
 /* ---- v0.34.2: cast iron, with the source of its density */
 PMAT.cast_iron = ['Cast iron (grey, EN-GJL-250)', 7.2];
 const PMAT_SRC = { cast_iron: 'EN 1561 GJL-250: 7.20 g/cm³', aluminium: 'ASM Handbook Vol. 2: 6061-T6, 2.70 g/cm³', steel: 'EN 10025-2 S235JR: 7.85 g/cm³', stainless: 'ASM Handbook Vol. 2: AISI 304, 8.00 g/cm³',
-  titanium: 'ASM Handbook Vol. 2: Ti-6Al-4V, 4.43 g/cm³', brass: 'EN 12164 CW614N: 8.47 g/cm³', pla: 'filament datasheets: PLA 1.24 g/cm³', abs: 'filament datasheets: ABS 1.05 g/cm³', nylon: 'EOS PA 2200 datasheet: 1.01 g/cm³', en_aw_6082_t6: 'catalog:Hydro EN AW-6082 Rev.4 03/2023 p.2: 2.71 g/cm³, E 70 GPa; standard:EN 755-2 T6 Rp0.2≥250/Rm≥290 (t≤5), ≥260/≥310 (5<t≤25)', c45: 'catalog:Siderticino C45 Table 5: 7.85 g/cm³, E 210 GPa indicative; standard:EN ISO 683-1 +N/+QT minimums by section', '42crmo4': 'catalog:Saf Steel 4140/42CrMo4: 7.85 g/cm³, E 210 GPa; standard:EN ISO 683-2 +QT assumed, minimums by section', bronze_cusn8: 'catalog:Alumeco CuSn8/CW453K 02-04-2025 p.1: 8.79 g/cm³, E 109 GPa; standard:EN 12163 R450 Rm≥450 Rp0.2≥280' };   /* density sources, as in the solver's material table */
+  titanium: 'ASM Handbook Vol. 2: Ti-6Al-4V, 4.43 g/cm³', brass: 'EN 12164 CW614N: 8.47 g/cm³', pla: 'filament datasheets: PLA 1.24 g/cm³', abs: 'filament datasheets: ABS 1.05 g/cm³', nylon: 'EOS PA 2200 datasheet: 1.01 g/cm³', en_aw_6082_t6: 'catalog:Hydro EN AW-6082 Rev.4 03/2023 p.2: 2.71 g/cm³, E 70 GPa; standard:EN 755-2 T6 Rp0.2≥250/Rm≥290 (t≤5), ≥260/≥310 (5<t≤25)', c45: 'catalog:Siderticino C45 Table 5: 7.85 g/cm³, E 210 GPa indicative; standard:EN ISO 683-1 +N/+QT minimums by section', '42crmo4': 'catalog:Saf Steel 4140/42CrMo4: 7.85 g/cm³, E 210 GPa; standard:EN ISO 683-2 +QT assumed, minimums by section', bronze_cusn8: 'catalog:Alumeco CuSn8/CW453K 02-04-2025 p.1: 8.79 g/cm³, E 109 GPa; standard:EN 12163 R450 Rm≥450 Rp0.2≥280' , abs_molded: 'INEOS Styrolution Terluran GP-35 data sheet: density 1040 kg/m³ (ISO 1183)' };   /* density sources, as in the solver's material table */
 { const ra = ribAct; ribAct = function (act) {
     if (false && act === 'partFea' && state.part && state.part.material === 'cast_iron') return say(para(L('Cast iron is brittle and has no clear yield point. Part Stress (FEA) judges against yield, so it is not run on cast iron; a check for brittle materials is not in this build.', 'Besi cor getas dan tidak punya titik luluh yang jelas. Part Stress (FEA) menilai terhadap luluh, jadi tidak dijalankan untuk besi cor; cek untuk material getas belum ada di build ini.'), 'm'));
     return ra.apply(this, arguments); }; }
@@ -17266,14 +17285,25 @@ function drawingSheet(p, vw, circles = [], ui = false, planes = [], geo = null, 
   const holes = drawHoles(circles).slice(0, 24), holeNote = [], oblique = s6Oblique(circles);
   const groups = []; holes.forEach((h0) => { const g = groups.find((x) => x.ax === h0.ax && Math.abs(x.r - h0.r) < 0.01); g ? g.list.push(h0) : groups.push({ ax: h0.ax, r: h0.r, list: [h0] }); });
   let posCount = 0;
+  /* Manual test 21 Dec 2026: 6 × Ø9 on a Ø95 bolt circle were dimensioned as X positions (12.5, 36.25, 60, 83.75), and
+     the PCD an engineer orders by was missing. Three or more equal holes at one distance from their common centre are
+     a bolt circle: they get "EQ SP on PCD Ø…" and a centre-to-centre note instead of a ladder of positions. */
+  const pcdOf = (g) => { if (g.list.length < 3) return null; const o = [0, 1, 2].filter((i) => i !== g.ax);
+    const cx = g.list.reduce((a, h0) => a + h0.c[o[0]], 0) / g.list.length, cy = g.list.reduce((a, h0) => a + h0.c[o[1]], 0) / g.list.length;
+    const rr = g.list.map((h0) => Math.hypot(h0.c[o[0]] - cx, h0.c[o[1]] - cy)); const R0 = rr[0];
+    if (!(R0 > 0.05) || rr.some((x) => Math.abs(x - R0) > 0.01)) return null;
+    const ang = g.list.map((h0) => Math.atan2(h0.c[o[1]] - cy, h0.c[o[0]] - cx)).sort((a, b) => a - b), step = 2 * Math.PI / g.list.length;
+    const eq = ang.every((a, i) => Math.abs(((i ? a - ang[i - 1] : a + 2 * Math.PI - ang[ang.length - 1])) - step) < 1e-3);
+    return { d: 2 * R0, eq, c: [cx, cy] }; };
   for (const g of groups) {
-    const av = AXIS_VIEWS[g.ax], v = av.round, bx = box3[v];
+    const av = AXIS_VIEWS[g.ax], v = av.round, bx = box3[v], pcd = pcdOf(g);
+    if (pcd) holeNote.push(`${g.list.length}× Ø${r1(2 * g.r)}${pcd.eq ? ' equally spaced' : ''} on PCD Ø${r1(pcd.d)}, centred at ${r1(pcd.c[0])}, ${r1(pcd.c[1])}.`);
     g.list.forEach((h0, i) => {
       const [u, w] = DRAW_MAP[v](h0.c);
-      marks[v].push({ t: 'cross', u, w, r: h0.r, dia: i === 0 ? (g.list.length > 1 ? `${g.list.length}× ` : '') + 'Ø' + r1(2 * h0.r) : null });
+      marks[v].push({ t: 'cross', u, w, r: h0.r, dia: i === 0 ? (g.list.length > 1 ? `${g.list.length}× ` : '') + 'Ø' + r1(2 * h0.r) + (pcd ? `${pcd.eq ? ' EQ SP' : ''} PCD Ø${r1(pcd.d)}` : '') : null });
       for (const sv of av.side) { const p1 = h0.c.slice(), p2 = h0.c.slice(); p1[g.ax] = h0.lo; p2[g.ax] = h0.hi;
         if (h0.hi - h0.lo > 0.05) marks[sv].push({ t: 'axis', a: DRAW_MAP[sv](p1), b: DRAW_MAP[sv](p2) }); }
-      if (posCount < 6) { posCount++;
+      if (!pcd && posCount < 6) { posCount++;
         if (Math.abs(u - bx[0][0]) > 0.05 && Math.abs(u - bx[1][0]) > 0.05) addDim(v, v === 'top' ? 'bottom' : 'top', bx[0][0], u);
         if (Math.abs(w - bx[0][1]) > 0.05 && Math.abs(w - bx[1][1]) > 0.05) addDim(v, v === 'left' ? 'right' : 'left', bx[0][1], w); }
     });
@@ -17284,6 +17314,9 @@ function drawingSheet(p, vw, circles = [], ui = false, planes = [], geo = null, 
   const notes = ['All dimensions in mm. Do not scale the drawing.', iso2768Note(sz) + ' (unless stated).', 'Geometry and every dimension come from the kernel model; nothing is estimated.'];
   if (user.length) notes.push('Sizes given by the engineer: ' + user.slice(0, 6).map((q) => `${q.en} ${r1(+q.v)}${q.unit ? ' ' + q.unit : ''}`).join(', ') + '.');
   holeNote.forEach((n0) => notes.push(n0));
+  /* same test: the 1 mm chamfer on the top edges was in the model but not on the drawing */
+  (p.features || []).filter((ft) => ft.type === 'edge' && !ft.off && !ft.err).forEach((ft) => { const q = ft.p || {};
+    notes.push(`${q.mode === 'chamfer' ? `Chamfer ${r1(+q.r)} × 45°` : `Fillet R${r1(+q.r)}`} on the ${({ vertical: 'vertical', top: 'top', bottom: 'bottom', all: 'all' })[q.which] || q.which} edges (model step ${p.features.indexOf(ft) + 1}).`); });
   if (oblique) notes.push(`${oblique} oblique hole${oblique > 1 ? 's' : ''} not dimensioned (axis is not along X, Y or Z).`);
   if (opt.finish) notes.push(`Surface finish ${String(opt.finish).slice(0, 40)} (ISO 21920/1302) — engineer input.`);
   if (opt.tol) notes.push(`Special tolerance ${String(opt.tol).slice(0, 40)} — engineer input.`);

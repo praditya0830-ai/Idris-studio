@@ -92,7 +92,7 @@ await tab(page, 'Features'); await tool(page, 'Hole Wizard');
 const hwFields = await page.$$eval('.pform label', (ls) => ls.filter((l) => l.offsetParent).map((l) => (l.querySelector('span') || l).innerText.trim()));
 check('Hole Wizard opens on a sheet-metal part (not "needs a body first")', () => ok(hwFields.includes('Type'), hwFields.join(',')));
 await field(page, 'Type', 'Clearance for a bolt (ISO 273)'); await field(page, 'Bolt', 'M6'); await field(page, 'Pattern', 'Grid (columns × rows, centred on X, Y)');
-await field(page, 'Pitch X', 60); await field(page, 'Pitch Y', 30); await field(page, 'Position X', -10); await build(page);
+await field(page, 'Pitch X', 60); await field(page, 'Pitch Y', 30); await field(page, 'Position X', -10); await field(page, 'Position Y', 0); await build(page);   /* typed: a new hole now starts at the plate centre */
 let F = await feats(page);
 const missChk = await page.$('#chkHoleMiss');
 check('holes off the plate are flagged in the tree note and in Checks', () => ok(F.filter((x) => x.type === 'hole' && x.miss && /misses the body/.test(x.note)).length === 3 && !!missChk, JSON.stringify(F.filter((x) => x.type === 'hole'))));
