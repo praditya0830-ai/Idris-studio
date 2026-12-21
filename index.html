@@ -7740,6 +7740,8 @@ const FEAT = {
       N('d', 'Pilot hole diameter (0 = none)', 'Diameter lubang pilot (0 = tanpa)', 'mm', 4, { min: 0 }),
       N('H', 'Boss height', 'Tinggi boss', 'mm', 10, { min: 0.2 }), N('hd', 'Hole depth', 'Kedalaman lubang', 'mm', 8, { min: 0 }),
       N('x', 'Position X', 'Posisi X', 'mm', 0), N('y', 'Position Y', 'Posisi Y', 'mm', 0),
+      S('on', 'Stands on', 'Berdiri di', [['top', ['Top face of the body', 'Muka atas body']], ['z', ['A Z level (e.g. the floor inside a shell)', 'Level Z (mis. lantai di dalam shell)']]], 'top'),
+      N('z', 'Z level', 'Level Z', 'mm', 0, { show: (p) => p.on === 'z' }),
       N('wall', 'Nominal wall of the part (for the guideline, 0 = not given)', 'Tebal dinding nominal part (untuk pedoman, 0 = tidak diisi)', 'mm', 0, { min: 0 })],
     label: (p) => `${L('Boss', 'Boss')} Ø${p.D}${+p.d > 0 ? `/Ø${p.d}` : ''} × ${p.H} mm` },
   /* Cantilever snap-fit: an arm standing on the top face with a hook lip at its tip. The strain at the root of a
@@ -8559,7 +8561,9 @@ async function buildPart(pArg) {
         if (sketch && (sketch.s === A.s || sketch.s === B2.s)) { sketch.used = true; sketch = null; }
       } else if (ft.type === 'boss') {
         if (!body) throw new Error(L('A boss stands on a body: build the part first.', 'Boss berdiri di atas body: bangun part dulu.'));
-        const D = pos(q.D), H = pos(q.H), d = Math.max(0, +q.d || 0), hd = Math.max(0, +q.hd || 0), z0 = bb()[1][2];
+        /* Manual test 21 Dec 2026: a screw boss inside a 2 mm shell stands on the floor, not on the rim; "top face"
+           was the only choice, so a molded housing could not get its bosses. A Z level places it anywhere. */
+        const D = pos(q.D), H = pos(q.H), d = Math.max(0, +q.d || 0), hd = Math.max(0, +q.hd || 0), z0 = q.on === 'z' ? +q.z || 0 : bb()[1][2];
         if (d >= D) throw new Error(L(`The pilot hole Ø${d} must be smaller than the boss Ø${D}.`, `Lubang pilot Ø${d} harus lebih kecil dari boss Ø${D}.`));
         if (d > 0 && !(hd > 0)) throw new Error(L('A pilot hole needs a depth above 0 mm.', 'Lubang pilot butuh kedalaman di atas 0 mm.'));
         apply(R.makeCylinder(D / 2, H, [+q.x, +q.y, z0], [0, 0, 1]), 'add');
@@ -8568,7 +8572,7 @@ async function buildPart(pArg) {
         const gl = [d > 0 ? L(`OD/hole ${f(D / d, 2)} (guideline about 2)`, `OD/lubang ${f(D / d, 2)} (pedoman sekitar 2)`) : null,
           nw ? L(`boss wall ${f(bw, 2)} mm = ${f(100 * bw / nw, 0)} % of the ${f(nw, 2)} mm wall (guideline about 60 %)`, `dinding boss ${f(bw, 2)} mm = ${f(100 * bw / nw, 0)} % dari dinding ${f(nw, 2)} mm (pedoman sekitar 60 %)`) : null].filter(Boolean);
         ft.check = { boss_wall_mm: +bw.toFixed(4), od_over_hole: d > 0 ? +(D / d).toFixed(4) : null, wall_ratio: nw ? +(bw / nw).toFixed(4) : null };
-        ft.note = L(`Boss Ø${f(D, 2)} × ${f(H, 2)} mm on the top face (Z ${f(z0, 2)}) at ${f(+q.x, 1)}, ${f(+q.y, 1)}${d > 0 ? `, pilot hole Ø${f(d, 2)} × ${f(hd, 2)} mm deep` : ''}. `, `Boss Ø${f(D, 2)} × ${f(H, 2)} mm di muka atas (Z ${f(z0, 2)}) pada ${f(+q.x, 1)}, ${f(+q.y, 1)}${d > 0 ? `, lubang pilot Ø${f(d, 2)} × ${f(hd, 2)} mm` : ''}. `)
+        ft.note = L(`Boss Ø${f(D, 2)} × ${f(H, 2)} mm ${q.on === 'z' ? 'standing on' : 'on the top face'} (Z ${f(z0, 2)}) at ${f(+q.x, 1)}, ${f(+q.y, 1)}${d > 0 ? `, pilot hole Ø${f(d, 2)} × ${f(hd, 2)} mm deep` : ''}. `, `Boss Ø${f(D, 2)} × ${f(H, 2)} mm di muka atas (Z ${f(z0, 2)}) pada ${f(+q.x, 1)}, ${f(+q.y, 1)}${d > 0 ? `, lubang pilot Ø${f(d, 2)} × ${f(hd, 2)} mm` : ''}. `)
           + (gl.length ? gl.join('; ') + L(' — molder guideline (Fictiv injection-molding specifications), not a standard.', ' — pedoman molder (spesifikasi injection molding Fictiv), bukan standar.') : '');
       } else if (ft.type === 'snapfit') {
         if (!body) throw new Error(L('A snap-fit arm stands on a body: build the part first.', 'Lengan snap-fit berdiri di atas body: bangun part dulu.'));
@@ -8765,6 +8769,11 @@ async function buildPart(pArg) {
         }
         if (!done) throw new Error(L('There was no face to draft on this body.', 'Tidak ada muka yang bisa di-draft pada body ini.'));
         body = sh.translate([0, 0, -shift]);
+        /* Manual test 21 Dec 2026: a cast housing shelled first and drafted after kept 28 % of its surface (the inside
+           walls) at 0°, and DFM warned; the same steps with Draft before Shell gave 0 %. Say so on the step. */
+        const before = p.features.slice(0, p.features.indexOf(ft));
+        ft.note = L(`${done} outside face(s) tapered ${ang}° from the ${q.neutral === 'top' ? 'top' : 'bottom'}.`, `${done} muka luar diberi taper ${ang}° dari ${q.neutral === 'top' ? 'atas' : 'bawah'}.`)
+          + (before.some((x) => x.type === 'wall' && !x.off) ? L(' The inside walls of the earlier Shell are NOT drafted: put Draft before Shell so both sides taper.', ' Dinding dalam dari Shell sebelumnya TIDAK ikut di-draft: taruh Draft sebelum Shell agar kedua sisi tertaper.') : '');
       } else if (ft.type === 'dim') {
         if (dimErr[ft.id]) throw new Error(dimErr[ft.id]);
         const tgt = p.features.find((x) => x.id === q.step);

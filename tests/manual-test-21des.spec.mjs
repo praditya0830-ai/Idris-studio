@@ -10,7 +10,10 @@
  *   - the part's flat DXF carries the 4 holes; DFM gets the sheet thickness, bend radius and hole-to-bend distances.
  *  Weldment frame: Corner Rectangle 800 × 600, SHS 40 × 40 × 3 with butt joints, weld bead 6 mm at (400, 300):
  *   - members run along the rectangle, the corners are closed (volume 444 mm² × 2800 mm), steel, 840/800/600/560;
- *   - the bead sits inside the frame height (Z size 40); DFM gets fillet_leg_mm 6. */
+ *   - the bead sits inside the frame height (Z size 40); DFM gets fillet_leg_mm 6.
+ *  Molded/cast housing: Box 120 x 80 x 30, Shell 2 open top, Boss standing on the floor (Z 2), Draft after Shell:
+ *   - the boss stands on the floor inside the shell (volume + π·3.5²·18 − π·1.5²·10);
+ *   - a Draft after a Shell says the inside walls are not drafted and to draft before shelling. */
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:3000/index.html';
 const PW = process.env.PW_MODULE || process.env.PW || '/tmp/pw2/node_modules/playwright/index.mjs';
 const { chromium } = await import(PW);
@@ -128,6 +131,22 @@ check('cut list: 840, 800, 600, 560 mm', () => ok(/840\.0 mm/.test(chat) && /800
 body = await runDfm(page, 'weld');
 check('DFM gets the fillet leg of the Weld Bead step (6 mm)', () => ok(body && body.fillet_leg_mm === 6 && body.material === 'steel', JSON.stringify(body && { leg: body.fillet_leg_mm, m: body.material })));
 check('no page error (frame)', () => ok(!page.__errors.length, page.__errors.join(' | ')));
+await page.close();
+
+/* ---------------- 4. molded housing ---------------- */
+page = await open();
+await tool(page, 'Box'); await field(page, 'Length X', 120); await field(page, 'Width Y', 80); await field(page, 'Height Z', 30); await build(page);
+await tool(page, 'Shell'); await build(page);
+await page.locator('button:visible').filter({ hasText: /^\s*Boss\s*$/ }).first().click(); await page.waitForTimeout(700);
+await field(page, 'Boss outer diameter', 7); await field(page, 'Pilot hole diameter (0 = none)', 3); await field(page, 'Boss height', 18); await field(page, 'Hole depth', 10);
+await field(page, 'Position X', 50); await field(page, 'Position Y', 30); await field(page, 'Stands on', 'A Z level (e.g. the floor inside a shell)'); await field(page, 'Z level', 2); await build(page);
+I = await info(page);
+const vShell = 120 * 80 * 30 - 116 * 76 * 28, vBoss = Math.PI * 3.5 ** 2 * 18 - Math.PI * 1.5 ** 2 * 10;
+check(`a boss stands on the floor inside the shell: ${I && I.vol} = ${(vShell + vBoss).toFixed(1)}, height stays 30`, () => ok(I && rel(I.vol, vShell + vBoss) < 1e-4 && Math.abs(I.size[2] - 30) < 1e-6, JSON.stringify(I)));
+await tool(page, 'Draft'); await field(page, 'Draft angle', 1); await build(page);
+F = await feats(page);
+check('a Draft after a Shell says the inside walls are not drafted', () => ok(F.some((x) => x.type === 'draft' && /inside walls of the earlier Shell are NOT drafted/.test(x.note)), JSON.stringify(F.map((x) => x.note))));
+check('no page error (housing)', () => ok(!page.__errors.length, page.__errors.join(' | ')));
 await page.close();
 
 await browser.close();
