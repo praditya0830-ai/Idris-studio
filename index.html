@@ -7325,7 +7325,7 @@ const S = (k, en, id, opts, def, extra = {}) => ({ k, en, id, opts, def, t: 'sel
 const TX = (k, en, id, def, extra = {}) => ({ k, en, id, def, t: 'txt', ...extra });
 const OPS = [['add', ['Add', 'Tambah']], ['cut', ['Cut', 'Potong']]];
 const PLANES = [['XY', ['XY (top)', 'XY (atas)']], ['XZ', ['XZ (front)', 'XZ (depan)']], ['YZ', ['YZ (side)', 'YZ (samping)']]];
-const FEAT_ICON = { shape: 'box', sketch: 'rect', push: 'ext', hole: 'hole', edge: 'fillet', repeat: 'lpat', revolve: 'rev', sweep: 'sweep', loft: 'loft', rib: 'rib', thread: 'thread', member: 'ext', endcap: 'shell', gusset: 'gusset', weld: 'weld', ai_code_step: 'weld', mold: 'move', parting: 'split', shutoff: 'fill', shrink: 'scale', draft: 'draft', wall: 'shell', bodies: 'move', dim: 'dim', scale: 'scale', surfbound: 'bound', hem: 'hem', jog: 'jog', form: 'form', weldtrim: 'trim', motion: 'motion', sizes: 'edit', curv: 'curv' }
+const FEAT_ICON = { boss: 'ext', snapfit: 'rib', shape: 'box', sketch: 'rect', push: 'ext', hole: 'hole', edge: 'fillet', repeat: 'lpat', revolve: 'rev', sweep: 'sweep', loft: 'loft', rib: 'rib', thread: 'thread', member: 'ext', endcap: 'shell', gusset: 'gusset', weld: 'weld', ai_code_step: 'weld', mold: 'move', parting: 'split', shutoff: 'fill', shrink: 'scale', draft: 'draft', wall: 'shell', bodies: 'move', dim: 'dim', scale: 'scale', surfbound: 'bound', hem: 'hem', jog: 'jog', form: 'form', weldtrim: 'trim', motion: 'motion', sizes: 'edit', curv: 'curv' }
 /* ---- P1d: welded frames. Two numbers on every row come from its standard's table: A (mm²) and the mass
  * per metre (kg/m). The kernel builds a SIMPLIFIED section — sharp corners, no corner or root radius — so its
  * area and the table area differ; the difference is shown, never hidden. No table value is guessed: a size
@@ -7722,6 +7722,27 @@ const FEAT = {
       N('x', 'Origin X', 'Titik X', 'mm', 50), N('y', 'Origin Y', 'Titik Y', 'mm', 0), N('z', 'Origin Z', 'Titik Z', 'mm', 0),
       N('rz', 'Turn about Z', 'Putar sumbu Z', '\u00b0', 0)],
     label: (p) => `${L('CSYS at', 'CSYS di')} ${p.x}, ${p.y}, ${p.z}${+p.rz ? ` \u00b7 ${p.rz}\u00b0` : ''}` },
+  /* 21 Dec 2026 (Arya: the plastic-part features that were missing). Boss: a cylinder standing on the top face with a
+     blind pilot hole, for a self-tapping or insert screw. The note quotes the molder's guideline (boss OD about 2 x
+     the hole, boss wall about 60 % of the nominal wall) beside the numbers; a guideline never refuses the step. */
+  boss: { en: 'Boss', id: 'Boss', fields: [N('D', 'Boss outer diameter', 'Diameter luar boss', 'mm', 8, { min: 0.5 }),
+      N('d', 'Pilot hole diameter (0 = none)', 'Diameter lubang pilot (0 = tanpa)', 'mm', 4, { min: 0 }),
+      N('H', 'Boss height', 'Tinggi boss', 'mm', 10, { min: 0.2 }), N('hd', 'Hole depth', 'Kedalaman lubang', 'mm', 8, { min: 0 }),
+      N('x', 'Position X', 'Posisi X', 'mm', 0), N('y', 'Position Y', 'Posisi Y', 'mm', 0),
+      N('wall', 'Nominal wall of the part (for the guideline, 0 = not given)', 'Tebal dinding nominal part (untuk pedoman, 0 = tidak diisi)', 'mm', 0, { min: 0 })],
+    label: (p) => `${L('Boss', 'Boss')} Ø${p.D}${+p.d > 0 ? `/Ø${p.d}` : ''} × ${p.H} mm` },
+  /* Cantilever snap-fit: an arm standing on the top face with a hook lip at its tip. The strain at the root of a
+     constant-section arm is ε = 1.5·t·y / L² (classical cantilever; Machine Design, 'New equations make fastening
+     plastic components a snap', with Q = 1 for a rigid wall). The permissible strain is the resin supplier's figure,
+     so it is typed by the engineer; without it the strain is shown and not judged. */
+  snapfit: { en: 'Snap-fit', id: 'Snap-fit', fields: [N('L', 'Arm length', 'Panjang lengan', 'mm', 15, { min: 0.5 }),
+      N('t', 'Arm thickness', 'Tebal lengan', 'mm', 1.5, { min: 0.2 }), N('b', 'Arm width', 'Lebar lengan', 'mm', 6, { min: 0.2 }),
+      N('yh', 'Hook depth (undercut y)', 'Kedalaman kait (undercut y)', 'mm', 1, { min: 0.05 }),
+      N('lh', 'Hook length along the arm', 'Panjang kait sepanjang lengan', 'mm', 2, { min: 0.1 }),
+      N('x', 'Position X', 'Posisi X', 'mm', 0), N('y', 'Position Y', 'Posisi Y', 'mm', 0),
+      S('dir', 'Hook points to', 'Arah kait', [['+X', ['+X', '+X']], ['-X', ['-X', '-X']], ['+Y', ['+Y', '+Y']], ['-Y', ['-Y', '-Y']]], '+X'),
+      N('eps', 'Permissible strain from the resin supplier (%, 0 = not given)', 'Regangan izin dari pemasok resin (%, 0 = tidak diisi)', '%', 0, { min: 0 })],
+    label: (p) => `${L('Snap-fit', 'Snap-fit')} L${p.L} t${p.t} y${p.yh} mm` },
   dome: { en: 'Dome', id: 'Dome', fields: [N('h', 'Dome height', 'Tinggi dome', 'mm', 5, { min: 0.1 })],
     label: (p) => `${L('Dome', 'Dome')} ${p.h} mm ${L('on the top face', 'di muka atas')}` },
   split: { en: 'Split', id: 'Split', fields: [
@@ -7866,7 +7887,7 @@ const FEAT = {
       S('kind', 'Show', 'Tampilkan', [['curv', ['Curvature map', 'Peta kelengkungan']], ['zebra', ['Isophote bands', 'Pita isophote']]])],
     label: (p) => (p.kind === 'zebra' ? L('Isophote bands', 'Pita isophote') : L('Curvature map', 'Peta kelengkungan')) },
 };
-const PART_TOOLS = ['shape', 'sketch', 'text', 'push', 'hole', 'edge', 'repeat', 'wall', 'bodies', 'revolve', 'sweep', 'loft', 'rib', 'thread', 'member', 'endcap', 'gusset', 'weld', 'mold', 'parting', 'shutoff', 'shrink', 'draft', 'dim', 'scale', 'refplane', 'refaxis', 'csys', 'dome', 'split', 'curvepat', 'fillpat', 'wrap', 'measure',
+const PART_TOOLS = ['shape', 'sketch', 'text', 'push', 'hole', 'edge', 'repeat', 'wall', 'boss', 'snapfit', 'bodies', 'revolve', 'sweep', 'loft', 'rib', 'thread', 'member', 'endcap', 'gusset', 'weld', 'mold', 'parting', 'shutoff', 'shrink', 'draft', 'dim', 'scale', 'refplane', 'refaxis', 'csys', 'dome', 'split', 'curvepat', 'fillpat', 'wrap', 'measure',
   'surfext', 'surfrev', 'surfloft', 'surfsweep', 'surfplane', 'surfoffset', 'surfknit', 'surfthick',
   'smbase', 'smedge', 'smmiter', 'smbend', 'smunfold', 'smflatten', 'smrelief', 'smconvert',
   'surfbound', 'hem', 'jog', 'form', 'weldtrim', 'motion', 'sizes', 'curv']
@@ -8499,6 +8520,40 @@ async function buildPart(pArg) {
         apply(t, q.op || 'add');
         A.f.note = L(`Lofted to step ${p.features.indexOf(B2.f) + 1}.`, `Di-loft ke langkah ${p.features.indexOf(B2.f) + 1}.`);
         if (sketch && (sketch.s === A.s || sketch.s === B2.s)) { sketch.used = true; sketch = null; }
+      } else if (ft.type === 'boss') {
+        if (!body) throw new Error(L('A boss stands on a body: build the part first.', 'Boss berdiri di atas body: bangun part dulu.'));
+        const D = pos(q.D), H = pos(q.H), d = Math.max(0, +q.d || 0), hd = Math.max(0, +q.hd || 0), z0 = bb()[1][2];
+        if (d >= D) throw new Error(L(`The pilot hole Ø${d} must be smaller than the boss Ø${D}.`, `Lubang pilot Ø${d} harus lebih kecil dari boss Ø${D}.`));
+        if (d > 0 && !(hd > 0)) throw new Error(L('A pilot hole needs a depth above 0 mm.', 'Lubang pilot butuh kedalaman di atas 0 mm.'));
+        apply(R.makeCylinder(D / 2, H, [+q.x, +q.y, z0], [0, 0, 1]), 'add');
+        if (d > 0) apply(R.makeCylinder(d / 2, hd + 0.001, [+q.x, +q.y, z0 + H - hd], [0, 0, 1]), 'cut');
+        const bw = (D - d) / 2, nw = +q.wall > 0 ? +q.wall : null;
+        const gl = [d > 0 ? L(`OD/hole ${f(D / d, 2)} (guideline about 2)`, `OD/lubang ${f(D / d, 2)} (pedoman sekitar 2)`) : null,
+          nw ? L(`boss wall ${f(bw, 2)} mm = ${f(100 * bw / nw, 0)} % of the ${f(nw, 2)} mm wall (guideline about 60 %)`, `dinding boss ${f(bw, 2)} mm = ${f(100 * bw / nw, 0)} % dari dinding ${f(nw, 2)} mm (pedoman sekitar 60 %)`) : null].filter(Boolean);
+        ft.check = { boss_wall_mm: +bw.toFixed(4), od_over_hole: d > 0 ? +(D / d).toFixed(4) : null, wall_ratio: nw ? +(bw / nw).toFixed(4) : null };
+        ft.note = L(`Boss Ø${f(D, 2)} × ${f(H, 2)} mm on the top face (Z ${f(z0, 2)}) at ${f(+q.x, 1)}, ${f(+q.y, 1)}${d > 0 ? `, pilot hole Ø${f(d, 2)} × ${f(hd, 2)} mm deep` : ''}. `, `Boss Ø${f(D, 2)} × ${f(H, 2)} mm di muka atas (Z ${f(z0, 2)}) pada ${f(+q.x, 1)}, ${f(+q.y, 1)}${d > 0 ? `, lubang pilot Ø${f(d, 2)} × ${f(hd, 2)} mm` : ''}. `)
+          + (gl.length ? gl.join('; ') + L(' — molder guideline (Fictiv injection-molding specifications), not a standard.', ' — pedoman molder (spesifikasi injection molding Fictiv), bukan standar.') : '');
+      } else if (ft.type === 'snapfit') {
+        if (!body) throw new Error(L('A snap-fit arm stands on a body: build the part first.', 'Lengan snap-fit berdiri di atas body: bangun part dulu.'));
+        const Lm = pos(q.L), t = pos(q.t), b = pos(q.b), yh = pos(q.yh), lh = pos(q.lh), z0 = bb()[1][2];
+        if (lh >= Lm) throw new Error(L('The hook must be shorter than the arm.', 'Kait harus lebih pendek dari lengan.'));
+        const dir = String(q.dir || '+X'), ax = dir.includes('X') ? 'X' : 'Y', sg = dir[0] === '-' ? -1 : 1;
+        const X = +q.x, Y = +q.y;
+        /* the arm: thickness t across the hook direction, width b along the other axis, length L up */
+        const arm = ax === 'X' ? R.makeBox([X - t / 2, Y - b / 2, z0], [X + t / 2, Y + b / 2, z0 + Lm]) : R.makeBox([X - b / 2, Y - t / 2, z0], [X + b / 2, Y + t / 2, z0 + Lm]);
+        const o = t / 2, lip = ax === 'X'
+          ? R.makeBox([sg > 0 ? X + o : X - o - yh, Y - b / 2, z0 + Lm - lh], [sg > 0 ? X + o + yh : X - o, Y + b / 2, z0 + Lm])
+          : R.makeBox([X - b / 2, sg > 0 ? Y + o : Y - o - yh, z0 + Lm - lh], [X + b / 2, sg > 0 ? Y + o + yh : Y - o, z0 + Lm]);
+        apply(arm, 'add'); apply(lip, 'add');
+        const eps = 1.5 * t * yh / (Lm * Lm), epsP = +q.eps > 0 ? +q.eps / 100 : null;
+        const state = epsP == null ? 'not_checked' : eps <= epsP + 1e-12 ? 'pass' : 'fail';
+        ft.check = { strain: +eps.toFixed(6), strain_pct: +(100 * eps).toFixed(4), permissible_pct: epsP == null ? null : +q.eps, state,
+          formula: 'ε = 1.5·t·y / L²', source: 'Classical cantilever of constant rectangular section (Machine Design, “New equations make fastening plastic components a snap”, Q = 1, rigid wall)' };
+        ft.note = L(`Snap-fit arm ${f(t, 2)} × ${f(b, 2)} × ${f(Lm, 2)} mm, hook ${f(yh, 2)} mm toward ${dir}. Root strain ε = 1.5·t·y/L² = 1.5·${f(t, 3)}·${f(yh, 3)}/${f(Lm, 3)}² = ${f(100 * eps, 2)} %`, `Lengan snap-fit ${f(t, 2)} × ${f(b, 2)} × ${f(Lm, 2)} mm, kait ${f(yh, 2)} mm ke ${dir}. Regangan akar ε = 1.5·t·y/L² = 1.5·${f(t, 3)}·${f(yh, 3)}/${f(Lm, 3)}² = ${f(100 * eps, 2)} %`)
+          + (state === 'not_checked' ? L(' — not judged: type the permissible strain from your resin supplier.', ' — tidak dinilai: ketik regangan izin dari pemasok resin.')
+            : state === 'pass' ? L(` ≤ permissible ${f(+q.eps, 2)} % (given): pass.`, ` ≤ izin ${f(+q.eps, 2)} % (given): lolos.`)
+            : L(` > permissible ${f(+q.eps, 2)} % (given): FAIL — make the arm longer or thinner, or the hook shallower.`, ` > izin ${f(+q.eps, 2)} % (given): GAGAL — panjangkan atau tipiskan lengan, atau dangkalkan kait.`))
+          + L(' Assumes a rigid wall at the root (Q = 1); a flexible wall lowers the real strain.', ' Mengasumsikan dinding kaku di akar (Q = 1); dinding lentur menurunkan regangan sebenarnya.');
       } else if (ft.type === 'rib') {
         /* P1c: one straight line in the sketch, thickness across it, height up from its plane. A rib is a flat wall, so
            it is a box turned to the line rather than an offset of the sketch. */
@@ -11545,6 +11600,8 @@ const RIBBON = [
       T('Shell', 'shell', 'on', 'Hollow the body with an open top or bottom.', 'Kosongkan body dengan sisi atas atau bawah terbuka.', 'Shell', P('wall')),
       T('Draft', 'draft', 'on', 'Taper the \u00b1X or \u00b1Y faces about a neutral plane, so the part leaves the mould.', 'Miringkan muka \u00b1X atau \u00b1Y terhadap bidang netral, supaya part bisa lepas dari cetakan.', 'Draft Angle', P('draft')),
       T('Rib', 'rib', 'on', 'Thin stiffening wall from one open sketch line: thickness across the line, height up from its plane.', 'Dinding tipis penguat dari satu garis sketch terbuka: tebal melintang garis, tinggi naik dari bidangnya.', 'Stiffener, Web', P('rib')),
+      T('Boss', 'ext', 'on', 'A screw boss on the top face: outer Ø, height and a blind pilot hole; the step quotes the molding guideline (OD about 2 × hole, boss wall about 60 % of the wall) beside the numbers.', 'Boss sekrup di muka atas: Ø luar, tinggi, dan lubang pilot buta; langkahnya menyebut pedoman molding (OD sekitar 2 × lubang, dinding boss sekitar 60 % dinding) di samping angkanya.', 'Mounting Boss', P('boss')),
+      T('Snap Hook', 'rib', 'on', 'Cantilever snap-fit arm with a hook lip on the top face. Root strain ε = 1.5·t·y/L² is computed; it is judged only against the permissible strain you type from the resin supplier.', 'Lengan snap-fit kantilever dengan bibir kait di muka atas. Regangan akar ε = 1.5·t·y/L² dihitung; dinilai hanya terhadap regangan izin yang kamu ketik dari pemasok resin.', 'Snap Hook, Snap-fit', P('snapfit')),
       T('Thread', 'thread', 'on', 'Cosmetic metric thread: size, pitch (ISO 261) and tap drill (ISO 2306) recorded on the step. The thread is not modelled, so the volume does not change.', 'Ulir metrik kosmetik: ukuran, pitch (ISO 261), dan bor tap (ISO 2306) dicatat di langkahnya. Ulir tidak dimodelkan, jadi volume tidak berubah.', 'Cosmetic Thread', P('thread')),
       T('Dome', 'dome', 'on', 'A spherical cap on the top face: the sphere radius is (a² + h²) / 2h from the face area and the height you type, the cap is clipped to that face outline by the kernel, and the volume added is measured. A body with no flat +Z face is refused by name.', 'Tudung bola di muka atas: radius bola (a² + h²) / 2h dari luas muka dan tinggi yang kamu ketik, tudungnya dipotong sesuai garis luar muka oleh kernel, dan volume yang ditambahkan diukur. Body tanpa muka +Z datar ditolak dengan namanya.', 'Dome', P('dome')),
       T('Wrap / Emboss', 'wrap', 'on', 'A sketch placed on the body’s flat +Z face and extruded along that face’s normal: a boss stands on it, a cut debosses it, and the volume added or removed is measured by the kernel. A curved face is refused by name instead of being approximated.', 'Sketch yang diletakkan di muka +Z datar dan ditarik sepanjang normal muka itu: boss berdiri di atasnya, potongan membuat deboss, dan volume yang ditambah atau dihilangkan diukur kernel. Muka lengkung ditolak dengan namanya, bukan didekati.', 'Emboss, Deboss', P('wrap'))]],
@@ -11616,12 +11673,13 @@ const RIBBON = [
       T('Collision Detection', 'intf', 'on', 'Move the selected component along X, Y or Z in steps you type and report the first step where its common volume with another component is not zero, with the travel distance and the overlap. The model itself does not move.', 'Gerakkan komponen terpilih sepanjang X, Y, atau Z dalam langkah yang kamu ketik dan laporkan langkah pertama saat volume irisannya dengan komponen lain tidak nol, dengan jarak tempuh dan tumpangannya. Modelnya sendiri tidak berubah.', 'Contact Set', 'asmCollide')]]]],
   ['eval', 'Evaluate', 'Evaluasi', [
     ['Measure', [T('Measure', 'measure', 'on', 'Size of the part from the kernel.', 'Ukuran part dari kernel.', 'Inspect, Measure', 'measureAny'),
+      T('Tolerance Stack-up', 'dim', 'on', '1D dimension loop: nominal gap, worst case (decides) and RSS (statistical estimate) from the solver, with the deviations you type.', 'Rantai dimensi 1D: celah nominal, worst case (memutuskan), dan RSS (perkiraan statistik) dari solver, dengan deviasi yang kamu ketik.', 'TolAnalyst, Stack-up', 'tolStack'),
       T('Mass Properties', 'mass', 'on', 'Volume and area from the kernel, mass = volume × density, with the density and its source shown.', 'Volume dan luas dari kernel, massa = volume × densitas, dengan densitas dan sumbernya ditampilkan.', 'Physical Properties', 'mass'),
       T('Section View', 'section', 'on', 'Cut the model open on XY, XZ or YZ at an offset. The section is the kernel’s own solid, not a picture.', 'Potong model pada XY, XZ, atau YZ di offset tertentu. Potongannya solid kernel sendiri, bukan gambar.', 'Section Analysis', 'sectionAny')]],
     ['Analysis', [      T('Edit Sizes on the Model', 'edit', 'on', 'Change one size of any step in the tree and the kernel rebuilds from that step: pick the step, the size and the new value, and the note names the step, the size and what it was. The same edit also drives a sketch size, which Smart Dimension sets.', 'Ubah satu ukuran dari langkah mana pun di pohon dan kernel membangun ulang dari langkah itu: pilih langkah, ukuran, dan nilai barunya, dan catatannya menyebut langkah, ukuran, dan nilai sebelumnya. Edit yang sama juga bisa mengatur ukuran sketch, seperti Smart Dimension.', 'Direct Edit, Press Pull, Parameters', { part: 'sizes' }),
       T('Design for Manufacturing', 'dfm', 'on', 'Tool access, wall thickness, standard parts.', 'Akses pahat, tebal dinding, part standar.', 'DFMXpress, Manufacturability', 'dfmPart'),
       T('Draft Analysis', 'draft', 'on', 'Share of the surface with less than 1° draft to the pull direction (+Z), for casting.', 'Porsi permukaan dengan draft kurang dari 1° terhadap arah tarik (+Z), untuk pengecoran.', '', 'dfmDraft'),
-      T('Thickness Analysis', 'thick', 'no', 'Find thin and thick regions.', 'Temukan bagian tipis dan tebal.', 'Wall Thickness'),
+      T('Thickness Analysis', 'thick', 'on', 'Wall thickness measured by the solver on this part’s mesh (exact ray cast): min, median and the map on the model, red = thin.', 'Tebal dinding diukur solver pada mesh part ini (ray cast eksak): min, median, dan peta di model, merah = tipis.', 'Wall Thickness', 'dfmWall'),
       T('Curvature / Zebra', 'curv', 'on', 'Surface quality from the kernel mesh: the curvature map colours every vertex by its discrete Gaussian curvature (angle defect over mixed area) and reports the range and the share of the surface above the threshold; the isophote bands turn the same normals into stripes against a fixed direction, so a kink or a wobble in the surface bends them. Both are painted on the triangulation the kernel returned.', 'Kualitas surface dari mesh kernel: peta kelengkungan mewarnai tiap titik dengan kelengkungan Gauss diskret (defisit sudut atas luas campuran) dan melaporkan rentang serta porsi permukaan di atas ambang; pita isophote mengubah normal yang sama menjadi garis terhadap arah tetap, jadi patahan atau gelombang permukaan membengkokkan pitanya. Keduanya dilukis di triangulasi yang dikembalikan kernel.', 'Zebra Stripes, Curvature Analysis', { part: 'curv' })]]]],
   ['sim', 'Simulation · FEA', 'Simulasi · FEA', [
     ['Gearbox (solver)', [      T('Gear Rating ISO 6336', 'gear', 'on', 'Bending and contact safety of a gear pair from the solver: module, tooth counts, face width, torque and speed go to POST /solve/gear_pair_iso6336, and the result carries SF bending and SF contact with the solver’s benchmarks and limits.', 'Keamanan bending dan kontak sepasang gear dari solver: modul, jumlah gigi, lebar muka, torsi, dan putaran dikirim ke POST /solve/gear_pair_iso6336, dan hasilnya membawa SF bending dan SF kontak dengan benchmark serta batasan solver.', 'KISSsoft, Romax', 'gearCalc'),
@@ -18967,7 +19025,7 @@ const ap242Detail = (c) => { const d = c && c.detail;
 /* ---- end S9 helpers */
 
 /* ---------- DFM of any part ---------- */
-const DFM_PROC = [['cnc', 'CNC machining'], ['fdm', 'FDM 3D print'], ['sls', 'SLS 3D print'], ['sheet', 'Sheet metal'], ['weld', 'Welded'], ['cast', 'Casting']];
+const DFM_PROC = [['cnc', 'CNC machining'], ['fdm', 'FDM 3D print'], ['sls', 'SLS 3D print'], ['lpbf', 'Metal 3D print (LPBF)'], ['sheet', 'Sheet metal'], ['weld', 'Welded'], ['cast', 'Casting'], ['mold', 'Injection molding']];
 async function dfmHoles(p) {
   /* holes are only checked when declared: a Hole feature's Ø, or the kernel's full circles (AI parts) */
   if (!p.gen) return (p.features || []).filter((ft) => ft.type === 'hole' && !ft.off).map((ft) => { const q = ft.p, d = q.type === 'tap' ? TAP[q.M] : q.type === 'clear' ? +q.Dcat : +q.D; return d > 0 ? { d: +(+d).toFixed(3), source: 'Hole feature' } : null; }).filter(Boolean);
@@ -19167,6 +19225,58 @@ function bucklingTool() {
 
 /* ---------- pipe flow ---------- */
 const FLUIDS = [['water_20c', 'Water 20 °C'], ['water_50c', 'Water 50 °C'], ['air_20c', 'Air 20 °C'], ['oil_iso_vg46', 'Oil ISO VG46 (40 °C)'], ['custom', 'Other: give density and viscosity']];
+/* ---------- tolerance stack-up (21 Dec 2026) ---------- */
+/* A 1D loop of dimensions typed by the engineer: the solver returns the nominal gap, the worst case (which decides)
+ * and the RSS estimate (statistical, shown as such). IDRIS does not find the loop in the model and assumes nothing. */
+function tolStackTool() {
+  const p = state.part, saved = (p && p.tolStack) || null;
+  const rows = [], tbody = h('tbody');
+  const num = (v, ph) => h('input', { type: 'number', step: 'any', class: 'visin', value: v ?? '', placeholder: ph || '' });
+  const addRow = (r = {}) => {
+    const name = h('input', { type: 'text', class: 'visin', value: r.name || '', placeholder: L('name', 'nama') });
+    const n = num(r.nominal, 'mm'), u = num(r.upper ?? '', '+'), lo = num(r.lower ?? '', '−');
+    const dir = h('select', { class: 'visin' }, h('option', { value: '1' }, L('+ opens the gap', '+ membuka celah')), h('option', { value: '-1' }, L('− closes the gap', '− menutup celah')));
+    dir.value = String(r.direction ?? 1);
+    const rec = { name, n, u, lo, dir }, del = h('button', { class: 'chip', onclick: () => { rows.splice(rows.indexOf(rec), 1); tr.remove(); } }, '×');
+    const tr = h('tr', { 'data-tol-row': '' }, h('td', null, name), h('td', null, n), h('td', null, u), h('td', null, lo), h('td', null, dir), h('td', null, del));
+    rows.push(rec); tbody.append(tr);
+  };
+  (saved && saved.dims && saved.dims.length ? saved.dims : [{}, {}]).forEach(addRow);
+  const gmin = num(saved ? saved.gmin : '', L('optional', 'opsional')), gmax = num(saved ? saved.gmax : '', L('optional', 'opsional'));
+  const out = h('div', { class: 'tool-out', id: 'tolOut' });
+  const run = async () => {
+    out.innerHTML = '';
+    const dims = [], missing = [];
+    rows.forEach((r, i) => {
+      if (r.n.value === '') missing.push(L(`nominal of row ${i + 1}`, `nominal baris ${i + 1}`));
+      dims.push({ name: r.name.value || `dim ${i + 1}`, nominal: +r.n.value, upper: r.u.value === '' ? 0 : +r.u.value, lower: r.lo.value === '' ? 0 : +r.lo.value, direction: +r.dir.value });
+    });
+    if (dims.length < 2) missing.push(L('at least two dimensions', 'minimal dua dimensi'));
+    if (missing.length) return out.append(h('div', { class: 'warnbox' }, L('Fill: ', 'Isi: ') + missing.join(', ') + L('. Nothing is assumed.', '. Tidak ada yang diasumsikan.')));
+    const body = { dimensions: dims };
+    if (gmin.value !== '') body.required_min_gap = +gmin.value;
+    if (gmax.value !== '') body.required_max_gap = +gmax.value;
+    if (p) { p.tolStack = { dims, gmin: gmin.value, gmax: gmax.value }; savePart(); }
+    const res = await apiJSON('/solve/tolerance_stack', body, 30000).catch((e) => ({ status: 0, d: { error: e.message } }));
+    const d = res.d || {}, o = d.outputs || {};
+    if (!res.ok || d.ok === false || !o.worst_case) return out.append(h('div', { class: 'warnbox bad' }, solverErr(res, 'POST /solve/tolerance_stack') + (Array.isArray(d.errors) && d.errors.length ? ' ' + d.errors.join('; ') : '')));
+    const wc = o.worst_case, rs = o.rss;
+    out.append(h('table', { class: 'tool-tab', id: 'tolTable' },
+      h('tr', null, h('td', null, L('Nominal gap', 'Celah nominal')), h('td', null, h('b', null, `${f(o.nominal_gap, 4)} mm`))),
+      h('tr', { 'data-tol': 'wc' }, h('td', null, L('Worst case (always holds)', 'Worst case (selalu berlaku)')), h('td', null, h('b', null, `${f(wc.min, 4)} … ${f(wc.max, 4)} mm`))),
+      h('tr', { 'data-tol': 'rss' }, h('td', null, L('RSS (statistical estimate)', 'RSS (perkiraan statistik)')), h('td', null, `${f(rs.min, 4)} … ${f(rs.max, 4)} mm`))));
+    (d.checks || []).forEach((c) => out.append(h('div', { class: 'warnbox ' + (c.status === 'not_checked' ? '' : c.pass ? 'ok' : 'bad'), 'data-tol-check': c.name },
+      `${c.name}: ${f(c.value, 4)} ${c.unit} ${c.kind === 'min' ? '≥' : '≤'} ${f(c.limit, 4)} → ${c.status === 'not_checked' ? L('shown, not a decision', 'ditampilkan, bukan keputusan') : c.pass ? 'pass' : 'FAIL'}`)));
+    out.append(sourceLine(`${d.method || ''} · RSS: ${rs.assumption}`));
+    [].concat(d.warnings || []).forEach((w) => out.append(h('div', { class: 'warnbox' }, String(w))));
+  };
+  toolDlg('toldlg', L('Tolerance stack-up (1D)', 'Tumpukan toleransi (1D)'),
+    h('p', { class: 'hint' }, L('Type the dimension loop that makes one gap: nominal, upper and lower deviation as on the drawing (e.g. +0.1 / −0.05), and whether it opens or closes the gap. Worst case decides; RSS is shown as a statistical estimate.', 'Ketik rantai dimensi yang membentuk satu celah: nominal, deviasi atas dan bawah seperti di gambar (mis. +0.1 / −0.05), dan apakah membuka atau menutup celah. Worst case yang memutuskan; RSS ditampilkan sebagai perkiraan statistik.')),
+    h('table', { class: 'tool-tab', id: 'tolRows' }, h('thead', null, h('tr', null, ...[L('Name', 'Nama'), L('Nominal (mm)', 'Nominal (mm)'), L('Upper dev.', 'Dev. atas'), L('Lower dev.', 'Dev. bawah'), L('Direction', 'Arah'), ''].map((x) => h('th', null, x)))), tbody),
+    h('div', { class: 'gen-var' }, h('button', { class: 'chip', id: 'tolAdd', onclick: () => addRow() }, L('+ dimension', '+ dimensi')),
+      h('label', { class: 'visov' }, L('Required min gap (mm)', 'Celah min wajib (mm)'), gmin), h('label', { class: 'visov' }, L('Required max gap (mm)', 'Celah maks wajib (mm)'), gmax),
+      h('button', { class: 'chip primary', id: 'tolRun', onclick: run }, L('Compute', 'Hitung'))), out);
+}
 function pipeTool() {
   const p = state.part, st = (p && p.pipe) || {}, num = (v, ph) => h('input', { type: 'number', min: 0, step: 'any', class: 'visin', value: v ?? '', placeholder: ph || '' });
   const fl = h('select', { class: 'visin' }, FLUIDS.map(([k, n]) => h('option', { value: k }, n))), rho = num(st.rho, 'kg/m³'), mu = num(st.mu, 'Pa·s'), Dm = num(st.D, 'mm'), Lm = num(st.L, 'mm'), eps = num(st.eps ?? '', 'mm'), by = h('select', { class: 'visin' }, h('option', { value: 'q' }, L('flow (m³/h)', 'debit (m³/jam)')), h('option', { value: 'v' }, L('velocity (m/s)', 'kecepatan (m/s)'))), qv = num(st.q, ''), K = num(st.K ?? '', L('0 if none', '0 bila tidak ada')), dpMax = num(st.dp, L('optional', 'opsional'));
@@ -19742,6 +19852,7 @@ try { renderRibbon(); } catch (e) { /* not drawn yet */ }
     if (a === 'modalPart') return modalPart();
     if (a === 'buckling') return bucklingTool();
     if (a === 'pipeFlow') return pipeTool();
+    if (a === 'tolStack') return tolStackTool();
     if (a === 'expAP242') return exportAP242(!state.part && !!asmJob);
     if (a === 'expSW') return exportSWMacro();
     if (a === 'weldCutListShow') return weldCutListShow();
@@ -21712,7 +21823,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
     start: () => assyStart(), insert: (p) => assyInsertPart(p), rebuild: (f2) => assyRebuild(f2), auto: () => assyAuto(), tryInfo: () => state.assy2 && state.assy2.info,
     review: { rung: (pt) => reviewRung(pt), numbers: (pt) => reviewNumbers(pt), assumptions: (pt) => reviewAssumptions(pt), failure: (pt) => reviewFailure(pt), unresolved: (parts) => reviewUnresolved(parts), locked: (parts) => reviewApproveLocked(parts), reason: (parts) => reviewApproveReason(parts), post: (a2, b) => asmReviewPost(a2, b), restart: () => asmRestart(), editSizes: (a2, pt) => asmEditSizes(a2, pt), redesign: (a2, pt) => asmRedesign(a2, pt), dims: (pt) => asmRedesignDims(pt), syncSkipped: (a2, d) => asmSyncSkipped(a2, d), startDesign: () => assemblyStart(), poll: (a2) => asmPoll(a2) },
     state: () => state.assy2, select: (cid) => { assySel = cid; renderCad(); }, tool: (k) => { asmTool = k; renderCad(); },
-    run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), dfmPart, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
+    run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), dfmPart, tolStackTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
 /* D4: expose the API only after kernel/sanity.mjs (and its hashed catalog) has loaded, so every spec and door sees
  * the same shared judge from the first call. */
