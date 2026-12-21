@@ -6394,6 +6394,8 @@ function matProv(p) {
   const prov = res && res.provenance ? String(res.provenance) : '';
   if (prov) return { kind: prov, why: res.assumed_why || res.source || null };
   if (p && p.materialPicked) return { kind: 'given', why: null };
+  if (p && p.materialFromSheet === 'member') return { kind: 'standard', why: L('steel: the structural profiles are EN 10219 / EN 10056 / EN 10365 steel sections', 'baja: profil struktural adalah penampang baja EN 10219 / EN 10056 / EN 10365') };
+  if (p && p.materialFromSheet) return { kind: 'given', why: L('chosen in Base Flange', 'dipilih di Base Flange') };
   return { kind: 'assumed', why: (p && p.materialDefaultWhy)
     || L(`the brief names no material; ${pmatName(p && p.material) || 'the default'} is this workspace's default`,
          `brief tidak menyebut material; ${pmatName(p && p.material) || 'default'} adalah default ruang kerja ini`) };
@@ -7472,6 +7474,15 @@ function mouldSection(R, OC3, shape, z) {
  * of two members. Every corner is read from the sketch: the point two straight lines share and the two directions
  * that leave it. Nothing here guesses a corner or a face position. ---- */
 /* the corner at (x, y): the two straight lines that end there, and their directions away from it */
+/* Manual test 21 Dec 2026: a frame drawn as a Corner Rectangle has no line entities, so members, end caps, gussets,
+ * beads and trims all said "no straight line". A rectangle sketch is its four sides, as lines, for all of them. */
+function sketchEnts(s) {
+  const ents = (s && s.ents) || [];
+  if (ents.some((e) => e.t === 'line' && !e.c) || !s || s.prof !== 'rect' || !(+s.W > 0) || !(+s.Hh > 0)) return ents;
+  const u = +s.u || 0, v = +s.v || 0, hw = +s.W / 2, hh = +s.Hh / 2;
+  const c = [[u - hw, v - hh], [u + hw, v - hh], [u + hw, v + hh], [u - hw, v + hh]];
+  return c.map((a, i) => ({ t: 'line', a, b: c[(i + 1) % 4] }));
+}
 function weldCorner(ents, x, y) {
   const near = (p) => Math.hypot(p[0] - x, p[1] - y) <= 1e-6;
   const use = [];
@@ -7648,7 +7659,7 @@ const FEAT = {
     label: (p) => `${L('Split at Z =', 'Bagi di Z =')} ${p.parting} mm · ${p.margin} mm ${L('block', 'blok')}` },
   member: { en: 'Structural Member', id: 'Structural Member', get fields() {
       return [S('profile', 'Profile', 'Profil', weldProfileOptions(), 'SHS 40x40x3'),
-        S('trim', 'Ends', 'Ujung', [['none', ['To the sketch line (no trim)', 'Sampai garis sketch (tanpa potong)']], ['miter', ['Trimmed at shared corners (half the profile each end)', 'Dipotong di sudut bersama (setengah profil tiap ujung)']]], 'none'),
+        S('trim', 'Ends', 'Ujung', [['none', ['To the sketch line (no trim)', 'Sampai garis sketch (tanpa potong)']], ['miter', ['Butt joints at shared corners (closed corners)', 'Sambungan butt di sudut bersama (sudut tertutup)']]], 'none'),
         S('op', 'Result', 'Hasil', OPS, 'add')]; },
     label: (p) => `${p.profile}${p.trim === 'miter' ? ' · ' + L('trimmed', 'dipotong') : ''}` },
   endcap: { en: 'End Cap', id: 'End Cap', get fields() {
@@ -7976,6 +7987,15 @@ const featName = (f) => (isRecipePart(state.part) && RECIPE_TYPES.includes(Strin
 const defaults = (type) => Object.fromEntries(FEAT[type].fields.map((x) => [x.k, x.def]));
 
 /* the flat pattern of the chain: a plate of the developed length, with the bend lines where they develop to */
+/* holes of the open part that go through the Base Flange plate (0..L, 0..W), with their Ø; the rest are counted */
+function smBaseHoles(chain) {
+  const p = state.part, out = { holes: [], left: 0 }; if (!p || !chain) return out;
+  const plain = (chain.folds || []).every((fd) => !fd.edge || fd.edge === 'x+');   /* a fold on another edge moves the base in the flat */
+  (p.features || []).filter((ft) => ft.type === 'hole' && !ft.off && !ft.miss).forEach((ft) => { const q = ft.p || {};
+    const d = q.type === 'tap' ? TAP[q.M] : q.type === 'clear' ? +q.Dcat : +q.D, x = +q.x || 0, y = +q.y || 0;
+    if (plain && d > 0 && x >= 0 && x <= chain.L && y >= 0 && y <= chain.W) out.holes.push({ x, y, d }); else out.left++; });
+  return out;
+}
 function smFlatDxf(model) {
   const Lf = model.flat, w = model.w;
   const lines = ['0', 'SECTION', '2', 'ENTITIES'];
@@ -7987,6 +8007,10 @@ function smFlatDxf(model) {
     lines.push('0', 'TEXT', '8', 'NOTE', '10', String(fd.at + 1), '20', String(w + 6 + i * 5), '40', '3',
       '1', `bend ${i + 1}: ${fd.th}deg R${fd.R} K${fd.k} BA=${fd.ba.toFixed(3)} t=${model.t}`);
   });
+  /* Manual test 21 Dec 2026: the flat DXF of a bracket with 4 × Ø6.6 holes had no holes, so a laser shop would cut
+     a blank. Holes through the base plate keep their X, Y in the flat (the base is not moved by unfolding). */
+  (model.holes || []).forEach((hh) => lines.push('0', 'CIRCLE', '8', 'HOLES', '10', String(+hh.x.toFixed(4)), '20', String(+hh.y.toFixed(4)), '40', String(+(hh.d / 2).toFixed(4))));
+  if (model.holesLeft) lines.push('0', 'TEXT', '8', 'NOTE', '10', '4', '20', String(-8), '40', '3', '1', `${model.holesLeft} hole(s) not on the base plate are NOT in this flat: add them by hand`);
   lines.push('0', 'TEXT', '8', 'NOTE', '10', '4', '20', String(w + 6 + model.folds.length * 5), '40', '3.5',
     '1', `flat ${Lf.toFixed(2)} x ${w} mm, t=${model.t}`);
   lines.push('0', 'ENDSEC', '0', 'EOF');
@@ -8128,7 +8152,11 @@ async function buildPart(pArg) {
     const f2 = p.features.find((x) => x.id === id);
     if (!f2 || f2.type !== 'sketch') throw new Error(L('Pick an existing Sketch step in the form.', 'Pilih langkah Sketch yang sudah ada di form.'));
     const s2 = { ...f2.p, ...(dims[f2.id] || {}) };
-    return { f: f2, s: s2, at: sketchAt(s2) };
+    /* Manual test 21 Dec 2026: a weld bead on an 800 x 600 SHS frame sat 20 mm above the members. The sketch was on
+       Z 0 when the members were built; asked again later, "top of the body" had become Z 40. A sketch keeps the plane
+       it was built on. */
+    const built = sketches.find((x) => x.id === f2.id);
+    return { f: f2, s: s2, at: built ? built.at : sketchAt(s2) };
   };
   /* Smart Dimension: a dimension step drives one size of the sketch it points at, so the sketch is built with that value.
      Errors are kept in dimErr and raised in the dim step, because the loop below clears ft.err on every pass. */
@@ -8277,7 +8305,7 @@ async function buildPart(pArg) {
         /* S21: an ellipse or spline profile is checked here, so the tree marks the sketch step that is wrong, not
            only the extrude that would have used it. */
         if (driven.prof === 'ellipse' || driven.prof === 'spline') s21Check(driven);
-        sketch = { s: driven, at: sketchAt(driven) }; sketches.push(sketch);
+        sketch = { s: driven, at: sketchAt(driven), id: ft.id }; sketches.push(sketch);
         /* v67: for the SolidWorks macro. Guarded so buildPart also runs where SW_AT does not exist (the tests
            lift this function out of the page), instead of failing the sketch step with "SW_AT is not defined". */
         if (typeof SW_AT !== 'undefined') SW_AT.set(ft, { s: driven, at: sketch.at });
@@ -8339,9 +8367,12 @@ async function buildPart(pArg) {
         if (q.type === 'cbore') { if (!(+q.cbD > d)) throw new Error(L('Counterbore Ø must be larger than the hole.', 'Ø counterbore harus lebih besar dari lubang.')); t = t.fuse(R.makeCylinder(+q.cbD / 2, pos(q.cbH) + 1, [+q.x, +q.y, top - +q.cbH], [0, 0, 1])); }
         if (q.depthMode === 'thru') t = t.translate([0, 0, -1]);
         const before = R.measureVolume(body); apply(t, 'cut');
-        if (Math.abs(R.measureVolume(body) - before) < 1e-6) ft.note = L('The hole misses the body: nothing was removed.', 'Lubang tidak mengenai body: tidak ada yang terbuang.');
+        /* Manual test 21 Dec 2026: this miss note was overwritten by the ISO 273 / tap note on the next line, so a
+           hole placed off the part (a grid centred on 0,0 over a Base Flange that starts at 0,0) passed in silence. */
+        const missed = Math.abs(R.measureVolume(body) - before) < 1e-6;
         if (q.type === 'clear') { ft.note = L(`Ø${dcl} = ISO 273 ${q.series || 'medium'} clearance for ${q.M} (${catSrcText(q.M)}).`, `Ø${dcl} = clearance ISO 273 ${q.series || 'medium'} untuk ${q.M} (${catSrcText(q.M)}).`); ft.src = CAT.src[q.M] === 'studio' ? 'standard:ISO 273 ' + (q.series || 'medium') + ' (Studio copy)' : 'standard:ISO 273 ' + (q.series || 'medium') + ' (solver catalog)'; }
         if (q.type === 'tap') ft.note = L(`Tap drill Ø${TAP[q.M]} (ISO 2306). The thread itself is not modelled; it is listed for the drawing.`, `Bor Ø${TAP[q.M]} (ISO 2306). Ulirnya sendiri tidak dimodelkan; dicatat untuk gambar kerja.`);
+        if (missed) { ft.miss = true; ft.note = L(`The hole at X ${f(+q.x || 0, 1)}, Y ${f(+q.y || 0, 1)} misses the body: nothing was removed. `, `Lubang di X ${f(+q.x || 0, 1)}, Y ${f(+q.y || 0, 1)} tidak mengenai body: tidak ada yang terbuang. `) + (ft.note || ''); } else ft.miss = false;
       } else if (ft.type === 'edge') {
         if (!body) throw new Error(L('Edges need a body.', 'Tepi butuh body.'));
         const [mn, mx] = bb(), r = pos(q.r), fl = q.which === 'vertical' ? (e) => e.inDirection('Z') : q.which === 'top' ? (e) => e.inPlane('XY', mx[2]) : q.which === 'bottom' ? (e) => e.inPlane('XY', mn[2]) : undefined;
@@ -8395,8 +8426,8 @@ async function buildPart(pArg) {
         if (!prof) throw new Error(L('Pick a profile from the table.', 'Pilih profil dari tabel.'));
         if (!sketch) throw new Error(L('A structural member needs a sketch with straight lines before it.', 'Structural member butuh sketch dengan garis lurus sebelumnya.'));
         if (sketch.s.plane !== 'XY') throw new Error(L('Members run along sketch lines on XY in this build; the cut list carries the length.', 'Member mengikuti garis sketch di XY pada build ini; daftar potong membawa panjangnya.'));
-        const lines = (sketch.s.ents || []).filter((e) => e.t === 'line' && !e.c);
-        if (!lines.length) throw new Error(L('This sketch has no straight line to run a member along.', 'Sketch ini tidak punya garis lurus untuk member.'));
+        const lines = sketchEnts(sketch.s).filter((e) => e.t === 'line' && !e.c);
+        if (!lines.length) throw new Error(L('This sketch has no straight line to run a member along (draw Lines or a Corner Rectangle).', 'Sketch ini tidak punya garis lurus untuk member (gambar Line atau Corner Rectangle).'));
         const allEnds = lines.flatMap((e) => [e.a, e.b]);
         const sharedEnd = (pt) => allEnds.filter((o) => Math.hypot(o[0] - pt[0], o[1] - pt[1]) < 1e-6).length > 1;
         const at = sketch.at, cut = [];
@@ -8405,8 +8436,14 @@ async function buildPart(pArg) {
           const dx = e0.b[0] - e0.a[0], dy = e0.b[1] - e0.a[1], len0 = Math.hypot(dx, dy);
           if (!(len0 > 1e-6)) continue;
           const ux = dx / len0, uy = dy / len0, w = weldWidth(prof);
-          const ca = q.trim === 'miter' && sharedEnd(e0.a) ? w / 2 : 0;
-          const cb = q.trim === 'miter' && sharedEnd(e0.b) ? w / 2 : 0;
+          /* Manual test 21 Dec 2026: "Trimmed at shared corners" shortened BOTH members by w/2 at a corner, which left
+             a w x w hole at every outer corner of a rectangular frame (and "no trim" overlapped them and still left
+             the corner open). A shared corner is now a butt joint: the member that comes first in the sketch runs
+             w/2 past the corner and the other stops w/2 short, so the corner is closed and nothing overlaps. */
+          const endAdj = (pt) => { if (q.trim !== 'miter') return 0; const idx = lines.indexOf(e0);
+            const others = lines.map((o, j) => [o, j]).filter(([o, j]) => j !== idx && [o.a, o.b].some((c) => Math.hypot(c[0] - pt[0], c[1] - pt[1]) < 1e-6));
+            if (!others.length) return 0; return others.every(([, j]) => idx < j) ? -w / 2 : w / 2; };
+          const ca = endAdj(e0.a), cb = endAdj(e0.b);
           const len = len0 - ca - cb;
           if (!(len > 0.5)) throw new Error(L(`A ${f(len0, 1)} mm member is shorter than its trims (${f(ca + cb, 1)} mm): use a smaller profile or no trim.`, `Member ${f(len0, 1)} mm lebih pendek dari potongannya (${f(ca + cb, 1)} mm): pakai profil lebih kecil atau tanpa potong.`));
           const t = weldMemberSolid(R, prof, len)
@@ -8425,7 +8462,7 @@ async function buildPart(pArg) {
         if (!f2 || f2.type !== 'sketch') throw new Error(L('Pick the sketch the members run along.', 'Pilih sketch tempat member berjalan.'));
         const s2 = { ...f2.p, ...(dims[f2.id] || {}) };
         const at2 = sketchAt(s2), tMm = pos(q.t), w = weldWidth(prof);
-        const lines = (s2.ents || []).filter((e) => e.t === 'line' && !e.c);
+        const lines = sketchEnts(s2).filter((e) => e.t === 'line' && !e.c);
         if (!lines.length) throw new Error(L('That sketch has no straight line to cap.', 'Sketch itu tidak punya garis lurus untuk ditutup.'));
         if (s2.plane !== 'XY') throw new Error(L('End caps follow members on XY in this build.', 'Tutup ujung mengikuti member di XY pada build ini.'));
         let n = 0;
@@ -8482,7 +8519,7 @@ async function buildPart(pArg) {
         if (!bead && prof.kind === 'chs') throw new Error(L('A gusset plate sits on a flat face, and a round tube (CHS) has none. Pick SHS, L, UPN or IPE.', 'Pelat gusset duduk di muka datar, dan tabung bundar (CHS) tidak punya. Pilih SHS, L, UPN, atau IPE.'));
         const A = pickSketch(q.sketch);
         if (A.s.plane !== 'XY') throw new Error(L('Gussets and beads are placed from a sketch on XY in this build.', 'Gusset dan bead ditempatkan dari sketch di XY pada build ini.'));
-        const cx = +q.cx || 0, cy = +q.cy || 0, k = weldCorner(A.s.ents || [], cx, cy);
+        const cx = +q.cx || 0, cy = +q.cy || 0, k = weldCorner(sketchEnts(A.s), cx, cy);
         if (!k) throw new Error(L(`No two straight lines meet at (${f(cx, 1)}, ${f(cy, 1)}) in that sketch. Type a corner: an end two lines share.`, `Tidak ada dua garis lurus yang bertemu di (${f(cx, 1)}, ${f(cy, 1)}) pada sketch itu. Ketik sebuah sudut: ujung yang dipakai dua garis.`));
         const before = body ? R.measureVolume(body) : 0;
         const solid = bead ? weldBeadSolid(R, k, prof, pos(q.leg), A.at) : weldGussetSolid(R, k, prof, pos(q.lg), pos(q.lh), pos(q.t), A.at);
@@ -8979,7 +9016,7 @@ async function buildPart(pArg) {
         const f2 = p.features.find((x) => x.id === q.sketch);
         if (!f2 || f2.type !== 'sketch') throw new Error(L('Pick the sketch whose line runs the cutter member.', 'Pilih sketch yang garisnya menjadi member pemotong.'));
         const s2 = { ...f2.p, ...(dims[f2.id] || {}) };
-        const lines = (s2.ents || []).filter((e) => e.t === 'line' && !e.c);
+        const lines = sketchEnts(s2).filter((e) => e.t === 'line' && !e.c);
         if (!lines.length) throw new Error(L('That sketch has no straight line to run the cutter along.', 'Sketch itu tidak punya garis lurus untuk lintasan pemotong.'));
         if (s2.plane !== 'XY') throw new Error(L('Trim/Extend follows members on XY in this build.', 'Trim/Extend mengikuti member di XY pada build ini.'));
         const w = weldWidth(prof), ext = Math.max(0, +q.extend || 0), at2 = sketchAt(s2);
@@ -9206,6 +9243,15 @@ let partShape = null;
 let lastKernelBuild = null; /* J2: the last buildPart() output, so judgeAfterBuild can measure it */
 async function rebuildPart(fit) {
   if (!state.part) return;
+  /* Manual test 21 Dec 2026: a Base Flange set to Steel used Steel for its K-factor while the mass used the part's
+   * default Aluminium 6061 (32.4 g instead of 94.2 g for 100 x 60 x 2). The sheet's material is the engineer's choice
+   * for this part, so it becomes the part material unless the engineer picked one in the material list. */
+  { const sp = state.part, sb = (sp.features || []).find((x) => x.type === 'smbase' && !x.off);
+    if (sb && !sp.materialPicked && sb.p && PMAT[sb.p.material || 'steel'] && sp.material !== (sb.p.material || 'steel')) { sp.material = sb.p.material || 'steel'; sp.materialFromSheet = true; }
+    /* Same test: a frame of EN 10219 SHS members weighed 3.16 kg in the default Aluminium 6061 while the profile table
+       says 3.3 kg/m of steel. Every profile in the member table is a steel section standard (EN 10219, EN 10056,
+       EN 10365), so a part built from members is steel unless the engineer picked a material. */
+    else if (!sb && !sp.materialPicked && (sp.features || []).some((x) => x.type === 'member' && !x.off) && sp.material !== 'steel') { sp.material = 'steel'; sp.materialFromSheet = 'member'; } }
   /* D4: deterministic pre-build sanity from the recipe + origins before the kernel is called. A conflict/fail blocks
    * the kernel; warnings pass through and stay visible in Checks and the contract panel. */
   /* PR S brief-first: with a brief on record the interface guard runs before a manual build,
@@ -9367,7 +9413,11 @@ function partTool(k, preset, label) {
     startPart();
   }
   if (k === 'measure') { partArm = null; partSel = 'measure'; cadTab = 'design'; renderCad(); return; }
-  const first = !state.part.features.some((f) => f.type === 'shape' || f.type === 'push');
+  /* Manual test 21 Dec 2026: on a sheet-metal part (Base Flange + Edge Flange) Hole Wizard said "needs a body first"
+   * and opened New Shape: only Box/Cylinder and Extrude counted as a body. Any step that made a solid counts, and so
+   * does a part the kernel has already measured with a volume. */
+  const BODY_STEPS = ['shape', 'push', 'revolve', 'sweep', 'loft', 'gear', 'smbase', 'smconvert', 'member', 'surfthick', 'text', 'boss'];
+  const first = !(state.part.features.some((f) => BODY_STEPS.includes(f.type) && !f.off) || (typeof partInfo !== 'undefined' && partInfo && partInfo.vol > 0));
   /* Push/Pull, Revolve and Smart Dimension all work on a sketch before there is a body */
   if (first && !['shape', 'gear', 'sketch', 'text', 'push', 'revolve', 'refplane', 'refaxis', 'csys', 'sweep', 'loft', 'rib', 'dim', 'surfext', 'surfrev', 'surfloft', 'surfsweep', 'surfplane', 'surfoffset', 'surfknit', 'surfthick', 'member', 'gusset', 'weld',
     'smbase', 'smedge', 'smmiter', 'smbend', 'smunfold', 'smflatten', 'smrelief', 'smconvert'].includes(k)) { say(para(L(`${FEAT[k].en} needs a body first. Start with a primitive (Box, Cylinder…) or Sketch → Extruded Boss.`, `${FEAT[k].id} butuh body dulu. Mulai dengan primitive (Box, Cylinder…) atau Sketch → Extruded Boss.`), 'm')); k = 'shape'; preset = null; label = null; }
@@ -11234,6 +11284,8 @@ function renderPartCad() {
     h('li', null, h('span', { class: 'cdot ' + (partBusy ? 'run' : bad.length ? 'bad' : I ? 'ok' : ''), 'aria-hidden': 'true' }), h('b', null, L('Model', 'Model')),
       h('span', null, partBusy ? L('rebuilding…', 'membangun ulang…') : bad.length ? L(`${bad.length} feature(s) failed — see the tree`, `${bad.length} fitur gagal — lihat pohon`) : I ? (I.surface ? L(`surface · ${p.features.filter((f) => !f.off).length} features · no volume yet`, `surface · ${p.features.filter((f) => !f.off).length} fitur · belum ada volume`) : L(`solid · ${p.features.filter((f) => !f.off).length} features`, `solid · ${p.features.filter((f) => !f.off).length} fitur`)) : L('empty', 'kosong'))),
     I ? h('li', null, h('span', { class: 'cdot ok', 'aria-hidden': 'true' }), h('b', null, L('Size', 'Ukuran')), h('span', null, I.size.map((x) => dimFmt(x)).join(' × ') + ' mm')) : null,
+    (() => { const miss = p.features.filter((f) => !f.off && f.miss); return miss.length ? h('li', { id: 'chkHoleMiss' }, h('span', { class: 'cdot warn', 'aria-hidden': 'true' }), h('b', null, L('Holes', 'Lubang')),
+      h('span', null, L(`${miss.length} hole(s) miss the body: steps ${miss.map((f) => p.features.indexOf(f) + 1).join(', ')}`, `${miss.length} lubang tidak mengenai body: langkah ${miss.map((f) => p.features.indexOf(f) + 1).join(', ')}`))) : null; })(),
     (() => { const ms = matStatus(p); const mg = I && !I.surface && I.vol != null && ms.rho != null ? I.vol * ms.rho / 1e6 : null;
       return h('li', { 'data-mass-check': mg != null ? 'ok' : 'not_checked', title: ms.source || ms.notChecked || '' },
         h('span', { class: 'cdot ' + (mg != null ? 'ok' : 'warn'), 'aria-hidden': 'true' }), h('b', null, L('Mass', 'Massa')),
@@ -13885,10 +13937,29 @@ function feaWhere(mesh, map, id) {
   if (!pts.length) return null; /* no triangles on this face: nothing to send, and a box of Infinity is null in JSON */
   const e = 0.02; return { box: [mn.map((x) => +(x - e).toFixed(4)), mx.map((x) => +(x + e).toFixed(4))] };
 }
+/* Manual test of 21 Dec 2026: a part in C45 sent "c45" to /dfm/part and the solver refused it ("material: must be one
+ * of ..."). The solver's DFM and FEA tables have material families, not grades. A grade is sent as its family only
+ * where that is honest, and the screen says which row was used:
+ *  - DFM rules are per family (machining, casting, printing do not change between C45 and S235): family used;
+ *  - FEA compares von Mises with the row's yield. The steel row is S235 (ReH 235 MPa), below C45 and 42CrMo4, so it
+ *    is conservative and used with a note; the aluminium row is 6061-T6 (Rp0.2 276 MPa), above EN AW-6082 T6, so it
+ *    is NOT substituted; bronze has no row at all. Those two refuse with the reason. */
+const SOLVER_FAMILY = { c45: { fam: 'steel', fea: true }, '42crmo4': { fam: 'steel', fea: true }, en_aw_6082_t6: { fam: 'aluminium', fea: false }, bronze_cusn8: { fam: null, fea: false } };
+function solverMat(p, use) {
+  const k = p && p.material, row = SOLVER_FAMILY[k];
+  if (!row) return { mat: k, note: null, refuse: null };
+  const name = pmatName(k);
+  if (!row.fam) return { mat: null, note: null, refuse: L(`The solver has no ${use === 'fea' ? 'FEA' : 'DFM'} row for ${name}; no other material is used in its place.`, `Solver tidak punya baris ${use === 'fea' ? 'FEA' : 'DFM'} untuk ${name}; tidak ada material lain yang dipakai sebagai gantinya.`) };
+  if (use === 'fea' && !row.fea) return { mat: null, note: null, refuse: L(`The solver's ${row.fam} row (6061-T6, Rp0.2 276 MPa) is stronger than ${name}, so it is not used in its place: FEA not run for this material.`, `Baris ${row.fam} di solver (6061-T6, Rp0.2 276 MPa) lebih kuat dari ${name}, jadi tidak dipakai sebagai gantinya: FEA tidak dijalankan untuk material ini.`) };
+  return { mat: row.fam, refuse: null, note: use === 'fea'
+    ? L(`${name} is sent as the solver's steel row (S235, ReH 235 MPa, E 210 GPa): the stresses are the same, the safety factor is conservative.`, `${name} dikirim sebagai baris baja solver (S235, ReH 235 MPa, E 210 GPa): tegangannya sama, faktor keamanannya konservatif.`)
+    : L(`${name} is checked with the solver's ${row.fam} rules (DFM rules are per material family).`, `${name} dicek dengan aturan ${row.fam} solver (aturan DFM per keluarga material).`) };
+}
 /* request in the solver's v0.30 contract: kernel triangles + selectors; the face picked is sent as its box or cylinder */
 function feaBody(p, mesh, s) {
   const map = mesh.map || feaTriFace(mesh);
-  const b = { positions: Array.from(mesh.v, (x) => +x.toFixed(4)), indices: Array.from(mesh.t), material: p.material, reply_language: 'en', name: p.name,
+  const sm = solverMat(p, 'fea'); if (sm.refuse) throw new Error(sm.refuse);
+  const b = { positions: Array.from(mesh.v, (x) => +x.toFixed(4)), indices: Array.from(mesh.t), material: sm.mat, reply_language: 'en', name: p.name,
     supports: s.supports.map((x) => ({ where: feaWhere(mesh, map, x.face) })),
     loads: s.loads.map((x) => ({ force_N: [+x.fx || 0, +x.fy || 0, +x.fz || 0], where: feaWhere(mesh, map, x.face) })),
     design_factor: +s.sf || 2, convergence_study: !!s.conv };
@@ -17156,7 +17227,12 @@ function drawHoles(circles) {
     if (!g) out.push(g = { ax, r: c.r, c: c.c.slice(), lo: c.c[ax], hi: c.c[ax] });
     g.lo = Math.min(g.lo, c.c[ax]); g.hi = Math.max(g.hi, c.c[ax]);
   }
-  return out;
+  /* Manual test 21 Dec 2026: a chamfered Ø30 bore drew "Ø32" on top of "Ø30" (and 6× Ø11 on 6× Ø9, Ø118 on Ø120).
+   * A chamfer or countersink leaves one circle at a single level, concentric with the real cylinder, which has two
+   * circles at different levels. A circle with no extent along its axis that shares its axis with a cylinder that
+   * has one is the edge of a cone, not a diameter to dimension. */
+  const same = (a, b) => a.ax === b.ax && [0, 1, 2].filter((i) => i !== a.ax).every((i) => Math.abs(a.c[i] - b.c[i]) < t);
+  return out.filter((g) => !(g.hi - g.lo < t && out.some((k) => k !== g && k.hi - k.lo >= t && same(g, k))));
 }
 function drawingSheet(p, vw, circles = [], ui = false, planes = [], geo = null, section = null) {
   const SEC = section || (sheetCtx && sheetCtx.section) || null;
@@ -18983,6 +19059,14 @@ function toolDlg(id, title, ...body) {
     h('div', { class: 'lib-in tool-in' }, h('div', { class: 'lib-h' }, h('b', null, title), h('button', { class: 'x', 'aria-label': L('Close', 'Tutup'), onclick: close }, '✕')), ...body));
   document.body.append(dlg); return dlg;
 }
+/* Manual test 21 Dec 2026: Esc did not close a tool dialog (DFM, drawing, tolerance, ...), so the ribbon behind it
+ * stayed blocked until the ✕ was found. Esc closes the topmost one; an Esc inside a select or a menu is left alone. */
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.defaultPrevented || (e.target && e.target.tagName === 'SELECT')) return;
+  const open = [...document.querySelectorAll('.libdlg[role=dialog]')].filter((d) => d.offsetParent || d.getClientRects().length);
+  const top = open[open.length - 1]; if (!top) return;
+  const x = top.querySelector('.lib-h .x, button.x[aria-label]'); if (x) { x.click(); e.preventDefault(); }
+});
 function fieldLegend(title, lo, hi, sub, reverse) {
   const lg = $('#legend'); if (!lg) return; lg.hidden = false; lg.innerHTML = '';
   const stops = Array.from({ length: 11 }, (_, i) => turboJS(reverse ? 1 - i / 10 : i / 10)).reverse(), ticks = Array.from({ length: 6 }, (_, i) => hi - (hi - lo) * i / 5);
@@ -19006,6 +19090,9 @@ const dfmDrillRows = (finding) => (finding && Array.isArray(finding.diameters_mm
   ? finding.diameters_mm.map((r) => ({ d: +r.d_mm, drill: +r.standard_drill_mm, holes: +r.holes || 1, in_series: r.in_series !== false })) : null);
 /* one value label for every finding: the drill check is a hole count whatever unit the solver sends */
 const dfmFindingValue = (finding) => { const x = finding || {};
+  /* manual test 21 Dec: on a fail the solver's value is the LIST of diameters outside the series (unit mm), on a pass
+   * it is the hole count; "30 hole(s)" for a Ø30 bore read as thirty holes. */
+  if (x.id === 'drill_size' && Array.isArray(x.value)) return `Ø${x.value.map((d) => f(+d, Number.isInteger(+d) ? 0 : 3)).join(', ')} mm ${x.status === 'warn' ? L('above the drill table', 'di atas tabel bor') : L('outside the series', 'di luar seri')}`;
   if (x.id === 'drill_size' && x.value != null) return `${f(x.value, Number.isInteger(+x.value) ? 0 : 3)} ${L('hole(s)', 'lubang')}`;
   if (x.value == null) return '';
   if (x.unit === 'fraction') return `${f(100 * x.value, 1)} %`;
@@ -19037,10 +19124,26 @@ async function dfmPart(focus) {
   const holes = await dfmHoles(p), procSel = h('select', { class: 'visin' }, DFM_PROC.map(([k, lab]) => h('option', { value: k }, lab))), matTxt = pmatName(p.material);
   procSel.value = focus === 'draft' ? 'cast' : (p.gen && DFM_PROC.some(([k]) => k === p.gen.process) ? p.gen.process : (p.dfmProc || 'cnc'));
   const out = h('div', { class: 'tool-out' });
-  const run = async () => { p.dfmProc = procSel.value; savePart(); out.innerHTML = ''; out.append(para(L('Measuring the mesh…', 'Mengukur mesh…'), 'm'));
-    const body = { positions: Array.from(mesh.v, (x) => +x.toFixed(4)), indices: Array.from(mesh.t), process: procSel.value, material: p.material, holes: holes.map((x) => ({ d: x.d })), build_direction: [0, 0, 1], pull_direction: [0, 0, 1] };
+  /* Manual test 21 Dec 2026: the dialog checks once on opening (last process); choosing Sheet metal and pressing Check
+     while that first answer was still on its way showed the CNC answer last. Only the newest request may paint. */
+  let seq = 0;
+  const run = async () => { const my = ++seq; p.dfmProc = procSel.value; savePart(); out.innerHTML = ''; out.append(para(L('Measuring the mesh…', 'Mengukur mesh…'), 'm'));
+    const sm = solverMat(p, 'dfm'); if (sm.refuse) { out.innerHTML = ''; return out.append(h('div', { class: 'warnbox bad', id: 'dfmMatRefused' }, sm.refuse)); }
+    if (sm.note) out.append(h('div', { class: 'hint', id: 'dfmMatNote' }, sm.note));
+    const body = { positions: Array.from(mesh.v, (x) => +x.toFixed(4)), indices: Array.from(mesh.t), process: procSel.value, material: sm.mat, holes: holes.map((x) => ({ d: x.d })), build_direction: [0, 0, 1], pull_direction: [0, 0, 1] };
+    /* Manual test 21 Dec 2026: a sheet bracket said "bend radius / hole to bend: not checked" although the part
+       knows its thickness, its bend radius and where its holes are. Send them: the solver has the rules. */
+    /* same test: a frame with a 6 mm Weld Bead step said "no fillet leg was declared"; the step declares it */
+    const legs = (p.features || []).filter((x) => x.type === 'weld' && !x.off && !x.err && +(x.p || {}).leg > 0).map((x) => +x.p.leg);
+    if (legs.length) body.fillet_leg_mm = Math.min(...legs);
+    const shp = typeof partInfo !== 'undefined' && partInfo && partInfo.sheet;
+    if (shp) { body.sheet = { thickness_mm: shp.t, bend_radius_mm: shp.R };
+      body.bends = (shp.folds || []).map((fd) => ({ radius_mm: fd.R }));
+      const hs = smBaseHoles(shp), lines = (shp.folds || []).filter((fd) => !fd.edge || fd.edge === 'x+').map((fd) => fd.at);
+      if (hs.holes.length && lines.length && !hs.left) body.holes = hs.holes.map((x) => ({ d: x.d, center_to_bend_mm: +Math.min(...lines.map((at) => Math.abs(at - x.x))).toFixed(4) })); }
     const res = await apiJSON('/dfm/part', body, 120000).catch((e) => ({ status: 0, d: { error: e.message } }));
-    out.innerHTML = ''; const d = res.d || {}, o = d.outputs || d;
+    if (my !== seq) return;
+    out.innerHTML = ''; if (sm.note) out.append(h('div', { class: 'hint', id: 'dfmMatNote' }, sm.note)); const d = res.d || {}, o = d.outputs || d;
     if (!res.ok || !o.findings) return out.append(h('div', { class: 'warnbox bad' }, solverErr(res, 'POST /dfm/part')));
     p.dfm = { proc: procSel.value, at: Date.now(), summary: o.summary || null }; savePart(); if (typeof renderCad === 'function') renderCad();
     const w = o.wall || {}, note = dfmWallNote(w);
@@ -19141,9 +19244,10 @@ async function modalPart() {
     if (rec.status === 'running') return;
     if (!s.supports.length) { out.innerHTML = ''; return out.append(h('div', { class: 'warnbox' }, L('Pick at least one support face first (Part Stress → Pick support faces). The frequencies depend on how the part is held; nothing is assumed.', 'Pilih minimal satu muka tumpuan dulu (Part Stress → Pilih muka tumpuan). Frekuensi bergantung cara part ditahan; tidak ada yang diasumsikan.')), h('div', { class: 'gen-var' }, h('button', { class: 'chip', onclick: () => { $('#modaldlg').remove(); partTool('fea'); } }, L('Open Part Stress setup', 'Buka pengaturan Part Stress')))); }
     p.modalMin = minF.value; savePart(); out.innerHTML = '';
+    const sm = solverMat(p, 'fea'); if (sm.refuse) { rec.status = 'failed'; rec.err = sm.refuse; paint(); return out.append(h('div', { class: 'warnbox bad' }, sm.refuse)); }
     Object.assign(rec, { status: 'running', t0: performance.now(), secs: null, err: null });
     ctrl = new AbortController(); paint(); tick = setInterval(paint, 1000);
-    const body = { positions: Array.from(mesh.v, (x) => +x.toFixed(4)), indices: Array.from(mesh.t), material: p.material, supports: s.supports.map((x) => ({ where: feaWhere(mesh, mesh.map, x.face) })), n_modes: +nm.value };
+    const body = { positions: Array.from(mesh.v, (x) => +x.toFixed(4)), indices: Array.from(mesh.t), material: sm.mat, supports: s.supports.map((x) => ({ where: feaWhere(mesh, mesh.map, x.face) })), n_modes: +nm.value };
     if (+minF.value > 0) body.min_frequency_hz = +minF.value;
     let res;
     try { res = await apiJSON('/solve/modal_part_3d', body, 240000, ctrl.signal); }
@@ -20095,6 +20199,14 @@ function sheetMetalDxf(flat, p) {
 function sheetMetalPanel() {
   const old = $('#smdlg'); if (old) old.remove();
   const p = { t: 2, r: 2, angleDeg: 90, k: K_DEFAULT.steel, material: 'steel', width: 100, legA: 60, legB: 40, legs: [60, 40] };
+  /* Manual test 21 Dec 2026: with a 100 x 60 x 2 bracket open (leg 30), this calculator still showed its own example
+   * (A 60, B 40, width 100) and a green "Flat pattern length = 96.52 mm" above the part's real 134.52 mm. With a
+   * one-bend sheet part open, the calculator starts from that part (outside lengths A = L + R + t, B = leg + R + t);
+   * otherwise it says it is a calculator, not the open part. */
+  const sp = typeof partInfo !== 'undefined' && partInfo && partInfo.sheet;
+  const one = sp && Array.isArray(sp.folds) && sp.folds.length === 1 ? sp.folds[0] : null;
+  if (one) Object.assign(p, { t: sp.t, r: one.R, angleDeg: one.th, k: one.k, material: sp.mat || 'steel', width: sp.W,
+    legA: +(sp.L + one.R + sp.t).toFixed(4), legB: +(one.F + one.R + sp.t).toFixed(4) }), p.legs = [p.legA, p.legB], p.fromPart = true;
   const out = h('div', { class: 'sm-out' });
   const close = () => { const el = $('#smdlg'); if (el) el.remove(); };
   const field = (label, key, step) => {
@@ -20109,7 +20221,9 @@ function sheetMetalPanel() {
       h('div', null, `Bend allowance BA = θ·(R + K·t) = ${f2.ba_mm.toFixed(3)} mm`),
       h('div', null, `Setback = (R + t)·tan(θ/2) = ${f2.setback_mm.toFixed(3)} mm`),
       h('div', null, `Straight length = ${f2.straight_mm.toFixed(2)} mm`),
-      h('div', { class: 'sm-flat' }, `Flat pattern length = ${f2.flat_mm.toFixed(2)} mm · width ${p.width} mm`)),
+      h('div', { class: 'sm-flat' }, `Flat pattern length = ${f2.flat_mm.toFixed(2)} mm · width ${p.width} mm`),
+      h('div', { class: 'hint', id: 'smCalcOrigin' }, p.fromPart ? L('Started from the open part (outside lengths A = L + R + t, B = leg + R + t); change a value to try another bend.', 'Dimulai dari part yang terbuka (panjang luar A = L + R + t, B = kaki + R + t); ubah nilai untuk mencoba tekukan lain.')
+        : L('A one-bend calculator with example values, not the open part.', 'Kalkulator satu tekukan dengan nilai contoh, bukan part yang terbuka.'))),
       para(L(K_SOURCE.replace('workshop default, change it to your tooling sheet', 'workshop default, change it to your tooling sheet.'), K_SOURCE), 'm'),
       h('p', { class: 'hint' }, L('The folded 3D part and the DXF below use this flat length; the bend line is drawn in layer BEND.', 'Part 3D terlipat dan DXF di bawah memakai panjang bentangan ini; garis tekuk digambar di layer BEND.')));
     window.__lastFlat = f2;
@@ -20118,7 +20232,10 @@ function sheetMetalPanel() {
     if (chain) out.append(h('div', { class: 'sm-f', 'data-chain': String(chain.folds.length) },
       h('div', null, L(`From the open part: ${chain.folds.length} bend(s), developed length ${f(chain.flat, 2)} mm, t ${f(chain.t, 2)} mm, ${f(chain.W, 1)} mm wide`,
         `Dari part yang terbuka: ${chain.folds.length} tekukan, bentangan ${f(chain.flat, 2)} mm, t ${f(chain.t, 2)} mm, lebar ${f(chain.W, 1)} mm`)),
-      h('button', { class: 'chip primary', id: 'sm-chain-dxf', onclick: () => dlText(smFlatDxf({ flat: chain.flat, w: chain.W, t: chain.t, folds: chain.folds }), 'idris-flat-chain.dxf', 'application/dxf') },
+      (() => { const hs = smBaseHoles(chain); return h('div', { class: 'hint', id: 'smHolesNote' }, hs.left
+        ? L(`${hs.holes.length} hole(s) through the base plate are in the DXF; ${hs.left} hole(s) elsewhere are not unfolded and are listed in the DXF note.`, `${hs.holes.length} lubang di pelat dasar ada di DXF; ${hs.left} lubang lain tidak dibentangkan dan dicatat di DXF.`)
+        : L(`${hs.holes.length} hole(s) through the base plate are in the DXF (layer HOLES).`, `${hs.holes.length} lubang di pelat dasar ada di DXF (layer HOLES).`)); })(),
+      h('button', { class: 'chip primary', id: 'sm-chain-dxf', onclick: () => { const hs = smBaseHoles(chain); dlText(smFlatDxf({ flat: chain.flat, w: chain.W, t: chain.t, folds: chain.folds, holes: hs.holes, holesLeft: hs.left }), 'idris-flat-chain.dxf', 'application/dxf'); } },
         L("Download the part's flat DXF", 'Unduh DXF bentangan part'))));
   };
   const dlg = h('div', { class: 'libdlg', id: 'smdlg', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Sheet Metal', onclick: (e) => { if (e.target === dlg) close(); } },
@@ -22005,7 +22122,10 @@ loadSanity().then(() => {
   }
 
   const st = document.createElement('style');
+  /* Manual test 21 Dec 2026: no rule hid .hide here, so the Work loop panel sat open over the feature tree, Checks
+   * and the Add & build button of a long form from the first step of every hand-built part (it blocked the click). */
   st.textContent = `.wlchip{position:fixed;left:14px;bottom:14px;z-index:60}
+ .wlpanel.hide,.wlpanel .chip.hide{display:none}
  .wlpanel{position:fixed;left:14px;bottom:52px;width:min(460px,94vw);max-height:64vh;overflow:auto;z-index:61;
    background:#15171b;color:#e8e9ec;border:1px solid #333842;border-radius:10px;box-shadow:0 10px 30px #0008;font-size:12px}
  .wlhead{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid #2a2e36;position:sticky;top:0;background:#15171b}

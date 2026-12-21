@@ -63,7 +63,7 @@ jobs:
           files=(tests/p-honest-*.spec.mjs)
           # D6: the new S2/S3 specs and the shared-module copy check are part of the same blocking gate. The list is
           # checked for existence so a branch in the stack that predates one spec still gates on the ones it has.
-          for name in b1-verdict-display s2-1-origin-units-executor s2-4-needs-input s2-3-gear-stage1 s2-3-gear-stage2 s3-4-sanity-executor s3-5-honest-rebuild e3-executor-contract-judge e4-auto-assembly-bolts j2-studio-measured j3-bolt-pattern d0-demo-gearbox no-duplicate-functions manual-asm uji-final-b10-b28 b97-ranking-honest cad-gaps-21des; do
+          for name in b1-verdict-display s2-1-origin-units-executor s2-4-needs-input s2-3-gear-stage1 s2-3-gear-stage2 s3-4-sanity-executor s3-5-honest-rebuild e3-executor-contract-judge e4-auto-assembly-bolts j2-studio-measured j3-bolt-pattern d0-demo-gearbox no-duplicate-functions manual-asm uji-final-b10-b28 b97-ranking-honest cad-gaps-21des manual-test-21des; do
             f="tests/${name}.spec.mjs"
             if [ -f "$f" ]; then files+=("$f"); fi
           done
