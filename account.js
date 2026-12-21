@@ -130,7 +130,9 @@
     if (state.designs.length) {
       panel.append(mk('ul', { class: 'acc-list', id: 'accountDesigns' },
         state.designs.slice(0, 20).map((d) => mk('li', { 'data-design-id': d.id || '' },
-          mk('b', { text: d.name || 'Untitled' }), mk('span', { class: 'acc-muted', text: ` · ${String(d.updated_at || d.created_at || '').slice(0, 19).replace('T', ' ')}` })))));
+          mk('b', { text: d.name || 'Untitled' }), mk('span', { class: 'acc-muted', text: ` · ${String(d.updated_at || d.created_at || '').slice(0, 19).replace('T', ' ')}` }),
+          mk('button', { class: 'acc-btn', type: 'button', 'data-open-design': d.id || '', text: 'Open' })))));
+      panel.querySelectorAll('[data-open-design]').forEach((b) => b.addEventListener('click', () => openDesign(b.dataset.openDesign).catch((e) => showError(e))));
     } else {
       panel.append(mk('p', { class: 'acc-muted', id: 'accountDesignsEmpty', text: 'No saved designs yet.' }));
     }
@@ -309,6 +311,24 @@
     } finally { state.busy = false; paintUi(); }
   }
 
+  /* Opens a saved design in the editor. Needs the design's part in its payload; if the list does not carry it,
+   * the single-design route is asked. Neither route is verified against the live server yet. */
+  async function openDesign(id) {
+    const hit = state.designs.find((d) => String(d.id) === String(id));
+    let part = hit && hit.payload && hit.payload.part;
+    if (!part) {
+      const r = await api('/v1/account/designs/' + encodeURIComponent(String(id)), { auth: true });
+      if (!r.ok || !r.d || r.d.success === false) throw new Error((r.d && r.d.error) || `open failed (HTTP ${r.status})`);
+      part = r.d.design && r.d.design.payload && r.d.design.payload.part;
+    }
+    const api2 = window.__idris && window.__idris.openPart;
+    if (!api2) throw new Error('The editor is not ready yet. Try again in a moment.');
+    if (!api2(part)) throw new Error('This saved design has no part to open.');
+    const panel = document.getElementById('accountPanel');
+    if (panel) panel.hidden = true;
+    return true;
+  }
+
   async function listDesigns() {
     const r = await api('/v1/account/designs', { auth: true });
     if (!r.ok || !r.d || r.d.success === false) throw new Error((r.d && r.d.error) || `list failed (HTTP ${r.status})`);
@@ -355,6 +375,7 @@
     getToken: freshToken,
     saveDesign,
     listDesigns,
+    openDesign,
     fetchAccount,
   };
 
