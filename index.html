@@ -12853,11 +12853,41 @@ async function assyInterference(quiet) {
   const R = await kernel(), ok = a.info.filter((x) => x.ok), out = [], compByCid = new Map(a.comps.map((c) => [c.cid, c]));
   /* S11-B4: without two built parts there is nothing to compare, so IDRIS must not say "No interference". */
   if (ok.length < 2) { a.clashDone = false; if (!quiet) say(para(L('Interference needs at least two parts in an assembly. Insert another component first.', 'Interferensi butuh minimal dua part di assembly. Masukkan komponen lain dulu.'), 'm')); return []; }
-  for (let i = 0; i < ok.length; i++) for (let j = i + 1; j < ok.length; j++) {
+  const over = (bx, by) => !(bx[1][0] < by[0][0] || by[1][0] < bx[0][0] || bx[1][1] < by[0][1] || by[1][1] < bx[0][1] || bx[1][2] < by[0][2] || by[1][2] < bx[0][2]);
+  const pairs = []; for (let i = 0; i < ok.length; i++) for (let j = i + 1; j < ok.length; j++) if (over(ok[i].bounds, ok[j].bounds)) pairs.push([i, j]);
+  /* 22 Dec 2026 (300 bolts through two plates with 300 holes each: 38 s): every common volume of a small part with a
+     big one cost a boolean against the whole big part. A part that meets many others is cut ONCE into a grid of
+     tiles (boxes that only touch, so their pieces add up exactly), and each small part is intersected with the
+     tiles its box reaches. Same OpenCascade common volume, summed over disjoint pieces. */
+  const deg = new Map(); for (const [i, j] of pairs) { deg.set(i, (deg.get(i) || 0) + 1); deg.set(j, (deg.get(j) || 0) + 1); }
+  const tiles = new Map();
+  const tilesOf = (i) => {
+    if (tiles.has(i)) return tiles.get(i);
+    let got = null;
+    if ((deg.get(i) || 0) >= 24) {
+      try {
+        const b = ok[i].bounds, k = Math.min(8, Math.max(2, Math.round(Math.sqrt((deg.get(i) || 0) / 6)))), pad = 1;
+        const dx = (b[1][0] - b[0][0]) / k, dy = (b[1][1] - b[0][1]) / k; got = [];
+        for (let u = 0; u < k; u++) for (let w = 0; w < k; w++) {
+          const lo = [b[0][0] + u * dx, b[0][1] + w * dy, b[0][2] - pad], hi = [b[0][0] + (u + 1) * dx, b[0][1] + (w + 1) * dy, b[1][2] + pad];
+          const box = R.makeBox([u === 0 ? lo[0] - pad : lo[0], w === 0 ? lo[1] - pad : lo[1], lo[2]], [u === k - 1 ? hi[0] + pad : hi[0], w === k - 1 ? hi[1] + pad : hi[1], hi[2]]);
+          const piece = ok[i].shape.clone().intersect(box);
+          const bb = piece.boundingBox.bounds;
+          if (R.measureVolume(piece) > 0) got.push({ shape: piece, bounds: [[...bb[0]], [...bb[1]]] });
+        }
+      } catch (e) { got = null; }
+    }
+    tiles.set(i, got); return got;
+  };
+  const common = (i, j) => {
+    const big = (deg.get(i) || 0) >= (deg.get(j) || 0) ? i : j, small = big === i ? j : i, ts = tilesOf(big);
+    if (ts) { let v = 0; for (const t of ts) if (over(t.bounds, ok[small].bounds)) v += R.measureVolume(ok[small].shape.clone().intersect(t.shape.clone())); return v; }
+    return R.measureVolume(ok[i].shape.clone().intersect(ok[j].shape.clone()));
+  };
+  for (const [i, j] of pairs) {
     const A = ok[i], B = ok[j];
-    const bx = A.bounds, by = B.bounds; if (bx[1][0] < by[0][0] || by[1][0] < bx[0][0] || bx[1][1] < by[0][1] || by[1][1] < bx[0][1] || bx[1][2] < by[0][2] || by[1][2] < bx[0][2]) continue;
     const ca = compByCid.get(A.cid), cb = compByCid.get(B.cid);
-    let v = 0; try { v = R.measureVolume(A.shape.clone().intersect(B.shape.clone())); } catch (e) { v = 0; }
+    let v = 0; try { v = common(i, j); } catch (e) { v = 0; }
     if (v > 0.01) { const thread = (ca.src === 'bolt') !== (cb.src === 'bolt') && a.mates.some((m) => m.bolt === (ca.src === 'bolt' ? ca.cid : cb.cid) && m.lower === (ca.src === 'bolt' ? cb.cid : ca.cid) && m.lowerKind === 'tap');
       out.push({ a: ca.name, b: cb.name, v, thread }); }
   }
@@ -22235,7 +22265,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
   /* read-only: what the ribbon shows for every tool, so a spec can check a tool is really active */
   ribbon: () => RIBBON.flatMap(([tab, , , groups]) => groups.flatMap(([, list]) => list)
     .map((t) => ({ n: t.n, st: t.st, run: ribRunnable(t), grey: ribGrey(t), tab }))), genCall: (m, ms) => genCall(m, ms), asm: { setJob: (a) => { asmJob = a; renderAsm(); }, job: () => asmJob, assemble: () => asmAssemble(), render: () => renderAsm(),
-    start: () => assyStart(), insert: (p) => assyInsertPart(p), rebuild: (f2) => assyRebuild(f2), auto: () => assyAuto(), tryInfo: () => state.assy2 && state.assy2.info,
+    start: () => assyStart(), insert: (p) => assyInsertPart(p), rebuild: (f2) => assyRebuild(f2), auto: () => assyAuto(), interference: (q) => assyInterference(q), tryInfo: () => state.assy2 && state.assy2.info,
     review: { rung: (pt) => reviewRung(pt), numbers: (pt) => reviewNumbers(pt), assumptions: (pt) => reviewAssumptions(pt), failure: (pt) => reviewFailure(pt), unresolved: (parts) => reviewUnresolved(parts), locked: (parts) => reviewApproveLocked(parts), reason: (parts) => reviewApproveReason(parts), post: (a2, b) => asmReviewPost(a2, b), restart: () => asmRestart(), editSizes: (a2, pt) => asmEditSizes(a2, pt), redesign: (a2, pt) => asmRedesign(a2, pt), dims: (pt) => asmRedesignDims(pt), syncSkipped: (a2, d) => asmSyncSkipped(a2, d), startDesign: () => assemblyStart(), poll: (a2) => asmPoll(a2) },
     state: () => state.assy2, select: (cid) => { assySel = cid; renderCad(); }, tool: (k) => { asmTool = k; renderCad(); },
     run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), dfmPart, tolStackTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,

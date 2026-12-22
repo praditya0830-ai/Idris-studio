@@ -54,6 +54,14 @@ await page.evaluate(() => { window.__idris.asm.state().alignment = null; });
 const r2 = await runAuto();
 console.log('  second Auto Assembly', JSON.stringify(r2));
 check('a second Auto Assembly gives the same bolts, the same bolt mass and the same total mass', () => ok(r2.bolts === 100 && Math.abs(r2.boltMass - r1.boltMass) < 1e-6 && Math.abs(r2.mass - r1.mass) < 1e-6, JSON.stringify([r1, r2])));
+/* 22 Dec 2026: the interference check cuts a part with many partners into tiles; the answer must not change.
+   Every bolt meets its tapped hole (thread not modelled: 100 thread overlaps), and moving the cover 1 mm sideways
+   makes every bolt shank (Ø6) hit its Ø6.6 clearance hole: 100 real clashes, all found. */
+const th = await page.evaluate(() => (window.__idris.asm.state().clash || []).filter((x) => x.thread).length);
+check('interference: 100 bolt-in-tapped-hole overlaps found (tiled big parts)', () => ok(th === 100, String(th)));
+await page.evaluate(async () => { const a = window.__idris.asm.state(); const cov = a.comps.find((c) => c.name === 'Cover'); cov.t[0] += 1; await window.__idris.asm.rebuild(false); });
+const real = await page.evaluate(async () => { await window.__idris.asm.interference(true); return (window.__idris.asm.state().clash || []).filter((x) => !x.thread && /Cover/.test(x.a + x.b)).length; });
+check('a cover moved 1 mm: all 100 bolt shanks clash with its clearance holes', () => ok(real === 100, String(real)));
 check('no page error', () => ok(!errs.length, errs.slice(0, 3).join(' | ')));
 await browser.close();
 const failed = results.filter((x) => !x[0]);
