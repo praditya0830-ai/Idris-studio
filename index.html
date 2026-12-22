@@ -13536,7 +13536,8 @@ function renderAssyCad() {
       h('button', { class: 'chip', id: 'assyNewComp', disabled: assyBusy, onclick: () => newComponent() }, L('New component', 'Komponen baru')),
       h('button', { class: 'chip', id: 'assyShop', disabled: assyBusy || !info.some((x) => x.ok), onclick: () => assyShopFiles() }, L('Shop files (STEP + BOM + drawings)', 'File bengkel (STEP + BOM + gambar)')),
       h('button', { class: 'chip', id: 'assyExpect', disabled: assyBusy, onclick: () => assyExpectDialog() }, a.expect ? L('Expected values ✓', 'Nilai harapan ✓') : L('Expected values…', 'Nilai harapan…')),
-      h('button', { class: 'chip primary', disabled: assyBusy, onclick: assyAuto }, 'Auto Assembly'), h('button', { class: 'chip', disabled: assyBusy || !info.length, onclick: () => assyInterference(false) }, L('Check interference', 'Cek interferensi'))),
+      h('button', { class: 'chip primary', disabled: assyBusy, onclick: assyAuto }, 'Auto Assembly'), h('button', { class: 'chip', disabled: assyBusy || !info.length, onclick: () => assyInterference(false) }, L('Check interference', 'Cek interferensi')),
+      h('button', { class: 'chip', id: 'assyDfa', disabled: assyBusy || (a.comps || []).length < 2, onclick: () => dfaDialog() }, L('Design for assembly…', 'Desain untuk perakitan…'))),
     (a.joints || []).length ? h('div', { class: 'gen-src' }, h('b', null, L('Mates (kernel probe)', 'Mate (probe kernel)')), ...(a.joints).map((m) => h('p', { class: 'hint' }, L(`${(a.comps.find((c) => c.cid === m.upper) || {}).name || m.upper} \u2192 ${(a.comps.find((c) => c.cid === m.lower) || {}).name || m.lower} \u00b7 ${m.d ? `\u00d8${f(m.d, 1)} concentric, faces flush \u00b7 probe ${f(m.clear, 2)} mm\u00b3 clear, ${f(m.wall, 2)} mm\u00b3 material` : 'faces flush'} \u00b7 gap ${f(m.gap, 3)} mm`,
       `${(a.comps.find((c) => c.cid === m.upper) || {}).name || m.upper} \u2192 ${(a.comps.find((c) => c.cid === m.lower) || {}).name || m.lower} \u00b7 ${m.d ? `\u00d8${f(m.d, 1)} konsentris, muka rata \u00b7 probe ${f(m.clear, 2)} mm\u00b3 bebas, ${f(m.wall, 2)} mm\u00b3 material` : 'muka rata'} \u00b7 celah ${f(m.gap, 3)} mm`)))) : '',
     asmToolPanel() || "",   /* Element.append(null) writes the word "null" into the panel */
@@ -20199,6 +20200,68 @@ async function partSection() {
   document.body.append(dlg); apply();
 }
 
+/* 22 Dec 2026 (solver #219, IDRIS Buildease): design for assembly, Boothroyd-Dewhurst. One row per distinct part of
+   the open assembly (same grouping as the BOM), the first component is the base part. The engineer answers the three
+   questions per part; IDRIS answers none of them. Bolts, nuts and washers are marked fasteners because that is what
+   they are, with their catalog name as the spec. Handling and insertion times are optional (IDRIS has no time table):
+   without a time for every part there is no DFA index. A design aid: never a pass/fail. */
+function dfaRows(a) {
+  const rows = new Map();
+  (a.comps || []).forEach((c, i) => {
+    const geo = c.src === 'part' && c.part ? JSON.stringify([c.part.features || [], c.part.gen && c.part.gen.code, c.part.params, c.part.config || '', c.mir || null])
+      : JSON.stringify([c.src, c.bolt || c.nut || c.washer || null]);
+    const key = (i === 0 ? 'base|' : '') + c.name + '|' + geo, r = rows.get(key);
+    if (r) r.qty++; else rows.set(key, { key: c.name + '|' + c.src, name: c.name, qty: 1, fastener: ['bolt', 'nut', 'washer'].includes(c.src), base: i === 0 });
+  });
+  return [...rows.values()];
+}
+function dfaDialog() {
+  const a = state.assy2; if (!a || (a.comps || []).length < 2) return say(para(L('Design for assembly needs an assembly with at least two components.', 'Desain untuk perakitan butuh assembly dengan minimal dua komponen.'), 'm'));
+  a.dfa = a.dfa || {};
+  const rows = dfaRows(a), out = h('div', { class: 'tool-out' });
+  const yn = (r, k) => { const sel = h('select', { class: 'visin', 'data-dfa': k, 'data-row': r.key }, [['', '—'], ['yes', L('yes', 'ya')], ['no', L('no', 'tidak')]].map(([v, t]) => h('option', { value: v }, t)));
+    const ans = (a.dfa[r.key] || {})[k]; sel.value = ans === true ? 'yes' : ans === false ? 'no' : ''; sel.onchange = () => { (a.dfa[r.key] = a.dfa[r.key] || {})[k] = sel.value === '' ? null : sel.value === 'yes'; saveAssy(); }; return sel; };
+  const num = (r, k) => { const el = h('input', { class: 'visin', 'data-dfa': k, 'data-row': r.key, style: 'width:5em', value: (a.dfa[r.key] || {})[k] ?? '' });
+    el.oninput = () => { (a.dfa[r.key] = a.dfa[r.key] || {})[k] = el.value.trim() === '' ? null : el.value.trim(); saveAssy(); }; return el; };
+  const table = h('table', { class: 'tool-tab', id: 'dfaTable' },
+    h('tr', null, h('th', null, L('Part', 'Part')), h('th', null, L('qty', 'jml')), h('th', null, L('Moves relative to the parts already in?', 'Bergerak terhadap part yang sudah terpasang?')),
+      h('th', null, L('Must be a different material?', 'Harus beda material?')), h('th', null, L('Must be separate to assemble or service?', 'Harus terpisah untuk dirakit atau diservis?')),
+      h('th', null, L('handling s', 'handling s')), h('th', null, L('insertion s', 'insertion s'))),
+    rows.map((r) => h('tr', null, h('td', null, r.name + (r.base ? L(' (base part)', ' (part dasar)') : '') + (r.fastener ? L(' · fastener', ' · pengencang') : '')), h('td', null, String(r.qty)),
+      ...(r.base ? [h('td', { colspan: 3 }, L('always needed', 'selalu dibutuhkan'))] : [h('td', null, yn(r, 'moves_relative')), h('td', null, yn(r, 'different_material')), h('td', null, yn(r, 'separate_for_service'))]),
+      h('td', null, num(r, 'handling_s')), h('td', null, num(r, 'insertion_s')))));
+  const run = async () => {
+    out.innerHTML = '';
+    let parts;
+    try {
+      parts = rows.map((r) => { const ans = a.dfa[r.key] || {}, t = (k) => { const v = ans[k]; if (v == null || v === '') return undefined; const n = Number(String(v).replace(',', '.'));
+          if (!(n >= 0)) throw new Error(L(`${r.name}: ${k.replace('_s', '')} time must be a number of seconds`, `${r.name}: waktu ${k.replace('_s', '')} harus angka detik`)); return n; };
+        const o = { name: r.name, qty: r.qty, is_fastener: r.fastener };
+        if (r.fastener) o.fastener_spec = r.name;
+        if (!r.base) for (const k of ['moves_relative', 'different_material', 'separate_for_service']) if (ans[k] === true || ans[k] === false) o[k] = ans[k];
+        const hs = t('handling_s'), is = t('insertion_s'); if (hs != null) o.handling_s = hs; if (is != null) o.insertion_s = is;
+        return o; });
+    } catch (e) { return out.append(h('div', { class: 'warnbox bad', id: 'dfaErr' }, e.message)); }
+    out.append(para(L('Asking the solver…', 'Bertanya ke solver…'), 'm'));
+    const res = await apiJSON('/solve/dfa_assembly', { parts }, 30000).catch((e) => ({ status: 0, d: { error: e.message } }));
+    out.innerHTML = '';
+    const d = res.d || {}, o = d.outputs || {};
+    if (!res.ok || d.ok === false || o.parts_total == null) return out.append(h('div', { class: 'warnbox bad' }, solverErr(res, 'POST /solve/dfa_assembly') + (Array.isArray(d.errors) && d.errors.length ? ' ' + d.errors.join('; ') : '')));
+    a.dfaResult = { at: Date.now(), parts_total: o.parts_total, theoretical_minimum: o.theoretical_minimum, dfa_index: o.dfa_index }; saveAssy();
+    out.append(h('div', { class: 'warnbox', id: 'dfaSummary' },
+      h('b', null, L(`${o.parts_total} parts (${o.part_numbers} part numbers) · theoretical minimum ${o.theoretical_minimum == null ? 'not computed' : o.theoretical_minimum}`,
+        `${o.parts_total} part (${o.part_numbers} nomor part) · minimum teoretis ${o.theoretical_minimum == null ? 'tidak dihitung' : o.theoretical_minimum}`)),
+      h('div', null, o.dfa_index == null ? L('DFA index: not computed', 'Indeks DFA: tidak dihitung') : L(`DFA index E = N_min × ${o.ideal_time_s} s / ${f(o.assembly_time_s, 1)} s = ${f(o.dfa_index, 3)}`, `Indeks DFA E = N_min × ${o.ideal_time_s} s / ${f(o.assembly_time_s, 1)} s = ${f(o.dfa_index, 3)}`)),
+      h('div', null, L(`Fasteners: ${o.fasteners_total} in ${o.fastener_variety} spec(s)`, `Pengencang: ${o.fasteners_total} dalam ${o.fastener_variety} spesifikasi`))));
+    if ((o.candidates || []).length) out.append(h('div', { class: 'gen-src', id: 'dfaCandidates' }, h('b', null, L('Candidates to combine or remove', 'Kandidat untuk digabung atau dihapus')),
+      ...o.candidates.map((c) => h('p', { class: 'hint' }, `${c.count} × ${c.part}: ${c.why}`))));
+    (d.warnings || []).forEach((w) => out.append(para(w, 'm')));
+    out.append(sourceLine(L('Boothroyd, Dewhurst & Knight, Product Design for Manufacture and Assembly, 3rd ed. (2011), ch. 3. A design aid, not a pass/fail.', 'Boothroyd, Dewhurst & Knight, Product Design for Manufacture and Assembly, ed. 3 (2011), bab 3. Alat bantu desain, bukan lolos/gagal.')));
+  };
+  toolDlg('dfadlg', L('Design for assembly', 'Desain untuk perakitan'),
+    h('p', { class: 'hint' }, L('Answer the three questions for every part after the base part. A part with three "no" is a candidate to combine with a neighbour or remove. IDRIS does not answer them for you.', 'Jawab tiga pertanyaan untuk setiap part sesudah part dasar. Part dengan tiga "tidak" adalah kandidat untuk digabung atau dihapus. IDRIS tidak menjawabnya untukmu.')),
+    table, h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', id: 'dfaRun', onclick: run }, L('Count the parts', 'Hitung part'))), out);
+}
 function bomRows() {
   const mat = (k) => (pmatKey(k) ? [pmatName(k), pmatRho(k)] : [pmatName(k), null]);
   const a = state.assy2;

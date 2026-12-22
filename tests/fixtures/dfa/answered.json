@@ -1,0 +1,138 @@
+{
+ "request": {
+  "parts": [
+   {
+    "name": "Base",
+    "qty": 1,
+    "is_fastener": false,
+    "handling_s": 1.5,
+    "insertion_s": 2
+   },
+   {
+    "name": "Cover",
+    "qty": 1,
+    "is_fastener": false,
+    "moves_relative": false,
+    "different_material": false,
+    "separate_for_service": true,
+    "handling_s": 1.5,
+    "insertion_s": 2
+   },
+   {
+    "name": "ISO 4762 M6×16",
+    "qty": 4,
+    "is_fastener": true,
+    "fastener_spec": "ISO 4762 M6×16",
+    "moves_relative": false,
+    "different_material": false,
+    "separate_for_service": false,
+    "handling_s": 1.5,
+    "insertion_s": 2
+   }
+  ]
+ },
+ "response": {
+  "contract": "1.0",
+  "ok": true,
+  "solver": "dfa_assembly",
+  "version": "0.1.0",
+  "domain": "manufacturing",
+  "fidelity": "L0",
+  "method": "Boothroyd, Dewhurst & Knight (2011) ch. 3: the three minimum-part questions and E = N_min * 3 s / t_ma",
+  "verdict": "RAN_NOT_JUDGED",
+  "inputs": {
+   "parts": [
+    {
+     "name": "Base",
+     "qty": 1,
+     "is_fastener": false,
+     "handling_s": 1.5,
+     "insertion_s": 2
+    },
+    {
+     "name": "Cover",
+     "qty": 1,
+     "is_fastener": false,
+     "moves_relative": false,
+     "different_material": false,
+     "separate_for_service": true,
+     "handling_s": 1.5,
+     "insertion_s": 2
+    },
+    {
+     "name": "ISO 4762 M6×16",
+     "qty": 4,
+     "is_fastener": true,
+     "fastener_spec": "ISO 4762 M6×16",
+     "moves_relative": false,
+     "different_material": false,
+     "separate_for_service": false,
+     "handling_s": 1.5,
+     "insertion_s": 2
+    }
+   ]
+  },
+  "outputs": {
+   "parts_total": 6,
+   "part_numbers": 3,
+   "rows": [
+    {
+     "part": "Base",
+     "qty": 1,
+     "theoretically_needed": 1,
+     "reason": "base part",
+     "fastener": false,
+     "insertion_direction": null
+    },
+    {
+     "part": "Cover",
+     "qty": 1,
+     "theoretically_needed": 1,
+     "reason": "separate for assembly/service",
+     "fastener": false,
+     "insertion_direction": null
+    },
+    {
+     "part": "ISO 4762 M6×16",
+     "qty": 4,
+     "theoretically_needed": 0,
+     "reason": "no reason to be separate",
+     "fastener": true,
+     "insertion_direction": null
+    }
+   ],
+   "candidates": [
+    {
+     "part": "ISO 4762 M6×16",
+     "count": 4,
+     "why": "fastener: a candidate to replace by a snap, a press fit or an integral feature"
+    }
+   ],
+   "fasteners_total": 4,
+   "fastener_variety": 1,
+   "fastener_specs": [
+    "ISO 4762 M6×16"
+   ],
+   "insertion_directions": [],
+   "ideal_time_s": 3.0,
+   "theoretical_minimum": 2,
+   "part_count_ratio": 0.3333,
+   "assembly_time_s": 21.0,
+   "dfa_index": 0.2857
+  },
+  "checks": [],
+  "warnings": [
+   "A design aid (Boothroyd-Dewhurst questions), not a pass/fail: whether two parts can really be combined is the engineer's decision."
+  ],
+  "errors": [],
+  "iterations": [],
+  "limitations": [
+   "the three questions are answered by the engineer; IDRIS does not read them from the CAD",
+   "no handling/insertion time table: the DFA index needs the engineer's times for every part",
+   "a design aid: no verdict"
+  ],
+  "elapsed_ms": 0.0515,
+  "reason": "no limit/yield was given; the numbers are returned, the result is not judged",
+  "solver_version": "0.44.0"
+ }
+}
