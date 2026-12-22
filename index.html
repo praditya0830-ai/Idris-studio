@@ -7714,8 +7714,11 @@ const FEAT = {
   draft: { en: 'Draft', id: 'Draft', fields: [
       S('sides', 'Faces to taper', 'Muka yang dimiringkan', [['X', ['\u00b1X (front / back)', '\u00b1X (depan / belakang)']], ['Y', ['\u00b1Y (left / right)', '\u00b1Y (kiri / kanan)']], ['XY', ['All four sides', 'Keempat sisi']]], 'XY'),
       N('angle', 'Draft angle', 'Sudut draft', '\u00b0', 3, { min: 0.1 }),
-      S('neutral', 'Neutral plane', 'Bidang netral', [['bottom', ['Bottom of the part', 'Dasar part']], ['top', ['Top of the part', 'Atas part']]], 'bottom')],
-    label: (p) => `${L('Draft', 'Draft')} ${p.angle}\u00b0 \u00b7 ${p.sides} \u00b7 ${p.neutral === 'top' ? L('top', 'atas') : L('bottom', 'bawah')}` },
+      S('neutral', 'Neutral plane', 'Bidang netral', [['bottom', ['Bottom of the part', 'Dasar part']], ['top', ['Top of the part', 'Atas part']]], 'bottom'),
+      /* 22 Dec 2026: a housing shelled first kept its inside walls at 0° (DFM warned). 'Inside too' tapers every flat
+         side face the kernel finds, the walls of a pocket or a shell included, in the same pull direction. */
+      S('which', 'Which side faces', 'Muka sisi yang mana', [['outside', ['Outside faces only', 'Muka luar saja']], ['all', ['Outside and inside walls (every flat side face)', 'Muka luar dan dinding dalam (semua muka sisi datar)']]], 'outside')],
+    label: (p) => `${L('Draft', 'Draft')}${p.which === 'all' ? L(' (in + out)', ' (dalam + luar)') : ''} ${p.angle}\u00b0 \u00b7 ${p.sides} \u00b7 ${p.neutral === 'top' ? L('top', 'atas') : L('bottom', 'bawah')}` },
   /* Batch A: Text. A bundled 5×7 block font; each glyph is closed rectangles the kernel fuses into one profile,
      then extrudes as a boss or cuts as a deboss. The step reports the profile area and the measured volume. */
   text: { en: 'Text', id: 'Teks', fields: [TX('s', 'Text', 'Teks', 'IDRIS'),
@@ -8811,7 +8814,19 @@ async function buildPart(pArg) {
         const ang = +q.angle; if (!(ang > 0 && ang <= 45)) throw new Error(L('The draft angle must be above 0\u00b0 and at most 45\u00b0.', 'Sudut draft harus di atas 0\u00b0 dan paling besar 45\u00b0.'));
         const [mn, mx] = bb(), shift = q.neutral === 'top' ? -mx[2] : -mn[2], pull = q.neutral === 'top' ? -1 : 1;
         let sh = body.translate([0, 0, shift]), done = 0;
-        const targets = q.sides === 'X' ? [['YZ', mx[0]], ['YZ', mn[0]]] : q.sides === 'Y' ? [['XZ', mx[1]], ['XZ', mn[1]]]
+        if (q.which === 'all') {
+          /* every planar face whose normal lies in the XY plane along the picked axes: outside faces, pocket walls,
+             shell walls, rib sides. One kernel call, so the faces that meet stay joined. */
+          const pick = (ff) => { ff.ofSurfaceType('PLANE');
+            return q.sides === 'X' ? ff.parallelTo('YZ') : q.sides === 'Y' ? ff.parallelTo('XZ') : ff.either([(g) => g.parallelTo('YZ'), (g) => g.parallelTo('XZ')]); };
+          const nFaces = sh.faces.filter((fc) => { try { return fc.geomType === 'PLANE' && (() => { const n = fc.normalAt(); const z = Math.abs(n.z);
+            const ok = z < 1e-6 && (q.sides === 'X' ? Math.abs(n.x) > 1 - 1e-6 : q.sides === 'Y' ? Math.abs(n.y) > 1 - 1e-6 : (Math.abs(n.x) > 1 - 1e-6 || Math.abs(n.y) > 1 - 1e-6)); n.delete && n.delete(); return ok; })(); } catch (e) { return false; } }).length;
+          if (!nFaces) throw new Error(L('There is no flat side face to draft on this body.', 'Tidak ada muka sisi datar yang bisa di-draft pada body ini.'));
+          try { sh = sh.draft(pull * ang, pick, 'XY'); }
+          catch (e) { throw new Error(L(`The kernel could not draft the ${nFaces} side faces by ${ang}°: a wall may be too thin for that angle over its height. Use a smaller angle or a thicker wall.`, `Kernel tidak bisa men-draft ${nFaces} muka sisi sebesar ${ang}°: dinding mungkin terlalu tipis untuk sudut itu sepanjang tingginya. Pakai sudut lebih kecil atau dinding lebih tebal.`)); }
+          done = nFaces;
+        }
+        const targets = q.which === 'all' ? [] : q.sides === 'X' ? [['YZ', mx[0]], ['YZ', mn[0]]] : q.sides === 'Y' ? [['XZ', mx[1]], ['XZ', mn[1]]]
           : [['YZ', mx[0]], ['YZ', mn[0]], ['XZ', mx[1]], ['XZ', mn[1]]];
         for (const [pl, c] of targets) {
           const was = R.measureVolume(sh);
@@ -8825,8 +8840,11 @@ async function buildPart(pArg) {
         /* Manual test 21 Dec 2026: a cast housing shelled first and drafted after kept 28 % of its surface (the inside
            walls) at 0°, and DFM warned; the same steps with Draft before Shell gave 0 %. Say so on the step. */
         const before = p.features.slice(0, p.features.indexOf(ft));
-        ft.note = L(`${done} outside face(s) tapered ${ang}° from the ${q.neutral === 'top' ? 'top' : 'bottom'}.`, `${done} muka luar diberi taper ${ang}° dari ${q.neutral === 'top' ? 'atas' : 'bawah'}.`)
-          + (before.some((x) => x.type === 'wall' && !x.off) ? L(' The inside walls of the earlier Shell are NOT drafted: put Draft before Shell so both sides taper.', ' Dinding dalam dari Shell sebelumnya TIDAK ikut di-draft: taruh Draft sebelum Shell agar kedua sisi tertaper.') : '');
+        ft.draft = { faces: done, angle: ang, which: q.which === 'all' ? 'all' : 'outside' };
+        ft.note = (q.which === 'all'
+          ? L(`${done} flat side face(s), outside and inside walls, tapered ${ang}° from the ${q.neutral === 'top' ? 'top' : 'bottom'} (kernel).`, `${done} muka sisi datar, luar dan dinding dalam, diberi taper ${ang}° dari ${q.neutral === 'top' ? 'atas' : 'bawah'} (kernel).`)
+          : L(`${done} outside face(s) tapered ${ang}° from the ${q.neutral === 'top' ? 'top' : 'bottom'}.`, `${done} muka luar diberi taper ${ang}° dari ${q.neutral === 'top' ? 'atas' : 'bawah'}.`))
+          + (q.which !== 'all' && before.some((x) => x.type === 'wall' && !x.off) ? L(' The inside walls of the earlier Shell are NOT drafted: choose "Outside and inside walls", or put Draft before Shell.', ' Dinding dalam dari Shell sebelumnya TIDAK ikut di-draft: pilih "Muka luar dan dinding dalam", atau taruh Draft sebelum Shell.') : '');
       } else if (ft.type === 'dim') {
         if (dimErr[ft.id]) throw new Error(dimErr[ft.id]);
         const tgt = p.features.find((x) => x.id === q.step);
