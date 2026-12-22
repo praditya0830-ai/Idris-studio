@@ -7338,6 +7338,15 @@ const FEAT_ICON = { boss: 'ext', snapfit: 'rib', shape: 'box', sketch: 'rect', p
  * per metre (kg/m). The kernel builds a SIMPLIFIED section — sharp corners, no corner or root radius — so its
  * area and the table area differ; the difference is shown, never hidden. No table value is guessed: a size
  * whose A is not in a table I could read is left out of the list. ---- */
+/* Manual test 21 Dec 2026: a frame drawn as a Corner Rectangle has no line entities, so members, end caps, gussets,
+ * beads and trims all said "no straight line". A rectangle sketch is its four sides, as lines, for all of them. */
+function sketchEnts(s) {
+  const ents = (s && s.ents) || [];
+  if (ents.some((e) => e.t === 'line' && !e.c) || !s || s.prof !== 'rect' || !(+s.W > 0) || !(+s.Hh > 0)) return ents;
+  const u = +s.u || 0, v = +s.v || 0, hw = +s.W / 2, hh = +s.Hh / 2;
+  const c = [[u - hw, v - hh], [u + hw, v - hh], [u + hw, v + hh], [u - hw, v + hh]];
+  return c.map((a, i) => ({ t: 'line', a, b: c[(i + 1) % 4] }));
+}
 const WELD_PROFILES = {
   'SHS 40x40x3': { kind: 'shs', w: 40, t: 3, src: 'EN 10219-2 SHS 40×40×3', A: 421, mpm: 3.30, tbl: 'EN 10219-2:2019, A 4.21 cm², 3.30 kg/m' },
   'SHS 50x50x3': { kind: 'shs', w: 50, t: 3, src: 'EN 10219-2 SHS 50×50×3', A: 541, mpm: 4.25, tbl: 'EN 10219-2:2019, A 5.41 cm², 4.25 kg/m' },
@@ -7480,19 +7489,10 @@ function mouldSection(R, OC3, shape, z) {
  * of two members. Every corner is read from the sketch: the point two straight lines share and the two directions
  * that leave it. Nothing here guesses a corner or a face position. ---- */
 /* the corner at (x, y): the two straight lines that end there, and their directions away from it */
-/* Manual test 21 Dec 2026: a frame drawn as a Corner Rectangle has no line entities, so members, end caps, gussets,
- * beads and trims all said "no straight line". A rectangle sketch is its four sides, as lines, for all of them. */
 function featWarns(ft) {
   if (!ft || ft.err) return false;
   if (ft.miss || ft.warn || (ft.check && (ft.check.state === 'fail'))) return true;
   return /\b(FAIL|NOT|misses|not judged|not run|refus|above the|below the|could not|cannot|warning)\b/.test(ft.note || '');
-}
-function sketchEnts(s) {
-  const ents = (s && s.ents) || [];
-  if (ents.some((e) => e.t === 'line' && !e.c) || !s || s.prof !== 'rect' || !(+s.W > 0) || !(+s.Hh > 0)) return ents;
-  const u = +s.u || 0, v = +s.v || 0, hw = +s.W / 2, hh = +s.Hh / 2;
-  const c = [[u - hw, v - hh], [u + hw, v - hh], [u + hw, v + hh], [u - hw, v + hh]];
-  return c.map((a, i) => ({ t: 'line', a, b: c[(i + 1) % 4] }));
 }
 function weldCorner(ents, x, y) {
   const near = (p) => Math.hypot(p[0] - x, p[1] - y) <= 1e-6;
@@ -7620,7 +7620,12 @@ const FEAT = {
       N('cbD', 'Counterbore Ø', 'Ø counterbore', 'mm', 14, { show: (p) => p.type === 'cbore' }), N('cbH', 'Counterbore depth', 'Dalam counterbore', 'mm', 5, { show: (p) => p.type === 'cbore' }),
       S('depthMode', 'Depth', 'Kedalaman', [['thru', ['Through all', 'Tembus']], ['value', ['Value', 'Nilai']]], 'thru'), N('depth', 'Depth', 'Dalam', 'mm', 10, { show: (p) => p.depthMode === 'value' }),
       /* manual path v2 (20 Dec): a grid of holes in one dialog; Add makes one hole step per position, centred on X, Y */
-      S('pattern', 'Pattern', 'Pola', [['one', ['One hole', 'Satu lubang']], ['grid', ['Grid (columns × rows, centred on X, Y)', 'Grid (kolom × baris, di tengah X, Y)']]], 'one'),
+      S('pattern', 'Pattern', 'Pola', [['one', ['One hole', 'Satu lubang']], ['grid', ['Grid (columns × rows, centred on X, Y)', 'Grid (kolom × baris, di tengah X, Y)']], ['pcd', ['Bolt circle (count on a PCD, centred on X, Y)', 'Lingkaran baut (jumlah pada PCD, di tengah X, Y)']]], 'one'),
+      /* Manual test 21 Dec 2026: 6 holes on a PCD needed a hole, then a Circular Pattern step; a flange is drawn by
+         its bolt circle, so the Hole Wizard places one in a single dialog (each hole stays its own step). */
+      N('pn', 'Holes on the circle', 'Jumlah lubang', '', 6, { show: (p) => p.pattern === 'pcd', min: 2, step: 1 }),
+      N('pcd', 'PCD (bolt circle Ø)', 'PCD (Ø lingkaran baut)', 'mm', 95, { show: (p) => p.pattern === 'pcd', min: 0.1 }),
+      N('pa0', 'First hole angle from +X', 'Sudut lubang pertama dari +X', '°', 0, { show: (p) => p.pattern === 'pcd' }),
       N('nx', 'Columns (along X)', 'Kolom (arah X)', '', 2, { show: (p) => p.pattern === 'grid', min: 1 }), N('ny', 'Rows (along Y)', 'Baris (arah Y)', '', 2, { show: (p) => p.pattern === 'grid', min: 1 }),
       N('px', 'Pitch X', 'Jarak X', 'mm', 100, { show: (p) => p.pattern === 'grid' }), N('py', 'Pitch Y', 'Jarak Y', 'mm', 60, { show: (p) => p.pattern === 'grid' }),
       N('x', 'Position X', 'Posisi X', 'mm', 0), N('y', 'Position Y', 'Posisi Y', 'mm', 0)],
@@ -8263,7 +8268,7 @@ async function buildPart(pArg) {
     /* the AI code step's snippet is not a parameter set: it reaches the kernel exactly as the solver wrote it */
     if (ft.type === 'ai_code_step') q = { ...ft.p };
     else try { q = typeof resolveParams === 'function' ? resolveParams(ft.p, pscope, ft.type) : ft.p; }
-    catch (e) { ft.err = kernelErrText(e).slice(0, 220); continue; }
+    catch (e) { ft.err = (typeof kernelErrText === "function" ? kernelErrText(e) : String((e && e.message) || e)).slice(0, 220); continue; }
     try {
       const pos = (v) => { if (!(+v > 0)) throw new Error(L('Sizes must be above 0 mm.', 'Ukuran harus di atas 0 mm.')); return +v; };
       if (ft.type === 'ai_code_step') {
@@ -8532,7 +8537,12 @@ async function buildPart(pArg) {
         if (!bead && prof.kind === 'chs') throw new Error(L('A gusset plate sits on a flat face, and a round tube (CHS) has none. Pick SHS, L, UPN or IPE.', 'Pelat gusset duduk di muka datar, dan tabung bundar (CHS) tidak punya. Pilih SHS, L, UPN, atau IPE.'));
         const A = pickSketch(q.sketch);
         if (A.s.plane !== 'XY') throw new Error(L('Gussets and beads are placed from a sketch on XY in this build.', 'Gusset dan bead ditempatkan dari sketch di XY pada build ini.'));
-        const cx = +q.cx || 0, cy = +q.cy || 0, k = weldCorner(sketchEnts(A.s), cx, cy);
+        let cx = +q.cx || 0, cy = +q.cy || 0, k = weldCorner(sketchEnts(A.s), cx, cy), autoCorner = false;
+        /* Manual test 21 Dec 2026: the corner fields start at 0, 0, which is rarely a corner (the frame was 800 x 600
+           centred), so the bead failed until the engineer typed 400, 300. Left at 0, 0 and not a corner, the first
+           shared corner of the sketch is used and the note says which. */
+        if (!k && cx === 0 && cy === 0) { const ends = sketchEnts(A.s).filter((e) => e.t === 'line' && !e.c).flatMap((e) => [e.a, e.b]);
+          for (const pt of ends) { const k2 = weldCorner(sketchEnts(A.s), pt[0], pt[1]); if (k2) { k = k2; cx = pt[0]; cy = pt[1]; autoCorner = true; break; } } }
         if (!k) throw new Error(L(`No two straight lines meet at (${f(cx, 1)}, ${f(cy, 1)}) in that sketch. Type a corner: an end two lines share.`, `Tidak ada dua garis lurus yang bertemu di (${f(cx, 1)}, ${f(cy, 1)}) pada sketch itu. Ketik sebuah sudut: ujung yang dipakai dua garis.`));
         const before = body ? R.measureVolume(body) : 0;
         const solid = bead ? weldBeadSolid(R, k, prof, pos(q.leg), A.at) : weldGussetSolid(R, k, prof, pos(q.lg), pos(q.lh), pos(q.t), A.at);
@@ -8542,6 +8552,7 @@ async function buildPart(pArg) {
         ft.note = bead
           ? L(`Fillet bead at the corner (${f(cx, 1)}, ${f(cy, 1)}): leg ${f(+q.leg, 1)} mm on both faces, section ½·a²·sin ${f(ang, 1)}°, ${f(weldWidth(prof), 1)} mm along the joint. Prism ${f(prism, 1)} mm³, the body grew ${f(grew, 1)} mm³ (kernel).`, `Bead fillet di sudut (${f(cx, 1)}, ${f(cy, 1)}): kaki ${f(+q.leg, 1)} mm di kedua muka, penampang ½·a²·sin ${f(ang, 1)}°, ${f(weldWidth(prof), 1)} mm sepanjang sambungan. Prisma ${f(prism, 1)} mm³, body bertambah ${f(grew, 1)} mm³ (kernel).`)
           : L(`Gusset plate at the corner (${f(cx, 1)}, ${f(cy, 1)}): legs ${f(+q.lg, 1)} and ${f(+q.lh, 1)} mm at ${f(ang, 1)}°, ${f(+q.t, 1)} mm thick, on the top face. Prism ½·lg·lh·sin ${f(ang, 1)}°·t = ${f(prism, 1)} mm³, the body grew ${f(grew, 1)} mm³ (kernel).`, `Pelat gusset di sudut (${f(cx, 1)}, ${f(cy, 1)}): kaki ${f(+q.lg, 1)} dan ${f(+q.lh, 1)} mm pada ${f(ang, 1)}°, tebal ${f(+q.t, 1)} mm, di muka atas. Prisma ½·lg·lh·sin ${f(ang, 1)}°·t = ${f(prism, 1)} mm³, body bertambah ${f(grew, 1)} mm³ (kernel).`);
+        if (autoCorner) ft.note = L(`Corner not typed: the first corner of the sketch, (${f(cx, 1)}, ${f(cy, 1)}), was used. `, `Sudut tidak diketik: sudut pertama sketch, (${f(cx, 1)}, ${f(cy, 1)}), dipakai. `) + ft.note;
       } else if (ft.type === 'sweep') {
         /* P1c: a named profile sketch swept along a named path sketch, read as a 3D wire on its own plane. The kernel
            sweeps the profile wire along that wire and refuses a path that leaves no solid. */
@@ -9241,7 +9252,7 @@ async function buildPart(pArg) {
         if (!body) throw new Error(L('No body yet.', 'Belum ada body.'));
         body = q.kind === 'mirror' ? body.fuse(body.clone().mirror(q.plane, [0, 0, 0])) : body.translate([+q.dx, +q.dy, +q.dz]);
       }
-    } catch (e) { ft.err = kernelErrText(e).slice(0, 220) || L('The kernel could not build this feature.', 'Kernel tidak bisa membangun fitur ini.'); }
+    } catch (e) { ft.err = (typeof kernelErrText === "function" ? kernelErrText(e) : String((e && e.message) || e)).slice(0, 220) || L('The kernel could not build this feature.', 'Kernel tidak bisa membangun fitur ini.'); }
   }
   const open = sketches.filter((x) => !x.used);
   const sheet = sm.t > 0 ? { t: sm.t, R: sm.R, k: sm.k, mat: sm.mat, L: sm.L, W: sm.W, flat: sm.flat, folds: sm.folds.slice() } : null;
@@ -11392,7 +11403,7 @@ function renderPartCad() {
   else if (partArm) {
     pr.append(h('h2', null, h('span', null, partArm.n || L(`New ${FEAT[partArm.type].en}`, `${FEAT[partArm.type].id} baru`)), h('span', { class: 'phd' }, h('small', null, 'OpenCascade'))),
       h('p', { class: 'hint' }, partArm.d && partArm.d.en ? L(partArm.d.en, partArm.d.id) : (TOOL_GROUPS.find((g) => g[0] === partArm.type) || [null, null, ''])[2]),
-      pform(partArm.type, partArm.p, () => { const p0 = { ...partArm.p }; const org = { ...(p0.__origins || {}) }; delete p0.__origins; const steps = partArm.type === 'hole' ? holeGridSteps(p0) : [p0]; const id0 = Date.now().toString(36); steps.forEach((q, i) => p.features.push({ id: steps.length > 1 ? `${id0}-${i + 1}` : id0, type: partArm.type, p: q, origins: org })); if (steps.length > 1) say(para(L(`${steps.length} holes added as ${steps.length} steps (${p0.nx} × ${p0.ny}, pitch ${p0.px} × ${p0.py} mm, centred on ${p0.x}, ${p0.y}); each one can be edited or removed in the tree.`, `${steps.length} lubang ditambahkan sebagai ${steps.length} langkah (${p0.nx} × ${p0.ny}, jarak ${p0.px} × ${p0.py} mm, di tengah ${p0.x}, ${p0.y}); masing-masing bisa diubah atau dihapus di pohon.`), 'm')); partSel = p.features.length - 1; const fit = p.features.length === 1; partArm = null; viewer.setPreview(null); hideSkLabel(); if (narrow()) setChat(false); setLpTab('tree'); rebuildPart(fit); },
+      pform(partArm.type, partArm.p, () => { const p0 = { ...partArm.p }; const org = { ...(p0.__origins || {}) }; delete p0.__origins; const steps = partArm.type === 'hole' ? holeGridSteps(p0) : [p0]; const id0 = Date.now().toString(36); steps.forEach((q, i) => p.features.push({ id: steps.length > 1 ? `${id0}-${i + 1}` : id0, type: partArm.type, p: q, origins: org })); if (steps.length > 1) say(para(p0.pattern === 'pcd' ? L(`${steps.length} holes added as ${steps.length} steps (equally spaced on PCD Ø${p0.pcd} mm, centred on ${p0.x}, ${p0.y}, first at ${p0.pa0 || 0}°); each one can be edited or removed in the tree.`, `${steps.length} lubang ditambahkan sebagai ${steps.length} langkah (berjarak sama pada PCD Ø${p0.pcd} mm, di tengah ${p0.x}, ${p0.y}, pertama di ${p0.pa0 || 0}°); masing-masing bisa diubah atau dihapus di pohon.`) : L(`${steps.length} holes added as ${steps.length} steps (${p0.nx} × ${p0.ny}, pitch ${p0.px} × ${p0.py} mm, centred on ${p0.x}, ${p0.y}); each one can be edited or removed in the tree.`, `${steps.length} lubang ditambahkan sebagai ${steps.length} langkah (${p0.nx} × ${p0.ny}, jarak ${p0.px} × ${p0.py} mm, di tengah ${p0.x}, ${p0.y}); masing-masing bisa diubah atau dihapus di pohon.`), 'm')); partSel = p.features.length - 1; const fit = p.features.length === 1; partArm = null; viewer.setPreview(null); hideSkLabel(); if (narrow()) setChat(false); setLpTab('tree'); rebuildPart(fit); },
         L('Add & build', 'Tambah & bangun'), () => { partArm = null; viewer.setPreview(null); hideSkLabel(); renderCad(); setLpTab('tree'); }));
   } else if (fsel && fsel.type === 'sketch' && fsel.p.prof === 'ents') {
     /* P1a: a lines-and-arcs sketch keeps its entities: show them, and reopen the session to change them */
@@ -13468,7 +13479,11 @@ function renderAssyCad() {
 /* v2: a grid from the Hole Wizard becomes one plain hole step per position, so every later reader (Auto Assembly,
    drawings, the judge's recipe) sees ordinary holes; positions are centred on X, Y */
 function holeGridSteps(p0) {
-  const q = { ...p0 }; delete q.pattern; delete q.nx; delete q.ny; delete q.px; delete q.py;
+  const q = { ...p0 }; delete q.pattern; delete q.nx; delete q.ny; delete q.px; delete q.py; delete q.pn; delete q.pcd; delete q.pa0;
+  if (p0.pattern === 'pcd') { const n = Math.max(2, Math.round(+p0.pn || 2)), R = (+p0.pcd || 0) / 2, a0 = (+p0.pa0 || 0) * Math.PI / 180, out = [];
+    if (!(R > 0)) return [q];
+    for (let i = 0; i < n; i++) { const a = a0 + 2 * Math.PI * i / n; out.push({ ...q, x: +(+p0.x + R * Math.cos(a)).toFixed(4), y: +(+p0.y + R * Math.sin(a)).toFixed(4) }); }
+    return out; }
   if (p0.pattern !== 'grid') return [q];
   const nx = Math.max(1, Math.round(+p0.nx || 1)), ny = Math.max(1, Math.round(+p0.ny || 1)), px = +p0.px || 0, py = +p0.py || 0, out = [];
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++)

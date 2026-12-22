@@ -76,8 +76,10 @@ const errsOf = (p) => p.features.filter((x) => x.err).map((x) => `${x.type}: ${x
   await buildPart(p);
   t('trimmed frame builds without an error', !p.features[1].err, errsOf(p));
   const rows = Object.fromEntries(weldCutList(p.features).map((r) => [r.len, r.qty]));
-  t('trimmed cut list: 2 x 460 mm (half the profile off each end)', rows[460] === 2, JSON.stringify(rows));
-  t('trimmed cut list: 2 x 260 mm (half the profile off each end)', rows[260] === 2, JSON.stringify(rows));
+  /* 21 Dec 2026: "half the profile off each end" left a 40 x 40 hole at every corner; shared corners are butt joints
+     now (the first member in the sketch runs w/2 past the corner, the other stops w/2 short): 540 + 300 + 500 + 260 */
+  t('butt-jointed cut list: 540, 300, 500, 260 mm (closed corners, 1600 mm in all)', rows[540] === 1 && rows[300] === 1 && rows[500] === 1 && rows[260] === 1, JSON.stringify(rows));
+  t('the butt-jointed frame keeps the sketch length (2 × 500 + 2 × 300 = 1600 mm)', Object.entries(rows).reduce((a, [l, q]) => a + l * q, 0) === 1600, JSON.stringify(rows));
 }
 
 /* 3. round tube and channel measure their own section */
