@@ -7722,6 +7722,13 @@ const FEAT = {
   thread: { en: 'Thread', id: 'Thread', fields: [S('M', 'Thread', 'Ulir', Object.keys(TAP).map((k) => [k, [`${k} (pitch ${M_PITCH[k]} mm, tap drill Ø${TAP[k]})`, `${k} (pitch ${M_PITCH[k]} mm, bor Ø${TAP[k]})`]]), 'M8'),
       N('depth', 'Engaged length', 'Panjang ulir', 'mm', 12, { min: 0.5 }), N('x', 'Position X', 'Posisi X', 'mm', 0), N('y', 'Position Y', 'Posisi Y', 'mm', 0)],
     label: (p) => `${p.M} ${L('cosmetic thread', 'ulir kosmetik')}` },
+  /* IDRIS Reform (#22): direct edits of an imported STEP; the face number is the kernel's face list (Direct Edit tool) */
+  reface: { en: 'Move face', id: 'Geser muka', fields: [N('face', 'Face number', 'Nomor muka', '', 0, { min: 0, step: 1 }), N('dist', 'Distance along its normal', 'Jarak searah normal', 'mm', 5)],
+    label: (p) => `${L('Move face', 'Geser muka')} ${p.face} · ${p.dist} mm` },
+  rehole: { en: 'Resize hole', id: 'Ubah lubang', fields: [N('face', 'Hole face number', 'Nomor muka lubang', '', 0, { min: 0, step: 1 }), N('D', 'New diameter', 'Diameter baru', 'mm', 10, { min: 0.1 })],
+    label: (p) => `${L('Resize hole', 'Ubah lubang')} ${p.face} → Ø${p.D}` },
+  refillet: { en: 'Remove fillet', id: 'Hapus fillet', fields: [N('face', 'Fillet face number', 'Nomor muka fillet', '', 0, { min: 0, step: 1 })],
+    label: (p) => `${L('Remove fillet', 'Hapus fillet')} ${p.face}` },
   draft: { en: 'Draft', id: 'Draft', fields: [
       S('sides', 'Faces to taper', 'Muka yang dimiringkan', [['X', ['\u00b1X (front / back)', '\u00b1X (depan / belakang)']], ['Y', ['\u00b1Y (left / right)', '\u00b1Y (kiri / kanan)']], ['XY', ['All four sides', 'Keempat sisi']]], 'XY'),
       N('angle', 'Draft angle', 'Sudut draft', '\u00b0', 3, { min: 0.1 }),
@@ -8176,8 +8183,18 @@ async function buildPart(pArg) {
   /* Import STEP (Batch B): the body is the imported B-rep read by the kernel. There is no feature tree to replay,
      so the part opens with the measured shape and the STEP kept (base64) so it survives a save and a reload. */
   if (p.step && p.step.b64) {
-    const shape = await R.importSTEP(new Blob([stepBytes(p.step.b64)]));
-    return { R, body: shape, open: [], surfs: [], sheet: null, imported: { vol: R.measureVolume(shape), area: R.measureArea(shape), name: p.step.name || '' },
+    let shape = await R.importSTEP(new Blob([stepBytes(p.step.b64)]));
+    const vol0 = R.measureVolume(shape);
+    /* IDRIS Reform (#22, 22 Dec 2026): an imported B-rep has no history, so its edits are direct: push/pull a flat
+       face, resize a round hole. Each edit is checked (valid solid, volume change = the edit's own volume) and a
+       wrong one is refused with its reason; the STEP itself is never changed. */
+    for (const ft of (p.features || [])) {
+      if (ft.off || !['reface', 'rehole', 'refillet'].includes(ft.type)) continue;
+      ft.err = null;
+      try { const got = reformApply(R, shape, ft.type, ft.p || {}); shape = got.shape; ft.note = got.note; ft.reform = got.info; }
+      catch (e) { ft.err = String((e && e.message) || e); }
+    }
+    return { R, body: shape, open: [], surfs: [], sheet: null, imported: { vol: R.measureVolume(shape), vol0, area: R.measureArea(shape), name: p.step.name || '' },
       profile: () => { throw new Error(L('An imported STEP has no sketch profile.', 'STEP impor tidak punya profil sketch.')); } };
   }
   let body = null, lastTool = null, lastOp = 'add', sketch = null; const sketches = []; const bodies = [];
@@ -9504,7 +9521,8 @@ function startPart(saved) {
   else state.part = { name: nextPartName(), material: 'aluminium', features: [] };
   partSel = null; partArm = null; partInfo = null;
   if (!isCad()) setLayout('cad'); hideDock(true); renderTree(); renderCad(); if (!saved) setLpTab('tree');
-  if (state.part.features.length) rebuildPart(true);
+  /* 22 Dec 2026: an imported STEP part has no steps but has a body to build (opening a saved one showed nothing) */
+  if (state.part.features.length || (state.part.step && state.part.step.b64)) rebuildPart(true);
   else if (!state.part.gen) say(para(L('New part. Start with a primitive (Box, Cylinder, Tube, Sphere) or a Sketch from the toolbar; every step is kept in the feature tree and can be changed later. The CAD kernel (OpenCascade) loads on first use, ≈23 MB once.',
     'Part baru. Mulai dengan primitive (Box, Cylinder, Tube, Sphere) atau Sketch dari toolbar; setiap langkah tersimpan di pohon fitur dan bisa diubah kapan saja. Kernel CAD (OpenCascade) dimuat saat pertama dipakai, ≈23 MB sekali saja.'), 'm'));
   kernel().catch(() => {});
@@ -10568,6 +10586,78 @@ function smFlat2D(chain) {
       y: { 'x+': hh.u, 'x-': hh.u, 'y+': Wb + ba + hh.s, 'y-': -(ba + hh.s) }[fd.edge], leg: fd.edge })); });
   const area = Lb * Wb + (a + b) * Wb + (c + d) * Lb;
   return { outline, bends, legHoles: holes, minx: -a, maxx: Lb + b, miny: -c, maxy: Wb + d, area };
+}
+/* ---- IDRIS Reform (#22): direct edits of an imported B-rep (no feature history). Faces are named by their place in
+   the kernel's face list (reformFaces lists them with what they are), so a pick is the same face on every rebuild of
+   the same STEP. Every edit is proved by the kernel: the result must be one valid solid and its volume must change by
+   exactly the edit's own volume (face area x distance; pi/4 (D² - d²) x hole length); anything else is refused. */
+function reformFaces(R, shape) {
+  const OC = R.getOC ? R.getOC() : null, out = [];
+  (shape.faces || []).forEach((f, i) => {
+    try {
+      if (f.geomType === 'PLANE') {
+        const c = f.center, n = f.normalAt([c.x, c.y, c.z]);
+        out.push({ i, kind: 'plane', normal: [n.x, n.y, n.z].map((v) => Math.round(v * 1e6) / 1e6), center: [c.x, c.y, c.z].map((v) => Math.round(v * 1e3) / 1e3), area: R.measureArea(f) });
+      } else if (f.geomType === 'CYLINDRE' && OC) {
+        const ad = new OC.BRepAdaptor_Surface(f.wrapped, false), cyl = ad.Cylinder(), ax = cyl.Axis(), loc = ax.Location(), dir = ax.Direction();
+        try {
+          const d = [dir.X(), dir.Y(), dir.Z()], pt = f.pointOnSurface(0.5, 0.5), nrm = f.normalAt(pt);
+          const px = pt.x - loc.X(), py = pt.y - loc.Y(), pz = pt.z - loc.Z(), al = px * d[0] + py * d[1] + pz * d[2];
+          const rad = [px - al * d[0], py - al * d[1], pz - al * d[2]], rl = Math.hypot(...rad) || 1;
+          const hole = (nrm.x * rad[0] + nrm.y * rad[1] + nrm.z * rad[2]) / rl < 0;
+          const bb = f.boundingBox.bounds, ai = d.map(Math.abs).indexOf(Math.max(...d.map(Math.abs)));
+          const center = [loc.X(), loc.Y(), loc.Z()]; center[ai] = (bb[0][ai] + bb[1][ai]) / 2;
+          out.push({ i, kind: hole ? 'hole' : 'boss', d: Math.round(2 * cyl.Radius() * 1e4) / 1e4, axis: 'xyz'[ai], dir: d, center: center.map((v) => Math.round(v * 1e3) / 1e3), length: bb[1][ai] - bb[0][ai], axisSquare: Math.abs(d[ai]) > 0.999 });
+        } finally { ad.delete(); cyl.delete(); ax.delete(); loc.delete(); dir.delete(); }
+      } else out.push({ i, kind: String(f.geomType || 'other').toLowerCase() });
+    } catch (e) { out.push({ i, kind: 'unreadable' }); }
+  });
+  return out;
+}
+function reformValid(R, sh) {
+  const OC = R.getOC ? R.getOC() : null;
+  if (!OC || !OC.BRepCheck_Analyzer) return true;
+  const an = new OC.BRepCheck_Analyzer(sh.wrapped, true); try { return !!an.IsValid(); } finally { an.delete(); }
+}
+function reformApply(R, shape, type, q) {
+  const faces = reformFaces(R, shape), idx = Math.round(+q.face), F = faces.find((x) => x.i === idx);
+  const v0 = R.measureVolume(shape), tolV = (exp) => Math.max(1e-3, Math.abs(exp) * 0.002);
+  if (type === 'refillet') throw new Error(L('Removing a fillet needs the kernel\u2019s defeaturing (BRepAlgoAPI_Defeaturing), which this kernel build does not include. Nothing was changed.', 'Menghapus fillet butuh defeaturing kernel (BRepAlgoAPI_Defeaturing), yang tidak ada di build kernel ini. Tidak ada yang diubah.'));
+  if (!F) throw new Error(L(`There is no face ${idx} on this part (it has ${faces.length}).`, `Tidak ada muka ${idx} di part ini (ada ${faces.length}).`));
+  if (type === 'reface') {
+    if (F.kind !== 'plane') throw new Error(L(`Face ${idx} is ${F.kind}, not flat: only a flat face can be pushed or pulled.`, `Muka ${idx} adalah ${F.kind}, bukan datar: hanya muka datar yang bisa didorong atau ditarik.`));
+    const dist = +q.dist; if (!(Math.abs(dist) > 0)) throw new Error(L('Give a distance other than 0 mm.', 'Isi jarak selain 0 mm.'));
+    const face = shape.faces[idx], n = F.normal, v = n.map((c) => c * dist);
+    const OC = R.getOC();
+    const vec = new OC.gp_Vec(v[0], v[1], v[2]);
+    const mk = new OC.BRepPrimAPI_MakePrism(face.wrapped, vec, false, true);
+    let prism; try { prism = R.cast ? R.cast(mk.Shape()) : null; } finally { vec.delete(); }
+    if (!prism) { mk.delete(); throw new Error('the kernel could not extrude that face'); }
+    mk.delete();
+    const out = dist > 0 ? shape.clone().fuse(prism) : shape.clone().cut(prism);
+    const dv = R.measureVolume(out) - v0, exp = F.area * dist;
+    if ((out.solids || []).length !== 1 || !reformValid(R, out) || Math.abs(dv - exp) > tolV(exp))
+      throw new Error(L(`Moving face ${idx} by ${dist} mm does not give one valid solid with the volume change ${exp.toFixed(3)} mm³ (got ${dv.toFixed(3)}): it would run into another face or leave the part. Nothing was changed.`,
+        `Menggeser muka ${idx} sejauh ${dist} mm tidak menghasilkan satu solid valid dengan perubahan volume ${exp.toFixed(3)} mm³ (didapat ${dv.toFixed(3)}): menabrak muka lain atau keluar dari part. Tidak ada yang diubah.`));
+    return { shape: out, info: { face: idx, dist, dv, expected: exp },
+      note: L(`Face ${idx} moved ${dist} mm along its normal: volume ${dv >= 0 ? '+' : ''}${dv.toFixed(3)} mm³ = face area ${F.area.toFixed(3)} mm² × ${dist} mm (kernel, valid solid).`, `Muka ${idx} digeser ${dist} mm searah normalnya: volume ${dv >= 0 ? '+' : ''}${dv.toFixed(3)} mm³ = luas muka ${F.area.toFixed(3)} mm² × ${dist} mm (kernel, solid valid).`) };
+  }
+  if (type === 'rehole') {
+    if (F.kind !== 'hole' || !F.axisSquare) throw new Error(L(`Face ${idx} is not a round hole square to an axis.`, `Muka ${idx} bukan lubang bulat yang tegak lurus sumbu.`));
+    const D = +q.D; if (!(D > 0)) throw new Error(L('Give the new hole diameter.', 'Isi diameter lubang baru.'));
+    const ai = 'xyz'.indexOf(F.axis), dir = [0, 0, 0]; dir[ai] = 1;
+    const base = F.center.slice(); base[ai] -= F.length / 2;
+    const cyl = (dd) => R.makeCylinder(dd / 2, F.length, base, dir);
+    let out = shape.clone().fuse(cyl(F.d));
+    out = out.cut(cyl(D));
+    const dv = R.measureVolume(out) - v0, exp = -Math.PI / 4 * (D * D - F.d * F.d) * F.length;
+    if ((out.solids || []).length !== 1 || !reformValid(R, out) || Math.abs(dv - exp) > tolV(exp))
+      throw new Error(L(`Ø${F.d} → Ø${D} does not give one valid solid with the volume change ${exp.toFixed(3)} mm³ (got ${dv.toFixed(3)}): the new hole would leave the part or cut into another feature. Nothing was changed.`,
+        `Ø${F.d} → Ø${D} tidak menghasilkan satu solid valid dengan perubahan volume ${exp.toFixed(3)} mm³ (didapat ${dv.toFixed(3)}): lubang baru keluar dari part atau memotong fitur lain. Tidak ada yang diubah.`));
+    return { shape: out, info: { face: idx, from: F.d, to: D, dv, expected: exp },
+      note: L(`Hole Ø${F.d} → Ø${D} over ${F.length.toFixed(3)} mm: volume ${dv.toFixed(3)} mm³ = −π/4·(${D}² − ${F.d}²)·${F.length.toFixed(3)} (kernel, valid solid).`, `Lubang Ø${F.d} → Ø${D} sepanjang ${F.length.toFixed(3)} mm: volume ${dv.toFixed(3)} mm³ = −π/4·(${D}² − ${F.d}²)·${F.length.toFixed(3)} (kernel, solid valid).`) };
+  }
+  throw new Error('unknown reform step');
 }
 /* ---- end P1c helpers */
 
@@ -11900,6 +11990,7 @@ const RIBBON = [
     ['File', [T('Library', 'lib', 'on', 'Example parts and gearbox demos. Numbers are computed when you open one.', 'Contoh part dan demo gearbox. Angka dihitung saat dibuka.', 'Design Library, Samples', 'library'),
       T('Export STEP', 'step', 'on', 'Exact B-rep of the part, opens in any CAD.', 'B-rep eksak part, bisa dibuka di CAD apa pun.', 'Save As STEP', 'expStep'),
       T('Export STL', 'step', 'on', 'Mesh for 3D printing.', 'Mesh untuk cetak 3D.', 'Save As STL', 'expStl'),
+      T('Direct Edit', 'ext', 'on', 'Edit an imported STEP without a feature history: move a flat face along its normal, or resize a round hole. The kernel proves each edit (one valid solid, volume change = the edit\'s own volume) or refuses it.', 'Edit STEP impor tanpa riwayat fitur: geser muka datar searah normalnya, atau ubah diameter lubang bulat. Kernel membuktikan setiap edit (satu solid valid, perubahan volume = volume edit itu sendiri) atau menolaknya.', 'Move Face, Direct Modeling', 'reform'),
       T('Import STEP', 'imp', 'on', 'Open a STEP file from another CAD: the kernel reads the B-rep, measures volume, area and size, and opens it as a part you can measure, section, check for DFM or export again.', 'Buka file STEP dari CAD lain: kernel membaca B-rep-nya, mengukur volume, luas, dan ukuran, lalu membukanya sebagai part yang bisa diukur, dipotong, dicek DFM, atau diekspor lagi.', 'Open, Insert Part', 'impStep'),
       T('Report', 'rep', 'on', 'Every number with its source: the open part (POST /report/part) or the gearbox report.', 'Semua angka dengan sumbernya: part yang terbuka (POST /report/part) atau laporan gearbox.', 'Print, Report', 'reportAny')]],
     ['Design', [T('Parameters', 'param', 'on', 'Named sizes that drive several features: a feature field may hold the parameter name or a short expression (t, t*2, L-10), and every step that uses it rebuilds when the value changes.', 'Ukuran bernama yang mengendalikan beberapa fitur: kolom fitur boleh berisi nama parameter atau ekspresi pendek (t, t*2, L-10), dan setiap langkah yang memakainya dibangun ulang saat nilainya berubah.', 'Equations, User Parameters, Global Variables', 'paramTool'),
@@ -19823,6 +19914,37 @@ async function stepImportInfo(R, file) {
   const bb = shape.boundingBox.bounds;
   return { b64: bytesStep(buf), vol: R.measureVolume(shape), area: R.measureArea(shape), size: [0, 1, 2].map((k) => bb[1][k] - bb[0][k]), name: file.name || 'imported.step' };
 }
+/* IDRIS Reform UI (22 Dec 2026): pick a face from the kernel's own list, give the value, and the edit becomes a step
+   of the imported part (kept with it, replayed on every rebuild, removable like any step). */
+async function reformTool() {
+  const p = state.part;
+  if (!p || !p.step) return say(para(L('Direct Edit works on an imported STEP part (Import STEP first). A part built here has its own feature steps to edit.', 'Direct Edit bekerja pada part STEP impor (Import STEP dulu). Part yang dibuat di sini punya langkah fiturnya sendiri untuk diedit.'), 'm'));
+  const R = await kernel(), shape = lastKernelBuild && lastKernelBuild.body;
+  if (!shape) return say(para(L('Build the part first.', 'Bangun part dulu.'), 'm'));
+  const faces = reformFaces(R, shape), out = h('div', { class: 'tool-out', id: 'reformOut' });
+  const usable = faces.filter((x) => x.kind === 'plane' || (x.kind === 'hole' && x.axisSquare));
+  const pick = h('select', { class: 'visin', id: 'reformFace' }, usable.map((x) => h('option', { value: String(x.i) }, x.kind === 'plane'
+    ? L(`face ${x.i} · flat, normal (${x.normal.map((v) => f(v, 2)).join(', ')}), ${f(x.area, 1)} mm² at (${x.center.map((v) => f(v, 1)).join(', ')})`, `muka ${x.i} · datar, normal (${x.normal.map((v) => f(v, 2)).join(', ')}), ${f(x.area, 1)} mm² di (${x.center.map((v) => f(v, 1)).join(', ')})`)
+    : L(`face ${x.i} · hole Ø${f(x.d, 3)} along ${x.axis}, ${f(x.length, 2)} mm long at (${x.center.map((v) => f(v, 1)).join(', ')})`, `muka ${x.i} · lubang Ø${f(x.d, 3)} sumbu ${x.axis}, panjang ${f(x.length, 2)} mm di (${x.center.map((v) => f(v, 1)).join(', ')})`))));
+  const val = h('input', { class: 'visin', id: 'reformValue', type: 'number', step: 'any', value: '5' });
+  const lab = h('span', { id: 'reformValueLabel' });
+  const sync = () => { const F = faces.find((x) => String(x.i) === pick.value); lab.textContent = F && F.kind === 'hole' ? L('New Ø (mm)', 'Ø baru (mm)') : L('Distance along the normal (mm, − pulls in)', 'Jarak searah normal (mm, − menarik masuk)'); if (F && F.kind === 'hole') val.value = String(F.d); };
+  pick.onchange = sync; sync();
+  const go = async () => {
+    const F = faces.find((x) => String(x.i) === pick.value); if (!F) return;
+    const step = F.kind === 'hole' ? { id: 'rf' + Date.now().toString(36), type: 'rehole', p: { face: F.i, D: +val.value } } : { id: 'rf' + Date.now().toString(36), type: 'reface', p: { face: F.i, dist: +val.value } };
+    p.features.push(step); savePart(); await rebuildPart(false);
+    const ft = p.features.find((x) => x.id === step.id);
+    out.innerHTML = '';
+    if (ft && ft.err) { p.features = p.features.filter((x) => x.id !== step.id); savePart(); await rebuildPart(false);
+      out.append(h('div', { class: 'warnbox bad', id: 'reformRefused' }, ft.err)); }
+    else out.append(h('div', { class: 'warnbox ok', id: 'reformDone' }, (ft && ft.note) || L('Done.', 'Selesai.')));
+  };
+  toolDlg('reformdlg', L('Direct Edit (imported STEP)', 'Direct Edit (STEP impor)'),
+    h('p', { class: 'hint' }, L('The face numbers are the kernel\'s own list for this STEP. Removing a fillet needs a kernel feature this build does not have, so it is not offered.', 'Nomor muka adalah daftar kernel untuk STEP ini. Menghapus fillet butuh fitur kernel yang tidak ada di build ini, jadi tidak ditawarkan.')),
+    h('label', { class: 'visov' }, L('Face', 'Muka'), pick), h('label', { class: 'visov' }, lab, val),
+    h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', id: 'reformGo', onclick: go }, L('Apply', 'Terapkan'))), out);
+}
 function importStepTool() {
   const out = h('div', { class: 'tool-out', id: 'impOut' });
   const inp = h('input', { type: 'file', accept: '.step,.stp,.STEP,.STP,application/step', 'aria-label': L('STEP file', 'File STEP') });
@@ -20488,6 +20610,7 @@ function checkPanelAction() {
     if (a === 'dwgNotes') return state.part ? partDrawing(state.part) : say(para(L('Open a part first: the drawing measures it with the kernel.', 'Buka part dulu: gambarnya diukur kernel.'), 'm'));
     if (a === 'expPdf') { if (state.part) return partDrawing(state.part); const g = gbRunner('gbShop'); return g ? g() : say(para(L('Build a part or open a gearbox design first: PDF and DXF come from its drawing.', 'Bangun part atau buka desain gearbox dulu: PDF dan DXF berasal dari gambarnya.'), 'm')); }
     if (a === 'impStep') return importStepTool();
+    if (a === 'reform') return reformTool();
     return ra6.apply(this, arguments); }; }
 
 /* ---- v0.43 sheet metal (P1e): bend allowance, setback and the flat pattern, with a DXF of the flat part.
@@ -22270,7 +22393,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
     start: () => assyStart(), insert: (p) => assyInsertPart(p), rebuild: (f2) => assyRebuild(f2), auto: () => assyAuto(), interference: (q) => assyInterference(q), tryInfo: () => state.assy2 && state.assy2.info,
     review: { rung: (pt) => reviewRung(pt), numbers: (pt) => reviewNumbers(pt), assumptions: (pt) => reviewAssumptions(pt), failure: (pt) => reviewFailure(pt), unresolved: (parts) => reviewUnresolved(parts), locked: (parts) => reviewApproveLocked(parts), reason: (parts) => reviewApproveReason(parts), post: (a2, b) => asmReviewPost(a2, b), restart: () => asmRestart(), editSizes: (a2, pt) => asmEditSizes(a2, pt), redesign: (a2, pt) => asmRedesign(a2, pt), dims: (pt) => asmRedesignDims(pt), syncSkipped: (a2, d) => asmSyncSkipped(a2, d), startDesign: () => assemblyStart(), poll: (a2) => asmPoll(a2) },
     state: () => state.assy2, select: (cid) => { assySel = cid; renderCad(); }, tool: (k) => { asmTool = k; renderCad(); },
-    run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), dfmPart, tolStackTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
+    run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
 /* D4: expose the API only after kernel/sanity.mjs (and its hashed catalog) has loaded, so every spec and door sees
  * the same shared judge from the first call. */
