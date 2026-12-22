@@ -15,6 +15,8 @@ const URLX = BASE + (BASE.includes('?') ? '&' : '?') + 'api=http://127.0.0.1:599
 const PW = process.env.PW_MODULE || process.env.PW || '/tmp/pw2/node_modules/playwright/index.mjs';
 const { chromium } = await import(PW);
 const FIX = readFileSync(new URL('./fixtures/d0/vtol-generate-variants.json', import.meta.url), 'utf8');
+/* 22 Dec 2026: the demos are regenerated after each solver change, so the label is checked against the manifest */
+const MAN = JSON.parse(readFileSync(new URL('../demos/gearbox/manifest.json', import.meta.url), 'utf8'));
 const browser = await chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox', '--disable-gpu', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
 const results = [];
 const check = (name, fn) => { try { fn(); results.push([true, name]); console.log('  ok ' + name); } catch (e) { results.push([false, name, e]); console.log('  FAIL ' + name + ': ' + e.message); } };
@@ -64,7 +66,7 @@ const variantsShown = (page) => page.waitForFunction(() => /Variant A/.test(docu
     `gv ${calls.gv.length} asm ${calls.asm} chat ${calls.chat.length} job ${calls.job}`));
   check('VTOL card: variants A and B shown', () => ok(shown, 'no variants in the page'));
   check('VTOL card: 3D assembly of 23 parts in the viewer', () => ok(parts === 23, `parts ${parts}`));
-  check('VTOL card: chat names the solver version and date of the stored result', () => ok(/Stored demo|Demo tersimpan/.test(text) && /0\.44\.0/.test(text) && /2026-12-19/.test(text), 'label missing'));
+  check('VTOL card: chat names the solver version and date of the stored result', () => ok(/Stored demo|Demo tersimpan/.test(text) && text.includes(MAN.solver_version) && text.includes(MAN.made), 'label missing'));
   check('VTOL card: the requirements are the demo sentence (15 kW, 6000 rpm, 8:1, 200x200x150)', () => ok(near(set.power_kw, 15) && near(set.input_rpm, 6000) && near(set.gear_ratio, 8)
     && near(set.envelope_width, 200) && near(set.envelope_height, 200) && near(set.envelope_depth, 150), JSON.stringify(set)));
   check('VTOL card: opening a variant shows no error (bomRows name clash fixed)', () => ok(!/IDRIS AI is not available|Cannot read propert/.test(text), 'error text in chat'));
