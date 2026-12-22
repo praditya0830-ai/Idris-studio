@@ -14137,6 +14137,8 @@ function stdForm(pt) {
  * contour + numbers, and the variant loop (POST /cad/explore → build each variant → /part-check → rank).
  * Loads are never guessed: a load face needs a force the engineer types. Results carry the solver's label (screening). */
 let feaOpen = false, feaPick = null, feaMesh = null, feaRun = null, feaShow = false, feaExplore = null;
+/* IDRIS Glance (#21): the instant voxel preview while editing; screening only, the CalculiX run decides */
+let glanceRun = null, glanceTimer = null;
 const feaKey = (p) => JSON.stringify(p.gen ? { c: p.gen.code, v: p.gen.params.map((q) => q.v) } : p.features.map((x) => [x.type, x.p, x.off]));
 /* A solver result describes the geometry and the loads it was asked about. These read that back from `s.last`:
  * the geometry key, the load case, the endpoint and the time it was solved. A result that no longer matches is not
@@ -14362,9 +14364,44 @@ async function feaGo() {
   catch (e) { feaRun = { status: e.notReady ? 'notready' : 'error', err: e.message }; }
   renderCad();
 }
+/** IDRIS Glance: POST /v1/solve/glance with the same supports and loads as the FEA setup. The answer is a preview:
+ * it is shown as SCREENING with the voxel size it used, and it never carries a pass or a safety-factor verdict. */
+function glanceKey(p, s) { return feaKey(p) + '|' + feaLoadKey(s) + '|' + s.supports.length; }
+function glanceReady(s) { return s.glance && feaMesh && s.supports.length && s.loads.length && s.loads.every((x) => +x.fx || +x.fy || +x.fz); }
+async function glanceGo(p, s) {
+  const key = glanceKey(p, s); glanceRun = { status: 'running', key }; renderCad();
+  const t0 = performance.now();
+  try {
+    const b = feaBody(p, feaMesh, s); delete b.design_factor; delete b.convergence_study; delete b.max_deflection_mm; delete b.element_size_mm;
+    const r = await fetch(API + '/v1/solve/glance', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+    const d = await r.json().catch(() => null);
+    if (!r.ok || !d) throw new Error((d && (d.error || d.detail)) || 'HTTP ' + r.status);
+    const o = d.outputs || (d.result && d.result.outputs) || {};
+    if (state.part !== p) return;
+    glanceRun = { status: 'done', key, out: o, secs: (performance.now() - t0) / 1000 };
+  } catch (e) { glanceRun = { status: 'error', key, err: e.message }; }
+  renderCad();
+}
+function glanceSchedule(p, s) {
+  if (!glanceReady(s)) return;
+  const key = glanceKey(p, s); if (glanceRun && glanceRun.key === key) return;
+  clearTimeout(glanceTimer); glanceTimer = setTimeout(() => glanceGo(p, s), 600);
+}
+function glanceBox(run) {
+  if (!run) return null;
+  if (run.status === 'running') return h('div', { class: 'scr-note', 'data-glance': 'running' }, L('Preview (screening): solving…', 'Pratinjau (screening): menghitung…'));
+  if (run.status === 'error') return h('div', { class: 'warnbox', 'data-glance': 'error' }, L('Preview unavailable: ', 'Pratinjau tidak tersedia: ') + run.err);
+  const o = run.out || {};
+  return h('div', { class: 'scr-note', 'data-glance': run.stale ? 'stale' : 'done' },
+    h('b', null, L('Preview · SCREENING', 'Pratinjau · SCREENING') + (run.stale ? L(' · from the previous edit, updating', ' · dari edit sebelumnya, diperbarui') : '')),
+    h('div', null, L(`von Mises max ${f(o.max_von_mises_MPa, 1)} MPa · displacement max ${f(o.max_displacement_mm, 3)} mm`, `von Mises maks ${f(o.max_von_mises_MPa, 1)} MPa · defleksi maks ${f(o.max_displacement_mm, 3)} mm`)),
+    h('div', { class: 'm' }, L(`Coarse voxels of ${f(o.element_size_mm, 2)} mm, ${o.seconds != null ? f(o.seconds, 2) + ' s' : ''}. Not a verdict: run static FEA (CalculiX) for the result that is judged.`,
+      `Voxel kasar ${f(o.element_size_mm, 2)} mm, ${o.seconds != null ? f(o.seconds, 2) + ' s' : ''}. Bukan vonis: jalankan FEA statik (CalculiX) untuk hasil yang dinilai.`)));
+}
 function feaPanel() {
   const p = state.part, s = feaSetup(p), pr = $('#cadProps'), stale = s.key !== feaKey(p);
   pr.innerHTML = '';
+  if (s.glance) glanceSchedule(p, s);
   const pickBtn = (k, lab) => h('button', { class: 'chip' + (feaPick === k ? ' primary' : ''), onclick: () => { feaPick = feaPick === k ? null : k; feaHideContour(); feaShow = false; if (!feaMesh) feaShowSetup(); renderCad(); } }, lab);
   pr.append(h('h2', null, h('span', null, L('Static stress (FEA)', 'Tegangan statik (FEA)')), h('span', { class: 'phd' }, h('small', null, L('solver', 'solver')))),
     h('p', { class: 'hint' }, L('Click faces on the model. Blue = fixed support, orange = load. Every load needs a force you type; nothing is assumed.', 'Klik muka di model. Biru = tumpuan tetap, oranye = beban. Setiap beban butuh gaya yang kamu ketik; tidak ada yang diasumsikan.')),
@@ -14379,6 +14416,8 @@ function feaPanel() {
       h('label', null, h('span', null, L('Max deflection (optional)', 'Defleksi maks (opsional)')), h('span', { class: 'pnum' }, h('input', { type: 'number', step: 'any', min: 0, value: s.defl || '', oninput: (e) => { s.defl = e.target.value; savePart(); } }), h('em', null, 'mm'))),
       h('label', null, h('span', null, L('Element size (blank = auto)', 'Ukuran elemen (kosong = otomatis)')), h('span', { class: 'pnum' }, h('input', { type: 'number', step: 'any', min: 0, value: s.elem || '', oninput: (e) => { s.elem = e.target.value; savePart(); } }), h('em', null, 'mm'))),
       h('label', null, h('span', null, L('Mesh convergence study (3 meshes, slower)', 'Studi konvergensi mesh (3 mesh, lebih lama)')), h('input', { type: 'checkbox', checked: !!s.conv, onchange: (e) => { s.conv = e.target.checked; savePart(); } })),
+      h('label', null, h('span', null, L('Instant preview while editing (Glance, screening)', 'Pratinjau instan saat mengedit (Glance, screening)')), h('input', { type: 'checkbox', checked: !!s.glance, onchange: (e) => { s.glance = e.target.checked; glanceRun = null; savePart(); renderCad(); } })),
+      s.glance ? glanceBox(glanceRun && glanceRun.key === glanceKey(p, s) ? glanceRun : (glanceRun && glanceRun.status === 'done' ? { ...glanceRun, stale: true } : null)) : null,
       h('div', { class: 'pact' }, h('button', { class: 'chip primary', disabled: feaRun && feaRun.status === 'running', onclick: feaGo }, L('Run static FEA', 'Jalankan FEA statik')),
         p.gen && p.gen.params.some((q) => q.min != null && q.max != null) ? h('button', { class: 'chip', disabled: !!(feaExplore && feaExplore.status === 'running'), onclick: feaExploreGo }, L('Explore variants', 'Jelajahi varian')) : null,
         h('button', { class: 'chip', onclick: () => { feaOpen = false; feaPick = null; feaShow = false; feaHideContour(); rebuildPart(false); } }, L('Close', 'Tutup')))));
@@ -22423,7 +22462,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
     start: () => assyStart(), insert: (p) => assyInsertPart(p), rebuild: (f2) => assyRebuild(f2), auto: () => assyAuto(), interference: (q) => assyInterference(q), tryInfo: () => state.assy2 && state.assy2.info,
     review: { rung: (pt) => reviewRung(pt), numbers: (pt) => reviewNumbers(pt), assumptions: (pt) => reviewAssumptions(pt), failure: (pt) => reviewFailure(pt), unresolved: (parts) => reviewUnresolved(parts), locked: (parts) => reviewApproveLocked(parts), reason: (parts) => reviewApproveReason(parts), post: (a2, b) => asmReviewPost(a2, b), restart: () => asmRestart(), editSizes: (a2, pt) => asmEditSizes(a2, pt), redesign: (a2, pt) => asmRedesign(a2, pt), dims: (pt) => asmRedesignDims(pt), syncSkipped: (a2, d) => asmSyncSkipped(a2, d), startDesign: () => assemblyStart(), poll: (a2) => asmPoll(a2) },
     state: () => state.assy2, select: (cid) => { assySel = cid; renderCad(); }, tool: (k) => { asmTool = k; renderCad(); },
-    run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
+    run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
 /* D4: expose the API only after kernel/sanity.mjs (and its hashed catalog) has loaded, so every spec and door sees
  * the same shared judge from the first call. */
