@@ -4238,7 +4238,7 @@ function plainSummary(v) {
     `Singkatnya, ${v.name}: ${line}.${need.length ? ' ' + need.map((x) => `${x[1]}: ${x[2]}`).join(' ') : ''} Buka untuk melihatnya dalam 3D.`));
 }
 const STARTERS = [
-  ['VTOL actuator', '15 kW · 6000 rpm · 8:1', 'gearbox 15 kW, 6000 rpm input, ratio 8:1, envelope 200 x 200 x 150 mm'],
+  ['VTOL actuator', '15 kW · 6000 rpm · 8:1', 'VTOL actuator gearbox 15 kW, 6000 rpm input, ratio 8:1, envelope 200 x 200 x 150 mm'],
   ['Demo reducer', '15 hp · 8:1 · 20×20×15 cm', DEMO_TEXT],
   ['E-motorbike drive', '11 kW · 6000 rpm · 6:1', 'gearbox 11 kW, 6000 rpm input, ratio 6:1, envelope 220 x 200 x 160 mm'],
   ['Small conveyor', '3 kW · 3000 rpm · 5:1', 'gearbox 3 kW, 3000 rpm input, ratio 5:1, envelope 160 x 140 x 120 mm'],
@@ -19304,12 +19304,53 @@ async function dfmHoles(p) {
   if (!p.gen) return (p.features || []).filter((ft) => ft.type === 'hole' && !ft.off).map((ft) => { const q = ft.p, d = q.type === 'tap' ? TAP[q.M] : q.type === 'clear' ? +q.Dcat : +q.D; return d > 0 ? { d: +(+d).toFixed(3), source: 'Hole feature' } : null; }).filter(Boolean);
   try { await genWorker(); const r = await genCall({ t: 'circles' }, 30000); return drawHoles(r.circles || []).map((x) => ({ d: +(2 * x.r).toFixed(3), source: 'kernel circle (hole or boss)' })); } catch (e) { return []; }
 }
+/* 22 Dec 2026 (solver #214, IDRIS Shopfloor): "My shop". A shop's own limits turn the general workshop warnings into
+   pass/fail FOR THAT SHOP; the solver names the shop in every row that used one of its numbers. The profile is kept in
+   this browser only (one viewer), every field is optional, and nothing is sent unless "Judge for my shop" is ticked. */
+const SHOP_KEY = 'idris.shopProfile.v1';
+function shopLoad() { try { const v = JSON.parse(localStorage.getItem(SHOP_KEY) || 'null'); return v && typeof v === 'object' ? v : null; } catch (e) { return null; } }
+function shopSave(v) { try { if (v) localStorage.setItem(SHOP_KEY, JSON.stringify(v)); else localStorage.removeItem(SHOP_KEY); } catch (e) { /* private mode: the form still works for this check */ } }
+/* the form's values -> the solver's shop_profile, or { err } naming the field; blank fields are left out */
+function shopProfileFrom(raw) {
+  if (!raw || !raw.on) return null;
+  const out = { name: String(raw.name || '').trim().slice(0, 80) || 'my shop' }, num = (k, lab) => { const t = String(raw[k] ?? '').trim(); if (!t) return;
+    const v = Number(t.replace(',', '.')); if (!(v > 0)) throw new Error(L(`${lab} must be a positive number`, `${lab} harus angka positif`)); out[k] = v; };
+  try {
+    num('min_wall_mm', L('Thinnest wall', 'Dinding tertipis')); num('min_tool_diameter_mm', L('Smallest end mill Ø', 'Ø end mill terkecil'));
+    num('max_reach_ratio', L('Tool reach (× Ø)', 'Jangkauan pahat (× Ø)')); num('achievable_tolerance_mm', L('Tightest ± tolerance', 'Toleransi ± tersempit'));
+    const tr = String(raw.machine_travel_mm || '').trim();
+    if (tr) { const v = tr.split(/[x×*,\s]+/i).filter(Boolean).map((x) => Number(x.replace(',', '.')));
+      if (v.length !== 3 || !v.every((x) => x > 0)) throw new Error(L('Machine travel must be three positive numbers, X × Y × Z', 'Langkah mesin harus tiga angka positif, X × Y × Z')); out.machine_travel_mm = v; }
+    const dr = String(raw.drill_sizes_mm || '').trim();
+    if (dr) { const v = dr.split(/[;\s]+|,(?=\s)/).filter(Boolean).map((x) => Number(x.replace(',', '.')));
+      if (!v.length || !v.every((x) => x > 0)) throw new Error(L('Drills on the shelf must be positive diameters, separated by spaces', 'Bor di rak harus diameter positif, dipisah spasi')); out.drill_sizes_mm = v; }
+    if (raw.axes === '3' || raw.axes === '5') out.axes = +raw.axes;
+  } catch (e) { return { err: e.message }; }
+  return out;
+}
+function shopForm() {
+  const v = shopLoad() || { on: false }, box = h('details', { class: 'shopbox', id: 'shopBox' });
+  const inp = (k, lab, ph) => h('label', { class: 'visov' }, lab, h('input', { class: 'visin', 'data-shop': k, value: v[k] == null ? '' : String(v[k]), placeholder: ph || '' }));
+  const on = h('input', { type: 'checkbox', id: 'shopOn' }); on.checked = !!v.on;
+  const axes = h('select', { class: 'visin', 'data-shop': 'axes' }, [['', '—'], ['3', '3-axis'], ['5', '5-axis']].map(([k, t]) => h('option', { value: k }, t))); axes.value = v.axes || '';
+  box.append(h('summary', null, L('My shop', 'Bengkel saya') + (v.on ? ` · ${v.name || 'my shop'}` : '')),
+    h('label', { class: 'visov' }, on, L(' Judge for my shop (its limits become pass/fail for that shop)', ' Nilai untuk bengkel saya (batasnya jadi lolos/gagal untuk bengkel itu)')),
+    inp('name', L('Shop name', 'Nama bengkel'), 'my shop'), inp('min_wall_mm', L('Thinnest wall (mm)', 'Dinding tertipis (mm)')),
+    inp('min_tool_diameter_mm', L('Smallest end mill Ø (mm)', 'Ø end mill terkecil (mm)')), inp('max_reach_ratio', L('Tool reach (× Ø)', 'Jangkauan pahat (× Ø)')),
+    inp('machine_travel_mm', L('Largest machine travel X × Y × Z (mm)', 'Langkah mesin terbesar X × Y × Z (mm)'), '600 x 400 x 300'),
+    inp('drill_sizes_mm', L('Drills on the shelf (mm, spaces)', 'Bor di rak (mm, spasi)'), '3.3 4.2 5 6.8 8.5'),
+    inp('achievable_tolerance_mm', L('Tightest ± tolerance (mm)', 'Toleransi ± tersempit (mm)')),
+    h('label', { class: 'visov' }, L('Axes (informational)', 'Sumbu (info)'), axes),
+    h('p', { class: 'hint' }, L('Kept in this browser only. Blank fields use the general workshop guideline (a warning, not a pass/fail).', 'Hanya disimpan di browser ini. Kolom kosong memakai pedoman bengkel umum (peringatan, bukan lolos/gagal).')));
+  box.read = () => { const r = { on: on.checked }; box.querySelectorAll('[data-shop]').forEach((el) => { r[el.dataset.shop] = el.value; }); return r; };
+  return box;
+}
 async function dfmPart(focus) {
   const p = state.part; if (!p) return say(para(L('Open a part first.', 'Buka part dulu.'), 'm'));
   const mesh = partMeshOrSay(); if (!mesh) return;
   const holes = await dfmHoles(p), procSel = h('select', { class: 'visin' }, DFM_PROC.map(([k, lab]) => h('option', { value: k }, lab))), matTxt = pmatName(p.material);
   procSel.value = focus === 'draft' ? 'cast' : (p.gen && DFM_PROC.some(([k]) => k === p.gen.process) ? p.gen.process : (p.dfmProc || 'cnc'));
-  const out = h('div', { class: 'tool-out' });
+  const out = h('div', { class: 'tool-out' }), shop = shopForm();
   /* Manual test 21 Dec 2026: the dialog checks once on opening (last process); choosing Sheet metal and pressing Check
      while that first answer was still on its way showed the CNC answer last. Only the newest request may paint. */
   let seq = 0;
@@ -19322,6 +19363,9 @@ async function dfmPart(focus) {
     /* same test: a frame with a 6 mm Weld Bead step said "no fillet leg was declared"; the step declares it */
     const legs = (p.features || []).filter((x) => x.type === 'weld' && !x.off && !x.err && +(x.p || {}).leg > 0).map((x) => +x.p.leg);
     if (legs.length) body.fillet_leg_mm = Math.min(...legs);
+    { const raw = shop.read(), sp = shopProfileFrom(raw);
+      if (sp && sp.err) { out.innerHTML = ''; return out.append(h('div', { class: 'warnbox bad', id: 'shopErr' }, L('My shop: ', 'Bengkel saya: ') + sp.err)); }
+      shopSave(raw); if (sp) body.shop_profile = sp; }
     const shp = typeof partInfo !== 'undefined' && partInfo && partInfo.sheet;
     if (shp) { body.sheet = { thickness_mm: shp.t, bend_radius_mm: shp.R };
       body.bends = (shp.folds || []).map((fd) => ({ radius_mm: fd.R }));
@@ -19375,7 +19419,7 @@ async function dfmPart(focus) {
   };
   toolDlg('dfmdlg', L('Design for manufacturing', 'Desain untuk manufaktur'),
     h('p', { class: 'hint' }, L(`Measured on this part’s mesh by the solver: wall thickness, overhang, draft and drill sizes, each against a rule with its source. Material: ${matTxt}.`, `Diukur solver pada mesh part ini: tebal dinding, overhang, draft, dan ukuran bor, masing-masing terhadap aturan dengan sumbernya. Material: ${matTxt}.`)),
-    h('div', { class: 'gen-var' }, h('label', { class: 'visov' }, L('Process', 'Proses'), procSel), h('button', { class: 'chip primary', onclick: run }, L('Check', 'Cek'))), out);
+    h('div', { class: 'gen-var' }, h('label', { class: 'visov' }, L('Process', 'Proses'), procSel), h('button', { class: 'chip primary', onclick: run }, L('Check', 'Cek'))), shop, out);
   run();
 }
 function dfmWallMap(mesh, sf) {

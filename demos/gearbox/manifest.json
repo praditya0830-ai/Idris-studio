@@ -1,21 +1,25 @@
 {
- "made": "2026-12-19",
- "solver_sha": "9eb7ca4",
+ "made": "2026-12-22",
+ "solver_sha": "61d7bf9",
  "demos": [
   {
    "id": "vtol-actuator",
    "title": "VTOL actuator",
-   "sentence": "gearbox 15 kW, 6000 rpm input, ratio 8:1, envelope 200 x 200 x 150 mm",
+   "sentence": "VTOL actuator gearbox 15 kW, 6000 rpm input, ratio 8:1, envelope 200 x 200 x 150 mm",
    "body": {
     "power_kw": 15,
     "input_rpm": 6000,
     "gear_ratio": 8,
     "envelope_width": 200,
     "envelope_height": 200,
-    "envelope_depth": 150
+    "envelope_depth": 150,
+    "application": "aerospace"
    },
-   "variants": 2,
+   "variants": 5,
    "parts_per_variant": [
+    23,
+    23,
+    23,
     23,
     23
    ]

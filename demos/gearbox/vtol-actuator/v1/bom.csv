@@ -1,17 +1,17 @@
 item,name,qty,kind,description,standard,material,mass_kg_each,source
-1,Housing,1,made,body: side walls + integral central web carrying the inner bearings of the input and output shafts,machined from billet or cast; tolerances in the drawing,Al7075-T6,1.372,Idris design
+1,Housing,1,made,body: side walls + integral central web carrying the inner bearings of the input and output shafts,machined from billet or cast; tolerances in the drawing,Al7075-T6,1.316,Idris design
 2,Housing front cover,1,made,"bolted front cover, 7 mm, O-ring groove in its face (plate 7 mm)",machined from billet or cast; tolerances in the drawing,Al7075-T6,0.409,Idris design
 3,Housing cover,1,made,"bolted back cover, 7 mm, O-ring groove in its face (plate 7 mm)",machined from billet or cast; tolerances in the drawing,Al7075-T6,0.362,Idris design
-4,Housing corner columns,1,made,columns with tapped holes for the cover screws (size from the bolted-joint check),machined from billet or cast; tolerances in the drawing,Al7075-T6,0.366,Idris design
+4,Housing corner columns,1,made,columns with tapped holes for the cover screws (size from the bolted-joint check),machined from billet or cast; tolerances in the drawing,Al7075-T6,0.347,Idris design
 5,Cover ears,1,made,cover flange ears over the outside screw lugs (same plate as the cover),machined from billet or cast; tolerances in the drawing,Al7075-T6,0.034,Idris design
 6,Bearing bosses,1,made,"bearing seats: outer ring flush with the inner wall face, boss outside (nothing intrudes into the gear space)",machined from billet or cast; tolerances in the drawing,Al7075-T6,0.254,Idris design
-7,Input shaft,1,made,"stepped shaft, length 97 mm, diameters Ø15 / Ø22 / Ø15; bearing seats k5/m5",,AISI 4140 Q&T 650C,0.198,Idris design
-8,Intermediate shaft,1,made,"stepped shaft, length 161 mm, diameters Ø30 / Ø41 / Ø27 / Ø27 / Ø27; bearing seats k5/m5",,AISI 4140 Q&T 650C,0.976,Idris design
-9,Output shaft,1,made,"stepped shaft, length 101 mm, diameters Ø25 / Ø32 / Ø25; bearing seats k5/m5",,AISI 4140 Q&T 650C,0.486,Idris design
-10,Pinion (stage 1),1,made,"spur gear z = 18, m = 2.0 mm, b = 40.0 mm, 20° ISO 53 profile",ISO 1328 grade per accuracy class,AMS6265,0.192,Idris design
-11,Gear (stage 1),1,made,"spur gear z = 51, m = 2.0 mm, b = 40.0 mm, 20° ISO 53 profile",ISO 1328 grade per accuracy class,AMS6265,2.136,Idris design
-12,Pinion (stage 2),1,made,"spur gear z = 18, m = 2.0 mm, b = 40.0 mm, 20° ISO 53 profile",ISO 1328 grade per accuracy class,AMS6265,0.131,Idris design
-13,Gear (stage 2),1,made,"spur gear z = 51, m = 2.0 mm, b = 40.0 mm, 20° ISO 53 profile",ISO 1328 grade per accuracy class,AMS6265,2.298,Idris design
+7,Input shaft,1,made,"stepped shaft, length 93 mm, diameters Ø15 / Ø22 / Ø15; bearing seats k5/m5",,AISI 4140 Q&T 650C,0.186,Idris design
+8,Intermediate shaft,1,made,"stepped shaft, length 153 mm, diameters Ø30 / Ø41 / Ø27 / Ø27 / Ø27; bearing seats k5/m5",,AISI 4140 Q&T 650C,0.916,Idris design
+9,Output shaft,1,made,"stepped shaft, length 97 mm, diameters Ø25 / Ø32 / Ø25; bearing seats k5/m5",,AISI 4140 Q&T 650C,0.461,Idris design
+10,Pinion (stage 1),1,made,"spur gear z = 18, m = 2.0 mm, b = 36.0 mm, 20° ISO 53 profile",ISO 1328 grade per accuracy class,AMS6265,0.172,Idris design
+11,Gear (stage 1),1,made,"spur gear z = 51, m = 2.0 mm, b = 36.0 mm, 20° ISO 53 profile",ISO 1328 grade per accuracy class,AMS6265,1.922,Idris design
+12,Pinion (stage 2),1,made,"spur gear z = 18, m = 2.0 mm, b = 36.0 mm, 20° ISO 53 profile",ISO 1328 grade per accuracy class,AMS6265,0.118,Idris design
+13,Gear (stage 2),1,made,"spur gear z = 51, m = 2.0 mm, b = 36.0 mm, 20° ISO 53 profile",ISO 1328 grade per accuracy class,AMS6265,2.068,Idris design
 14,Deep-groove ball bearing 6302,2,bought,"15×42×13 mm; Input shaft (front), Input shaft (web)",ISO 15 / DIN 625,bearing steel,,ACE shaft solver (ISO 281 L10)
 15,Deep-groove ball bearing 6006,1,bought,30×55×13 mm; Intermediate shaft (front),ISO 15 / DIN 625,bearing steel,,ACE shaft solver (ISO 281 L10)
 16,Deep-groove ball bearing 6306,1,bought,30×72×19 mm; Intermediate shaft (back),ISO 15 / DIN 625,bearing steel,,ACE shaft solver (ISO 281 L10)

@@ -24,8 +24,11 @@ import urllib.request
 
 # Same sentences as STARTERS in index.html; the bodies are what parseText reads from them (15 hp -> 11.186 kW).
 DEMOS = [
-    {"id": "vtol-actuator", "title": "VTOL actuator", "sentence": "gearbox 15 kW, 6000 rpm input, ratio 8:1, envelope 200 x 200 x 150 mm",
-     "body": {"power_kw": 15, "input_rpm": 6000, "gear_ratio": 8, "envelope_width": 200, "envelope_height": 200, "envelope_depth": 150}},
+    # 22 Dec 2026: the sentence names the VTOL use, so the reader sends application aerospace (solver #208: ground
+    # gears, AGMA Q_v 10 by default) - the same body the Studio's reader makes from this sentence
+    {"id": "vtol-actuator", "title": "VTOL actuator", "sentence": "VTOL actuator gearbox 15 kW, 6000 rpm input, ratio 8:1, envelope 200 x 200 x 150 mm",
+     "body": {"power_kw": 15, "input_rpm": 6000, "gear_ratio": 8, "envelope_width": 200, "envelope_height": 200, "envelope_depth": 150,
+              "application": "aerospace"}},
     {"id": "demo-reducer", "title": "Demo reducer", "sentence": "reducer 15 hp, rasio 8, muat 20x20x15 cm",
      "body": {"power_kw": 11.186, "gear_ratio": 8, "envelope_width": 200, "envelope_height": 200, "envelope_depth": 150}},
 ]

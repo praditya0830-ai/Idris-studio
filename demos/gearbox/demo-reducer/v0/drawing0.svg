@@ -586,6 +586,30 @@
 <circle cx="263.01" cy="115.68" r="2.4" fill="#fff" stroke="#1f4e9c" stroke-width="0.25"/>
 <text x="263.01" y="116.68" font-family="Helvetica, Arial, sans-serif" font-size="2.6" fill="#1f4e9c" text-anchor="middle">5</text>
 <text x="245.00" y="148.00" font-family="Helvetica, Arial, sans-serif" font-size="2.8" fill="#111" text-anchor="start">Joint faces flat 0.05 mm, Ra 3.2. Same pattern at the front joint (2-stage).</text>
+<path d="M125.50,132.88 L129.50,132.88 L127.50,129.88 Z" fill="#1b1f24"/>
+<line x1="127.50" y1="129.88" x2="127.50" y2="125.88" stroke="#111" stroke-width="0.35"/>
+<rect x="124.50" y="119.88" width="6" height="6" fill="none" stroke="#1b1f24" stroke-width="0.3"/>
+<text x="127.50" y="124.28" font-family="Helvetica, Arial, sans-serif" font-size="3.2" fill="#1b1f24" text-anchor="middle">A</text>
+<path d="M274.50,90.50 L278.50,90.50 L276.50,87.50 Z" fill="#1b1f24"/>
+<line x1="276.50" y1="87.50" x2="276.50" y2="83.50" stroke="#111" stroke-width="0.35"/>
+<rect x="273.50" y="77.50" width="6" height="6" fill="none" stroke="#1b1f24" stroke-width="0.3"/>
+<text x="276.50" y="81.90" font-family="Helvetica, Arial, sans-serif" font-size="3.2" fill="#1b1f24" text-anchor="middle">B</text>
+<text x="230.00" y="211.00" font-family="Helvetica, Arial, sans-serif" font-size="2.8" fill="#111" text-anchor="start">GEOMETRICAL TOLERANCES (ISO 1101)  datum A = back joint face, B = input/output bore axis</text>
+<text x="230.00" y="217.50" font-family="Helvetica, Arial, sans-serif" font-size="2.6" fill="#111" text-anchor="start">joint faces</text>
+<rect x="260.00" y="214.00" width="7.00" height="5.00" fill="none" stroke="#1b1f24" stroke-width="0.3"/>
+<text x="263.50" y="217.60" font-family="Helvetica, Arial, sans-serif" font-size="3.0" fill="#1b1f24" text-anchor="middle">⏥</text>
+<rect x="267.00" y="214.00" width="12.40" height="5.00" fill="none" stroke="#1b1f24" stroke-width="0.3"/>
+<text x="273.20" y="217.60" font-family="Helvetica, Arial, sans-serif" font-size="3.0" fill="#1b1f24" text-anchor="middle">0.05</text>
+<text x="230.00" y="224.50" font-family="Helvetica, Arial, sans-serif" font-size="2.6" fill="#111" text-anchor="start">intermediate bore axis</text>
+<rect x="260.00" y="221.00" width="7.00" height="5.00" fill="none" stroke="#1b1f24" stroke-width="0.3"/>
+<text x="263.50" y="224.60" font-family="Helvetica, Arial, sans-serif" font-size="3.0" fill="#1b1f24" text-anchor="middle">∥</text>
+<rect x="267.00" y="221.00" width="16.60" height="5.00" fill="none" stroke="#1b1f24" stroke-width="0.3"/>
+<text x="275.30" y="224.60" font-family="Helvetica, Arial, sans-serif" font-size="3.0" fill="#1b1f24" text-anchor="middle">0.0228</text>
+<rect x="283.60" y="221.00" width="10.00" height="5.00" fill="none" stroke="#1b1f24" stroke-width="0.3"/>
+<text x="288.60" y="224.60" font-family="Helvetica, Arial, sans-serif" font-size="3.0" fill="#1b1f24" text-anchor="middle">B</text>
+<text x="230.00" y="232.00" font-family="Helvetica, Arial, sans-serif" font-size="2.3" fill="#111" text-anchor="start">in the plane of the axes ≤ 0.0457 mm, across it ≤ 0.0228 mm over the bearing span 140.5 mm (ISO grade 6)</text>
+<text x="230.00" y="236.00" font-family="Helvetica, Arial, sans-serif" font-size="2.3" fill="#111" text-anchor="start">ISO/TR 10064-3 axis parallelism with F_beta from ISO 1328-1</text>
+<text x="230.00" y="240.00" font-family="Helvetica, Arial, sans-serif" font-size="2.3" fill="#111" text-anchor="start">assumed: ISO 1328-1 accuracy grade 6 (ground gears) assumed for the axis parallelism</text>
 <text x="20.00" y="253.00" font-family="Helvetica, Arial, sans-serif" font-size="3.2" fill="#111" text-anchor="start">NOTES</text>
 <text x="20.00" y="258.00" font-family="Helvetica, Arial, sans-serif" font-size="2.7" fill="#111" text-anchor="start">1.  hub Ø58.3, bearing pockets N7</text>
 <text x="20.00" y="262.20" font-family="Helvetica, Arial, sans-serif" font-size="2.7" fill="#111" text-anchor="start">2.  Ø35 N7 (-0.008/-0.033) bearing seat, front cover boss</text>
