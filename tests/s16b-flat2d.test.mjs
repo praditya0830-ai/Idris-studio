@@ -100,5 +100,28 @@ const legs = { hn: 2, hd: 6.6, hs: 15, hp: 30 };
   const r2 = await buildPart(p2).catch(() => null);
   t('a flange and a hem on the same edge: no 2D layout claimed', !r2 || smFlat2D(r2.sheet) === null, 'laid out');
 }
+{
+  /* 22 Dec 2026: a Sketched Bend across the base unfolds in place. Plate 100 x 60 x 2, x+ flange 30 first, then a
+     90° bend line at x = 40: BA 4.523893. Flat base 104.523893 long, bend lines at x 40 and 44.523893, the x+ flange
+     moves out by the same BA: blank 139.047787 x 60 = 8342.867 mm². */
+  const p = { features: [base(), feat('smedge', { edge: 'x+', angle: '90', F: 30 }, 'e1'), feat('smbend', { d: 40, angle: '90' }, 'sb')] };
+  const res = await buildPart(p).catch((e) => ({ err: e }));
+  t('a sketched bend after an x+ flange builds', res && !res.err && !p.features.some((x) => x.err), p.features.map((x) => x.err).join(' | '));
+  const f2 = res && res.sheet && smFlat2D(res.sheet);
+  t('the flat lays the sketched bend out', !!f2, JSON.stringify(res && res.sheet && res.sheet.folds.map((x) => x.kind)));
+  if (f2) {
+    near(f2.maxx, 100 + BA90 + BA90 + 30, 1e-6, 'blank length = 100 + BA (bend line) + BA + 30 (flange)');
+    near(f2.area, (100 + 2 * BA90 + 30) * 60, 1e-6, 'blank area = 8342.867 mm²');
+    const sb = f2.bends.find((b) => b.fd.kind === 'sketch');
+    t('the bend lines sit at x 40 and 40 + BA', sb && Math.abs(sb.lines[0][0] - 40) < 1e-9 && Math.abs(sb.lines[1][0] - (40 + BA90)) < 1e-9, JSON.stringify(sb && sb.lines));
+    const [hx] = f2.mapBase(70, 30);
+    near(hx, 70 + BA90, 1e-9, 'a base hole at x 70, drilled before the bend, sits at 70 + BA in the flat');
+    const [hx2] = f2.mapBase(20, 30);
+    near(hx2, 20, 1e-9, 'a base hole before the bend line stays where it is');
+  }
+  const p2 = { features: [base(), feat('smedge', { edge: 'y+', angle: '90', F: 20 }, 'e1'), feat('smbend', { d: 40, angle: '90' }, 'sb')] };
+  const r2 = await buildPart(p2).catch(() => null);
+  t('a sketched bend across a y-edge flange: no 2D layout claimed', !r2 || !r2.sheet || smFlat2D(r2.sheet) === null, 'laid out');
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

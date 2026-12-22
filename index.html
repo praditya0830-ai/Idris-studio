@@ -8030,9 +8030,13 @@ function smBaseHoles(chain) {
   const p = state.part, out = { holes: [], left: 0, legs: 0 }; if (!p || !chain) return out;
   const f2 = smFlat2D(chain);
   const plain = !!f2 || (chain.folds || []).every((fd) => !fd.edge || fd.edge === 'x+');   /* a fold the flat cannot lay out moves the base */
-  (p.features || []).filter((ft) => ft.type === 'hole' && !ft.off && !ft.miss).forEach((ft) => { const q = ft.p || {};
+  /* a hole drilled after a Sketched Bend sits on the bent part: beyond the bend line its x is not a flat x */
+  const feats = (p.features || []), firstBend = feats.findIndex((ft) => ft.type === 'smbend' && !ft.off);
+  feats.filter((ft) => ft.type === 'hole' && !ft.off && !ft.miss).forEach((ft) => { const q = ft.p || {};
     const d = q.type === 'tap' ? TAP[q.M] : q.type === 'clear' ? +q.Dcat : +q.D, x = +q.x || 0, y = +q.y || 0;
-    if (plain && d > 0 && x >= 0 && x <= chain.L && y >= 0 && y <= chain.W) out.holes.push({ x, y, d }); else out.left++; });
+    const afterBend = f2 && f2.sketchAt && f2.sketchAt.length && firstBend >= 0 && feats.indexOf(ft) > firstBend && x > Math.min(...f2.sketchAt);
+    if (plain && !afterBend && d > 0 && x >= 0 && x <= chain.L && y >= 0 && y <= chain.W) { const [fx, fy] = f2 && f2.mapBase ? f2.mapBase(x, y) : [x, y]; out.holes.push({ x: fx, y: fy, d }); }
+    else out.left++; });
   if (f2) f2.legHoles.forEach((hh) => { out.holes.push(hh); out.legs++; });
   else (chain.folds || []).forEach((fd) => { out.left += (fd.holes || []).length; });
   return out;
@@ -9257,7 +9261,7 @@ async function buildPart(pArg) {
         const turned = far.rotate(-th, [d, 0, zc], [0, 1, 0]);
         body = near.fuse(sec).fuse(turned);
         const ba = smBA(th, r, sm.k, t), at = d + smBA(th, r, sm.k, t) * 0;
-        sm.folds.push({ at, th, R: r, k: sm.k, t, F: 0, ba, edge: 'sketch' });
+        sm.folds.push({ at, th, R: r, k: sm.k, t, F: 0, ba, edge: 'sketch', kind: 'sketch' });
         sm.flat += ba;
         ft.sheet = { d, th, ba, flat: sm.flat };
         ft.note = L(`Bent ${f(th, 0)}° along the line at ${f(d, 2)} mm: the part beyond the line is turned by the kernel and the bend sector closes the gap, allowance ${f(ba, 3)} mm (K ${sm.k}, R${f(r, 1)}), developed length ${f(sm.flat, 2)} mm. Volume after the bend ${f(R.measureVolume(body) / 1000, 3)} cm³ (kernel).`,
@@ -10550,8 +10554,19 @@ function smFlat2D(chain) {
   if (!folds.length) return null;
   /* a hem is a 180° fold built on the base plate's edge (like an Edge Flange there), so it unfolds the same way:
      its bend allowance π·(R + K·t), then its return leg (22 Dec 2026) */
-  for (const fd of folds) { if (!['edge', 'hem'].includes(fd.kind) || !/^[xy][+-]$/.test(fd.edge) || seen[fd.edge]) return null; seen[fd.edge] = fd; }
-  const Lb = +chain.L, Wb = +chain.W, ext = (e) => (seen[e] ? seen[e].ba + seen[e].F : 0);
+  /* a Sketched Bend across the base (a line at x = d) unfolds in place: the near part, its bend allowance, then the far
+     part, so everything beyond the line moves out by that allowance. It is laid out only when no flange or hem sits
+     on a y edge (that edge would be bent too) and no flange was added after it (22 Dec 2026). */
+  const sk = folds.filter((fd) => fd.kind === 'sketch').sort((p1, p2) => p1.at - p2.at);
+  if (sk.length) {
+    if (sk.some((fd) => !(+fd.at > 0 && +fd.at < +chain.L))) return null;
+    if (folds.some((fd) => fd.kind !== 'sketch' && /^y/.test(String(fd.edge)))) return null;
+    const firstSk = folds.findIndex((fd) => fd.kind === 'sketch');
+    if (folds.some((fd, i) => i > firstSk && fd.kind !== 'sketch')) return null;
+  }
+  for (const fd of folds) { if (fd.kind === 'sketch') continue; if (!['edge', 'hem'].includes(fd.kind) || !/^[xy][+-]$/.test(fd.edge) || seen[fd.edge]) return null; seen[fd.edge] = fd; }
+  const shiftAt = (x) => sk.reduce((acc, fd) => acc + (+fd.at < x ? fd.ba : 0), 0);
+  const Lb = +chain.L + sk.reduce((acc, fd) => acc + fd.ba, 0), Wb = +chain.W, ext = (e) => (seen[e] ? seen[e].ba + seen[e].F : 0);
   const a = ext('x-'), b = ext('x+'), c = ext('y-'), d = ext('y+');
   const pts = [[0, 0]]; if (c) pts.push([0, -c], [Lb, -c]); pts.push([Lb, 0]); if (b) pts.push([Lb + b, 0], [Lb + b, Wb]);
   pts.push([Lb, Wb]); if (d) pts.push([Lb, Wb + d], [0, Wb + d]); pts.push([0, Wb]); if (a) pts.push([-a, Wb], [-a, 0]);
@@ -10559,7 +10574,9 @@ function smFlat2D(chain) {
   const outline = pts.filter((q, i) => { const a0 = pts[(i + pts.length - 1) % pts.length], n = pts[(i + 1) % pts.length];
     return Math.abs((q[0] - a0[0]) * (n[1] - q[1]) - (q[1] - a0[1]) * (n[0] - q[0])) > 1e-9; });
   const bends = [], holes = [];
-  folds.forEach((fd, i) => { const ba = fd.ba;
+  sk.forEach((fd) => { const x0 = +fd.at + shiftAt(+fd.at);
+    bends.push({ i: folds.indexOf(fd), fd, lines: [[x0, 0, x0, Wb], [x0 + fd.ba, 0, x0 + fd.ba, Wb]] }); });
+  folds.forEach((fd, i) => { if (fd.kind === 'sketch') return; const ba = fd.ba;
     const ln = { 'x+': [[Lb, 0, Lb, Wb], [Lb + ba, 0, Lb + ba, Wb]], 'x-': [[0, 0, 0, Wb], [-ba, 0, -ba, Wb]],
       'y+': [[0, Wb, Lb, Wb], [0, Wb + ba, Lb, Wb + ba]], 'y-': [[0, 0, Lb, 0], [0, -ba, Lb, -ba]] }[fd.edge];
     bends.push({ i, fd, lines: ln });
@@ -10567,7 +10584,10 @@ function smFlat2D(chain) {
     (fd.holes || []).forEach((hh) => holes.push({ d: hh.d, x: { 'x+': Lb + ba + hh.s, 'x-': -(ba + hh.s), 'y+': Lb - hh.u, 'y-': Lb - hh.u }[fd.edge],
       y: { 'x+': hh.u, 'x-': hh.u, 'y+': Wb + ba + hh.s, 'y-': -(ba + hh.s) }[fd.edge], leg: fd.edge })); });
   const area = Lb * Wb + (a + b) * Wb + (c + d) * Lb;
-  return { outline, bends, legHoles: holes, minx: -a, maxx: Lb + b, miny: -c, maxy: Wb + d, area };
+  bends.sort((p1, p2) => p1.i - p2.i);
+  return { outline, bends, legHoles: holes, minx: -a, maxx: Lb + b, miny: -c, maxy: Wb + d, area,
+    /* a base hole drilled before the bends, at its flat place; sketch = the bend lines it has to cross */
+    mapBase: (x, y) => [x + shiftAt(x), y], sketchAt: sk.map((fd) => +fd.at) };
 }
 /* ---- end P1c helpers */
 
