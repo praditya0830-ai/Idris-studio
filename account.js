@@ -131,8 +131,13 @@
       panel.append(mk('ul', { class: 'acc-list', id: 'accountDesigns' },
         state.designs.slice(0, 20).map((d) => mk('li', { 'data-design-id': d.id || '' },
           mk('b', { text: d.name || 'Untitled' }), mk('span', { class: 'acc-muted', text: ` · ${String(d.updated_at || d.created_at || '').slice(0, 19).replace('T', ' ')}` }),
-          mk('button', { class: 'acc-btn', type: 'button', 'data-open-design': d.id || '', text: 'Open' })))));
+          mk('button', { class: 'acc-btn', type: 'button', 'data-open-design': d.id || '', text: 'Open' }),
+          mk('button', { class: 'acc-btn', type: 'button', 'data-history': d.id || '', text: 'History' }),
+          mk('button', { class: 'acc-btn', type: 'button', 'data-share': d.id || '', text: 'Share for review' })))));
       panel.querySelectorAll('[data-open-design]').forEach((b) => b.addEventListener('click', () => openDesign(b.dataset.openDesign).catch((e) => showError(e))));
+      panel.querySelectorAll('[data-history]').forEach((b) => b.addEventListener('click', () => showHistory(b.dataset.history).catch((e) => showError(e))));
+      panel.querySelectorAll('[data-share]').forEach((b) => b.addEventListener('click', () => shareDialog(b.dataset.share)));
+      if (state.extra) panel.append(state.extra);
     } else {
       panel.append(mk('p', { class: 'acc-muted', id: 'accountDesignsEmpty', text: 'No saved designs yet.' }));
     }
@@ -333,6 +338,102 @@
     return true;
   }
 
+  /* IDRIS Trace + Witness (solver #222, 22 Dec 2026). Every save is a version on the server. History lists them and
+   * compares any one with the latest; Share makes a review link for one version (view, or view + comment). The link
+   * token is shown once: the server keeps only its SHA-256, so a lost link is revoked and made again, not recovered. */
+  function txt(v) { return v == null ? '' : String(v); }
+  async function showHistory(id) {
+    const r = await api('/v1/account/designs/' + encodeURIComponent(String(id)) + '/versions', { auth: true });
+    if (!r.ok || !r.d || r.d.success === false) throw new Error((r.d && r.d.error) || `history failed (HTTP ${r.status})`);
+    const vs = Array.isArray(r.d.versions) ? r.d.versions : [], last = vs.length ? vs[vs.length - 1].version : null;
+    const box = mk('div', { class: 'acc-hist', id: 'accountHistory', 'data-design-id': txt(id) },
+      mk('b', { text: `History · ${vs.length} version(s)` + (r.d.branched_from && r.d.branched_from.parent_design_id ? ` · branched from v${r.d.branched_from.parent_version}` : '') }));
+    box.append(mk('ul', { class: 'acc-list' }, vs.slice().reverse().map((v) => mk('li', { 'data-version': txt(v.version) },
+      mk('b', { text: `v${v.version}` }), mk('span', { class: 'acc-muted', text: ` · ${txt(v.created_at).slice(0, 19).replace('T', ' ')}${v.verdict ? ' · ' + v.verdict : ''}${v.note ? ' · ' + v.note : ''}` }),
+      v.version !== last ? mk('button', { class: 'acc-btn', type: 'button', 'data-compare': txt(v.version), text: `Compare with v${last}` }) : mk('span', { class: 'acc-muted', text: ' (latest)' })))));
+    const out = mk('div', { id: 'accountDiff' }); box.append(out);
+    box.querySelectorAll('[data-compare]').forEach((b) => b.addEventListener('click', () => compare(id, +b.dataset.compare, last, out).catch((e) => showError(e))));
+    state.extra = box; paintPanel();
+    return vs;
+  }
+  async function compare(id, a, b, out) {
+    const r = await api(`/v1/account/designs/${encodeURIComponent(String(id))}/diff?a=${a}&b=${b}`, { auth: true });
+    if (!r.ok || !r.d || r.d.success === false) throw new Error((r.d && r.d.error) || `compare failed (HTTP ${r.status})`);
+    const d = r.d.diff || {}, show = (o) => Object.entries(o || {}).slice(0, 12);
+    out.replaceChildren(mk('p', { class: 'acc-muted', text: d.same ? `v${r.d.a} and v${r.d.b} are the same design.`
+      : `v${r.d.a} → v${r.d.b}: ${Object.keys(d.changed || {}).length} changed, ${Object.keys(d.added || {}).length} added, ${Object.keys(d.removed || {}).length} removed` +
+        (r.d.verdict && (r.d.verdict.a || r.d.verdict.b) ? ` · verdict ${txt(r.d.verdict.a) || '—'} → ${txt(r.d.verdict.b) || '—'}` : '') }),
+      mk('ul', { class: 'acc-list acc-diff' }, [
+        ...show(d.changed).map(([k, v]) => mk('li', { text: `${k}: ${JSON.stringify(v.from)} → ${JSON.stringify(v.to)}` })),
+        ...show(d.added).map(([k, v]) => mk('li', { text: `+ ${k}: ${JSON.stringify(v)}` })),
+        ...show(d.removed).map(([k, v]) => mk('li', { text: `− ${k}: ${JSON.stringify(v)}` }))]));
+    return d;
+  }
+  function shareDialog(id) {
+    const perm = mk('select', { id: 'accountSharePerm' }, mk('option', { value: 'view', text: 'View only' }), mk('option', { value: 'comment', text: 'View and comment' }));
+    const days = mk('input', { id: 'accountShareDays', type: 'number', min: '1', max: '365', value: '14', style: 'width:5em' });
+    const out = mk('div', { id: 'accountShareOut' });
+    const go = mk('button', { class: 'acc-btn', type: 'button', id: 'accountShareGo', text: 'Make the link' });
+    go.addEventListener('click', () => makeReviewLink(id, perm.value, +days.value || null, out).catch((e) => showError(e)));
+    state.extra = mk('div', { class: 'acc-hist', id: 'accountShare', 'data-design-id': txt(id) }, mk('b', { text: 'Share the latest version for review' }),
+      mk('div', { class: 'acc-row' }, perm, mk('span', { class: 'acc-muted', text: ' expires after (days) ' }), days, go),
+      mk('p', { class: 'acc-muted', text: 'The reviewer sees this one version, read-only, without signing in. The link is shown once.' }), out);
+    paintPanel();
+  }
+  async function makeReviewLink(id, permission, expiresDays, out) {
+    const body = { design_id: String(id), permission };
+    if (expiresDays) body.expires_days = expiresDays;
+    const r = await api('/v1/account/reviews', { method: 'POST', auth: true, body });
+    if (!r.ok || !r.d || r.d.success === false || !r.d.link) throw new Error((r.d && r.d.error) || `share failed (HTTP ${r.status})`);
+    const url = location.origin + location.pathname + '?review=' + encodeURIComponent(r.d.link.token);
+    const field = mk('input', { id: 'accountShareUrl', readonly: 'readonly', value: url, style: 'width:100%' });
+    out.replaceChildren(mk('p', { text: `Review link for v${r.d.link.version} (${r.d.link.permission}${r.d.link.expires_at ? ', expires ' + txt(r.d.link.expires_at).slice(0, 10) : ''}):` }), field,
+      mk('p', { class: 'acc-muted', text: 'Copy it now: IDRIS keeps only a fingerprint of it and cannot show it again.' }));
+    try { field.select(); } catch (e) { /* the field is still there to copy by hand */ }
+    return url;
+  }
+  /* the reviewer's side: ?review=<token> opens that one version read-only, with its comments */
+  async function openReview(token) {
+    const bar = mk('div', { id: 'reviewBar', role: 'region', 'aria-label': 'Review',
+      style: 'position:fixed;left:12px;right:12px;bottom:12px;z-index:60;background:var(--panel,#fff);border:1px solid var(--line,#ccc);border-radius:10px;padding:10px 12px;max-height:40vh;overflow:auto;box-shadow:0 4px 18px rgba(0,0,0,.18)' });
+    document.body.append(bar);
+    bar.append(mk('p', { class: 'acc-muted', text: 'Opening the shared design…' }));
+    const r = await api('/v1/review/' + encodeURIComponent(token), { timeout: 20000 });
+    bar.replaceChildren();
+    if (!r.ok || !r.d || !r.d.review) {
+      bar.append(mk('b', { id: 'reviewError', text: r.status === 404 ? 'This review link is not valid: it may have expired or been revoked.'
+        : r.status === 503 ? 'Review links are not available on this server.' : `The review could not be opened (HTTP ${r.status}).` }));
+      return null;
+    }
+    const v = r.d.review;
+    const part = v.payload && v.payload.part;
+    let opened = false;
+    for (let i = 0; i < 40 && !opened; i++) {
+      const o = window.__idris && window.__idris.openPart;
+      if (o) { opened = !!(part && o(part)); break; }
+      await new Promise((res) => setTimeout(res, 250));
+    }
+    bar.append(mk('b', { id: 'reviewTitle', text: `Review · ${txt(v.name) || 'Untitled'} · v${v.version}${v.verdict ? ' · ' + v.verdict : ''} · read-only` }),
+      mk('p', { class: 'acc-muted', text: opened ? 'This is the version that was shared; changes you make here are not saved to it.' : 'This shared version has no part to open.' }));
+    const list = mk('ul', { class: 'acc-list', id: 'reviewComments' }, (v.comments || []).map((c) => mk('li', { text: `${txt(c.author)}: ${txt(c.text)}` })));
+    bar.append(mk('div', { class: 'acc-muted', text: `Comments (${(v.comments || []).length})` }), list);
+    if (v.permission === 'comment') {
+      const who = mk('input', { id: 'reviewAuthor', placeholder: 'Your name', style: 'width:10em' });
+      const text = mk('textarea', { id: 'reviewText', placeholder: 'Your comment (up to 2000 characters)', rows: '2', style: 'width:100%' });
+      const send = mk('button', { class: 'acc-btn', type: 'button', id: 'reviewSend', text: 'Send comment' });
+      const err = mk('div', { id: 'reviewSendError', class: 'acc-err' });
+      send.addEventListener('click', async () => {
+        err.textContent = '';
+        const t = text.value.trim(); if (!t) { err.textContent = 'The comment is empty.'; return; }
+        const c = await api('/v1/review/comment', { method: 'POST', body: { token, author: who.value.trim(), text: t } }).catch((e) => ({ ok: false, d: { error: e.message } }));
+        if (!c.ok || !c.d || !c.d.comment) { err.textContent = (c.d && c.d.error) || 'The comment was not saved.'; return; }
+        list.append(mk('li', { text: `${txt(c.d.comment.author)}: ${txt(c.d.comment.text)}` })); text.value = '';
+      });
+      bar.append(mk('div', { class: 'acc-row' }, who, send), text, err);
+    }
+    return v;
+  }
+
   async function listDesigns() {
     const r = await api('/v1/account/designs', { auth: true });
     if (!r.ok || !r.d || r.d.success === false) throw new Error((r.d && r.d.error) || `list failed (HTTP ${r.status})`);
@@ -350,6 +451,7 @@
 
   async function init() {
     ensureUi();
+    { const tok = qs.get('review'); if (tok) openReview(tok).catch(() => {}); }
     try {
       const r = await api('/v1/account/config', { timeout: 8000 });
       const cfg = r.ok && r.d ? r.d : {};
@@ -381,6 +483,9 @@
     listDesigns,
     openDesign,
     fetchAccount,
+    showHistory,
+    makeReviewLink,
+    openReview,
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { init(); });
