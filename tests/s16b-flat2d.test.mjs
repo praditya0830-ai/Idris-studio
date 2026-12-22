@@ -87,9 +87,18 @@ const legs = { hn: 2, hd: 6.6, hs: 15, hp: 30 };
   t('a leg hole that does not fit in the leg is refused with the reason', /does not fit in a 30 mm leg/.test(p.features[1].err || ''), p.features[1].err);
 }
 {
+  /* 22 Dec 2026: a hem is a 180° fold on the base plate's edge, so it unfolds from that edge like a flange:
+     BA = π·(R + K·t) = π·2.88 = 9.047787, then its 10 mm return leg. With the x+ flange (4.523893 + 30):
+     blank 134.523893 × (60 + 19.047787), area 6000 + 34.523893·60 + 19.047787·100 = 9976.212 mm² */
   const p = { features: [base(), feat('smedge', { edge: 'x+', angle: '90', F: 30 }, 'e1'), feat('hem', { edge: 'y-', F: 10 }, 'h1')] };
   const res = await buildPart(p).catch(() => null);
-  t('a hem on the chain: no 2D layout claimed, the strip flat stays', res && smFlat2D(res.sheet) === null, JSON.stringify(res && res.sheet && res.sheet.folds.map((x) => x.kind)));
+  const f2 = res && smFlat2D(res.sheet), BA180 = Math.PI * 2.88;
+  t('a hem on another edge is laid out too (this changed on 22 Dec: it used to fall back to the strip)', !!f2, JSON.stringify(res && res.sheet && res.sheet.folds.map((x) => x.kind)));
+  near(f2 ? f2.miny : NaN, -(BA180 + 10), 1e-6, 'the hem unfolds below the y- edge by BA180 + 10');
+  near(f2 ? f2.area : NaN, 6000 + (BA90 + 30) * 60 + (BA180 + 10) * 100, 1e-6, 'blank area = 9976.212 mm²');
+  const p2 = { features: [base(), feat('smedge', { edge: 'y-', angle: '90', F: 30 }, 'e1'), feat('hem', { edge: 'y-', F: 10 }, 'h1')] };
+  const r2 = await buildPart(p2).catch(() => null);
+  t('a flange and a hem on the same edge: no 2D layout claimed', !r2 || smFlat2D(r2.sheet) === null, 'laid out');
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
