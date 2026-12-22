@@ -2423,6 +2423,10 @@ function parseText(raw) {
   if (/7075/.test(sc)) out.housing_material = 'Al7075-T6'; else if (/6061/.test(sc)) out.housing_material = 'Al6061-T6'; else if (/4140/.test(sc)) out.housing_material = 'Steel4140';
   const g = parseGoals(s); if (g) out.goals = g;
   if (/iso\s*6336/.test(s) && refsAll().iso6336) out.reference = 'iso6336'; else if (/\blewis\b/.test(s) && refsAll().lewis) out.reference = 'lewis';
+  /* 22 Dec 2026: the same word list as the solver's chat reader (llm.py _AEROSPACE, PR #208), so a demo or starter
+     sentence that names an aircraft use gets the same aerospace default (AGMA Q_v 10) as the same sentence typed */
+  if (/\b(e?vtol|aircraft|aerospace|airframe|helicopter|helikopter|rotorcraft|rotor ?craft|drone|uav|multicopter|pesawat|dirgantara|aviation|penerbangan|tiltrotor|tilt-rotor|satellite|satelit)\b/i.test(raw)) out.application = 'aerospace';
+  { const q = s.match(/\bq\s*_?v\s*=?\s*(\d{1,2})\b/); if (q && +q[1] >= 6 && +q[1] <= 11) out.gear_quality_qv = +q[1]; }
   for (const k of Object.keys(out)) if (!(out[k] > 0) && typeof out[k] === 'number') delete out[k];
   return out;
 }
@@ -2818,6 +2822,8 @@ function diffText(patch) {
   for (const [k, v] of Object.entries(patch)) {
     if (k === 'goals') { bits.push(L('targets: ', 'target: ') + goalsText(v)); continue; }
     if (k === 'reference') { bits.push(L('reference ', 'acuan ') + refName(v)); continue; }
+    if (k === 'application') { bits.push(v === 'aerospace' ? L('aerospace use (ground gears, AGMA Q_v 10 by default)', 'pemakaian aerospace (gear gerinda, AGMA Q_v 10 sebagai default)') : L(`use: ${v}`, `pemakaian: ${v}`)); continue; }
+    if (k === 'gear_quality_qv') { bits.push(L(`gear accuracy AGMA Q_v ${v}`, `akurasi gear AGMA Q_v ${v}`)); continue; }
     if (k === 'envelope_basis') { bits.push(v === 'overall' ? L('envelope measured to the shaft tips', 'envelope diukur sampai ujung poros') : L('envelope measured on the housing', 'envelope diukur dari housing')); continue; }
     const before = eff(k);
     bits.push(before != null && before !== v && state.data ? `${NAMES[k]} ${before}${UNITS[k] || ''} → ${v}${UNITS[k] || ''}` : `${NAMES[k]} ${v}${UNITS[k] || ''}`);
@@ -3038,7 +3044,10 @@ const STEPS = ['Reading requirements', 'Sweeping the design space (module × tee
 const EXTRA_KEYS = new Set();
 function buildBody() {
   const b = {}; for (const k of ['power_kw', 'input_rpm', 'gear_ratio', 'envelope_width', 'envelope_height', 'envelope_depth', 'wall_thickness',
-    'gear_material', 'housing_material', 'min_sf_bending', 'min_sf_contact', 'goals', 'envelope_basis', 'ambient_c', 'reference', 'design_method', ...EXTRA_KEYS]) if (state.userSet[k] != null) b[k] = state.userSet[k];
+    'gear_material', 'housing_material', 'min_sf_bending', 'min_sf_contact', 'goals', 'envelope_basis', 'ambient_c', 'reference', 'design_method',
+    /* 22 Dec 2026 (solver #208): the use (aerospace/industrial) sets the default gear accuracy AGMA Q_v, and a Q_v the
+       engineer states wins; both were dropped here, so a VTOL brief was rated at hobbed accuracy */
+    'application', 'gear_quality_qv', ...EXTRA_KEYS]) if (state.userSet[k] != null) b[k] = state.userSet[k];
   if (b.goals) { const { larger_housing_allowed, ...g } = b.goals; b.goals = g; }   // UI/cfd-only flag
   return b;
 }
@@ -3068,6 +3077,8 @@ async function run(note) {
 
 function presentResults(box, d) {
   const vs = d.variants || [], dg = d.diagnostics;
+  /* the gear accuracy the stresses were rated at, and why: a default is never hidden (solver #208) */
+  { const rq = d.requirements || {}; if (rq.gear_quality_qv != null) box.append(para(L(`Gears rated at AGMA Q_v ${rq.gear_quality_qv}: ${rq.gear_quality_basis || 'basis not given'}.`, `Gear dinilai pada AGMA Q_v ${rq.gear_quality_qv}: ${rq.gear_quality_basis || 'dasar tidak diberikan'}.`), 'm qv-basis')); }
   if (!vs.length) {
     box.append(para(`I checked ${fi(dg.candidates_evaluated)} designs and none satisfies every requirement at once.`));
     const rb = { ...(dg.rejected_by || {}) }, tot = dg.candidates_evaluated || 1, rm = dg.rejected_manufacturable_housing;
@@ -22099,7 +22110,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
   /* Akun (L6): open a design saved to the account. Same path as a part from the local list: the current part is saved first. */
   openPart: (p) => { if (!p || !Array.isArray(p.features)) return false; if (state.part) { savePart(); state.part = null; } startPart(p); return true; },
   /* D0: the Library and the gearbox demo chips, so a spec clicks what a visitor clicks; text sends a typed sentence */
-  demos: { library: () => openLibrary(), starterCards: () => starterCards(), text: (t) => handleText(t) },
+  demos: { library: () => openLibrary(), starterCards: () => starterCards(), text: (t) => handleText(t), starter: (t) => runStarter(t) },
   /* manual path (20 Dec): the same actions as the buttons, for specs */
   manual: { newComp: () => newComponent(), finish: () => finishComponent(), undo: () => partUndo(), canUndo: () => partCanUndo(), placeOnFace: (cid) => { const c = state.assy2 && state.assy2.comps.find((x) => x.cid === cid); return c ? assyPlaceOnFace(c) : null; },
     checks: () => (state.assy2 ? assyManualChecks(state.assy2) : null), all: () => (state.assy2 ? assyAllChecks(state.assy2) : null), setExpect: (ex) => { if (!state.assy2) return false; state.assy2.expect = ex; saveAssy(); renderCad(); return true; }, mass: () => (state.assy2 ? assyMassSummary(state.assy2) : null), shop: () => assyShopFiles(), catSrc: (M) => CAT.src[M] || null, catDiff: (M) => CAT.diff[M] || null, part: () => state.part,
