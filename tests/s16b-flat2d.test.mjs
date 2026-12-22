@@ -123,5 +123,25 @@ const legs = { hn: 2, hd: 6.6, hs: 15, hp: 30 };
   const r2 = await buildPart(p2).catch(() => null);
   t('a sketched bend across a y-edge flange: no 2D layout claimed', !r2 || !r2.sheet || smFlat2D(r2.sheet) === null, 'laid out');
 }
+{
+  /* 22 Dec 2026: a jog's developed length follows the built jog. Plate 100 x 60 x 2, R2, K 0.44, jog at d = 40, rise
+     h = 20: rho = 3, two quarter bends BA = π·2.88 = 9.047787, web from z 4 to 18 = 14, far plate from x 46 to 100.
+     Flat = 40 + 9.047787 + 14 + 54 = 117.047787 (the old chain added BA only: 109.047787, 8 mm short).
+     Kernel volume = 2 x 565.487 (bends) + (40 + 54) x 60 x 2 + 14 x 60 x 2 = 14090.973 mm³. */
+  const JB = Math.PI * 2.88;
+  const p = { features: [base(), feat('jog', { d: 40, h: 20 }, 'j1')] };
+  const res = await buildPart(p).catch((e) => ({ err: e }));
+  t('the jog builds', res && !res.err && !p.features.some((x) => x.err), p.features.map((x) => x.err).join(' | '));
+  near(vol(res), 2 * Math.PI / 4 * 12 * 60 + 94 * 120 + 14 * 120, 0.05, 'jog volume = 14090.973 mm³ (kernel)');
+  near(res.sheet.flat, 40 + JB + 14 + 54, 1e-6, 'developed length = 117.047787 (web included)');
+  const f2 = smFlat2D(res.sheet);
+  t('the flat lays the jog out', !!f2, JSON.stringify(res.sheet.folds));
+  if (f2) {
+    near(f2.maxx, 117.047787, 1e-5, 'blank length 117.0478');
+    const jb = f2.bends.find((b) => b.fd.kind === 'jog');
+    t('four BEND lines at 40, 44.5239, 58.5239, 63.0478', jb && jb.lines.length === 4 && [40, 40 + JB / 2, 40 + JB / 2 + 14, 40 + JB + 14].every((x, i) => Math.abs(jb.lines[i][0] - x) < 1e-6), JSON.stringify(jb && jb.lines.map((l) => l[0])));
+    near(f2.mapBase(70, 30)[0], 70 + JB + 14 - 6, 1e-6, 'a hole at x 70 on the far plate sits at 70 + 17.047787 in the flat');
+  }
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

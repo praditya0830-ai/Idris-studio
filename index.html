@@ -9076,10 +9076,15 @@ async function buildPart(pArg) {
         body = near.fuse(bend1).fuse(web).fuse(bend2).fuse(far);
         if (!(R.measureVolume(body) > 0)) throw new Error(L('The jog left no solid: check the radius and the rise.', 'Jog tidak menghasilkan solid: cek radius dan naiknya.'));
         const v = R.measureVolume(body), ba = 2 * (Math.PI / 2) * (r + sm.k * t);
-        sm.flat += ba; sm.folds.push({ at: d, th: 90, R: r, k: sm.k, t, F: 0, ba, edge: 'jog' });
-        ft.sheet = { d, h, ba, vol: v, flat: sm.flat, jog: true };
-        ft.note = L(`Jog at ${f(d, 2)} mm, rise ${f(h, 2)} mm: two 90° bends at R${f(r, 2)} and a web between them, swept by the kernel. The bend allowances add ${f(ba, 3)} mm to the developed length (${f(sm.flat, 2)} mm), and the volume is ${f(v / 1000, 3)} cm³ (kernel).`,
-          `Jog di ${f(d, 2)} mm, naik ${f(h, 2)} mm: dua tekukan 90° di R${f(r, 2)} dan web di antaranya, disapu kernel. Allowance tekukan menambah ${f(ba, 3)} mm ke bentangan (${f(sm.flat, 2)} mm), dan volumenya ${f(v / 1000, 3)} cm³ (kernel).`);
+        /* 22 Dec 2026: the developed length follows the built jog: near plate to d, first bend, the web from the end of
+           the first bend (z = t + r) to the start of the second (z = h - r), second bend, then the far plate, which
+           starts at d + 2·rho. So the flat grows by ba + web - 2·rho = ba + h - 2t - 4r, not by ba alone (the web
+           was missing: 8 mm for t 2, R2, h 20). */
+        const webLen = Z - (t + r), dFlat = ba + webLen - 2 * rho;
+        sm.flat += dFlat; sm.folds.push({ at: d, th: 90, R: r, k: sm.k, t, F: 0, ba, edge: 'jog', kind: 'jog', web: webLen, dFlat, rho });
+        ft.sheet = { d, h, ba, web: webLen, dFlat, vol: v, flat: sm.flat, jog: true };
+        ft.note = L(`Jog at ${f(d, 2)} mm, rise ${f(h, 2)} mm: two 90° bends at R${f(r, 2)} and a web between them, swept by the kernel. The flat grows by the bend allowances ${f(ba, 3)} mm + the web ${f(webLen, 3)} mm − the plan length the jog takes 2·${f(rho, 3)} mm = ${f(dFlat, 3)} mm (developed length ${f(sm.flat, 2)} mm), and the volume is ${f(v / 1000, 3)} cm³ (kernel).`,
+          `Jog di ${f(d, 2)} mm, naik ${f(h, 2)} mm: dua tekukan 90° di R${f(r, 2)} dan web di antaranya, disapu kernel. Bentangan bertambah allowance tekukan ${f(ba, 3)} mm + web ${f(webLen, 3)} mm − panjang denah yang dipakai jog 2·${f(rho, 3)} mm = ${f(dFlat, 3)} mm (bentangan ${f(sm.flat, 2)} mm), dan volumenya ${f(v / 1000, 3)} cm³ (kernel).`);
       } else if (ft.type === 'form') {
         /* S19: a forming tool is a punch pressed into the sheet. An emboss is the spherical cap of that punch above
            the sheet's top face: radius from the diameter and depth on the punch's own circle, volume by the cap
@@ -10557,16 +10562,19 @@ function smFlat2D(chain) {
   /* a Sketched Bend across the base (a line at x = d) unfolds in place: the near part, its bend allowance, then the far
      part, so everything beyond the line moves out by that allowance. It is laid out only when no flange or hem sits
      on a y edge (that edge would be bent too) and no flange was added after it (22 Dec 2026). */
-  const sk = folds.filter((fd) => fd.kind === 'sketch').sort((p1, p2) => p1.at - p2.at);
+  const sk = folds.filter((fd) => fd.kind === 'sketch' || fd.kind === 'jog').sort((p1, p2) => p1.at - p2.at);
+  const grow = (fd) => (fd.kind === 'jog' ? fd.dFlat : fd.ba);   /* how much the flat grows at that line */
   if (sk.length) {
     if (sk.some((fd) => !(+fd.at > 0 && +fd.at < +chain.L))) return null;
     if (folds.some((fd) => fd.kind !== 'sketch' && /^y/.test(String(fd.edge)))) return null;
-    const firstSk = folds.findIndex((fd) => fd.kind === 'sketch');
-    if (folds.some((fd, i) => i > firstSk && fd.kind !== 'sketch')) return null;
+    if (sk.some((fd) => fd.kind === 'jog' && !(Number.isFinite(fd.dFlat) && fd.web > 0))) return null;
+    const firstSk = folds.findIndex((fd) => fd.kind === 'sketch' || fd.kind === 'jog');
+    if (folds.some((fd, i) => i > firstSk && fd.kind !== 'sketch' && fd.kind !== 'jog')) return null;
   }
-  for (const fd of folds) { if (fd.kind === 'sketch') continue; if (!['edge', 'hem'].includes(fd.kind) || !/^[xy][+-]$/.test(fd.edge) || seen[fd.edge]) return null; seen[fd.edge] = fd; }
-  const shiftAt = (x) => sk.reduce((acc, fd) => acc + (+fd.at < x ? fd.ba : 0), 0);
-  const Lb = +chain.L + sk.reduce((acc, fd) => acc + fd.ba, 0), Wb = +chain.W, ext = (e) => (seen[e] ? seen[e].ba + seen[e].F : 0);
+  for (const fd of folds) { if (fd.kind === 'sketch' || fd.kind === 'jog') continue; if (!['edge', 'hem'].includes(fd.kind) || !/^[xy][+-]$/.test(fd.edge) || seen[fd.edge]) return null; seen[fd.edge] = fd; }
+  /* a jog's far plate starts at d + 2·rho in the part, so a point there sits (x - d - 2·rho) beyond the jog's flat end */
+  const shiftAt = (x) => sk.reduce((acc, fd) => acc + (+fd.at < x ? grow(fd) : 0), 0);
+  const Lb = +chain.L + sk.reduce((acc, fd) => acc + grow(fd), 0), Wb = +chain.W, ext = (e) => (seen[e] ? seen[e].ba + seen[e].F : 0);
   const a = ext('x-'), b = ext('x+'), c = ext('y-'), d = ext('y+');
   const pts = [[0, 0]]; if (c) pts.push([0, -c], [Lb, -c]); pts.push([Lb, 0]); if (b) pts.push([Lb + b, 0], [Lb + b, Wb]);
   pts.push([Lb, Wb]); if (d) pts.push([Lb, Wb + d], [0, Wb + d]); pts.push([0, Wb]); if (a) pts.push([-a, Wb], [-a, 0]);
@@ -10575,8 +10583,10 @@ function smFlat2D(chain) {
     return Math.abs((q[0] - a0[0]) * (n[1] - q[1]) - (q[1] - a0[1]) * (n[0] - q[0])) > 1e-9; });
   const bends = [], holes = [];
   sk.forEach((fd) => { const x0 = +fd.at + shiftAt(+fd.at);
-    bends.push({ i: folds.indexOf(fd), fd, lines: [[x0, 0, x0, Wb], [x0 + fd.ba, 0, x0 + fd.ba, Wb]] }); });
-  folds.forEach((fd, i) => { if (fd.kind === 'sketch') return; const ba = fd.ba;
+    if (fd.kind === 'jog') { const h2 = fd.ba / 2, x1 = x0 + h2 + fd.web;
+      bends.push({ i: folds.indexOf(fd), fd, lines: [[x0, 0, x0, Wb], [x0 + h2, 0, x0 + h2, Wb], [x1, 0, x1, Wb], [x1 + h2, 0, x1 + h2, Wb]] }); }
+    else bends.push({ i: folds.indexOf(fd), fd, lines: [[x0, 0, x0, Wb], [x0 + fd.ba, 0, x0 + fd.ba, Wb]] }); });
+  folds.forEach((fd, i) => { if (fd.kind === 'sketch' || fd.kind === 'jog') return; const ba = fd.ba;
     const ln = { 'x+': [[Lb, 0, Lb, Wb], [Lb + ba, 0, Lb + ba, Wb]], 'x-': [[0, 0, 0, Wb], [-ba, 0, -ba, Wb]],
       'y+': [[0, Wb, Lb, Wb], [0, Wb + ba, Lb, Wb + ba]], 'y-': [[0, 0, Lb, 0], [0, -ba, Lb, -ba]] }[fd.edge];
     bends.push({ i, fd, lines: ln });
