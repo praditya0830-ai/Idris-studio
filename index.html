@@ -9380,6 +9380,8 @@ async function rebuildPart(fit) {
     const out = await buildPart(); if (seq !== partSeq || !state.part) return;
     lastKernelBuild = out;
     partShape = out.body; const parts = [];
+    /* the part just built in the editor is the solid an assembly will ask for when it is inserted */
+    if (!(out.bodies || []).length) try { partShapeRemember(state.part, out.body); } catch (e) { /* the cache is only a shortcut */ }
     if (out.body) parts.push({ buf: meshToSTL(zUp(out.body.mesh({ tolerance: 0.05, angularTolerance: 0.2 }))), kind: 'part', name: state.part.name });
     /* Batch B: a split part holds more than one body, and every one of them is drawn and measured */
     (out.bodies || []).forEach((b, i) => { try { parts.push({ buf: meshToSTL(zUp(b.mesh({ tolerance: 0.05, angularTolerance: 0.2 }))), kind: 'part', name: `${state.part.name} · ${L('body', 'body')} ${i + 2}` }); } catch (e) { /* preview only */ } });
@@ -12686,12 +12688,27 @@ function genRunStep(R, code, body) {
   if (!nb || typeof nb.mesh !== 'function') throw new Error('the snippet returned no solid');
   return nb;
 }
+/* 22 Dec 2026 (assembly of hundreds of parts): Auto Assembly built the same two plates four times (size, stack,
+   rebuild, rebuild again), 20 s each with 144 holes. A part whose steps did not change is the same solid, so the
+   built solid is kept by the steps' content (id, type, values, suppressed) and a copy is handed out. Notes and
+   errors are not part of the key; a part with a failed step is never kept. */
+const PART_SHAPES = new Map();
+const partShapeKey = (part) => JSON.stringify([(part.features || []).map((x) => [x.id, x.type, x.p, !!x.off]), part.gen && part.gen.code, part.gen && part.gen.params, part.params, part.config]);
 async function shapeOfPart(part) {
   const R = await kernel();
   if (part.gen) return genRunMain(R, part.gen.code, Object.fromEntries(part.gen.params.map((q) => [q.k, +q.v])));
+  const key = partShapeKey(part);
+  if (PART_SHAPES.has(key)) { const hit = PART_SHAPES.get(key); PART_SHAPES.delete(key); PART_SHAPES.set(key, hit); return hit.clone(); }
   const res = await buildPart(part); if (!res || !res.body) throw new Error(L('the part has no body', 'part tidak punya body'));
   const bad = part.features.filter((f) => f.err); if (bad.length) throw new Error(L(`${bad.length} feature(s) failed in “${part.name}”`, `${bad.length} fitur gagal di “${part.name}”`));
+  partShapeRemember(part, res.body);
   return res.body;
+}
+function partShapeRemember(part, body) {
+  if (!part || part.gen || !body || (part.features || []).some((x) => x.err)) return;
+  const key = partShapeKey(part); if (PART_SHAPES.has(key)) return;
+  PART_SHAPES.set(key, body.clone());
+  while (PART_SHAPES.size > 24) { const [k0, v0] = PART_SHAPES.entries().next().value; PART_SHAPES.delete(k0); try { v0.delete(); } catch (e) { /* already freed */ } }
 }
 /* holes from a feature tree, in part coordinates (vertical, from the top as the Hole tool makes them) */
 function holesOf(part) {
@@ -12822,12 +12839,13 @@ const assyInfo = (cid) => (state.assy2.info || []).find((x) => x.cid === cid);
 /* clash check: OpenCascade common volume between every pair (a bolt inside its own tapped hole is expected: thread not modelled) */
 async function assyInterference(quiet) {
   const a = state.assy2; if (!a || !a.info) return [];
-  const R = await kernel(), ok = a.info.filter((x) => x.ok), out = [];
+  const R = await kernel(), ok = a.info.filter((x) => x.ok), out = [], compByCid = new Map(a.comps.map((c) => [c.cid, c]));
   /* S11-B4: without two built parts there is nothing to compare, so IDRIS must not say "No interference". */
   if (ok.length < 2) { a.clashDone = false; if (!quiet) say(para(L('Interference needs at least two parts in an assembly. Insert another component first.', 'Interferensi butuh minimal dua part di assembly. Masukkan komponen lain dulu.'), 'm')); return []; }
   for (let i = 0; i < ok.length; i++) for (let j = i + 1; j < ok.length; j++) {
-    const A = ok[i], B = ok[j], ca = a.comps.find((c) => c.cid === A.cid), cb = a.comps.find((c) => c.cid === B.cid);
+    const A = ok[i], B = ok[j];
     const bx = A.bounds, by = B.bounds; if (bx[1][0] < by[0][0] || by[1][0] < bx[0][0] || bx[1][1] < by[0][1] || by[1][1] < bx[0][1] || bx[1][2] < by[0][2] || by[1][2] < bx[0][2]) continue;
+    const ca = compByCid.get(A.cid), cb = compByCid.get(B.cid);
     let v = 0; try { v = R.measureVolume(A.shape.clone().intersect(B.shape.clone())); } catch (e) { v = 0; }
     if (v > 0.01) { const thread = (ca.src === 'bolt') !== (cb.src === 'bolt') && a.mates.some((m) => m.bolt === (ca.src === 'bolt' ? ca.cid : cb.cid) && m.lower === (ca.src === 'bolt' ? cb.cid : ca.cid) && m.lowerKind === 'tap');
       out.push({ a: ca.name, b: cb.name, v, thread }); }
@@ -12901,11 +12919,21 @@ async function assyAuto() {
       const z = Math.max(...placed.map(topOf)); c.t[2] = z - local[c.cid].bb[0][2];
       const below = placed.filter((p) => Math.abs(topOf(p) - z) < 0.01).flatMap(worldHoles);
       let best = { score: -1 };
+      /* 22 Dec 2026: the same search, same score and same tie-break, without its fourth power. Every candidate shift
+         (one upper hole onto one lower hole) is scored once, and "is there a lower hole within 0.2 mm" asks a 0.2 mm
+         grid of the lower holes instead of every lower hole: 300 holes went from minutes to well under a second. */
+      const CELL = 0.2, grid = new Map(), gk = (i, j) => i + ',' + j;
+      for (const b of below) { const k2 = gk(Math.floor(b.wx / CELL), Math.floor(b.wy / CELL)); if (!grid.has(k2)) grid.set(k2, []); grid.get(k2).push(b); }
+      const hit = (x, y) => { const i0 = Math.floor(x / CELL), j0 = Math.floor(y / CELL);
+        for (let i = i0 - 1; i <= i0 + 1; i++) for (let j = j0 - 1; j <= j0 + 1; j++) { const g = grid.get(gk(i, j)); if (g) for (const b of g) if (Math.hypot(b.wx - x, b.wy - y) < 0.2) return true; }
+        return false; };
       for (const rz of [0, 90, 180, 270]) {
         const mine = holesOf(c.part).filter((hh) => hh.thru && hh.kind !== 'tap').map((hh) => ({ ...hh, r: rotXY(hh.x, hh.y, rz) }));
+        const tried = new Set();
         for (const u of mine) for (const l of below) {
-          const dx = l.wx - u.r[0], dy = l.wy - u.r[1];
-          const score = mine.filter((m) => below.some((b) => Math.hypot(b.wx - (m.r[0] + dx), b.wy - (m.r[1] + dy)) < 0.2)).length;
+          const dx = l.wx - u.r[0], dy = l.wy - u.r[1], tk = dx + '|' + dy;
+          if (tried.has(tk)) continue; tried.add(tk);
+          let score = 0; for (const m of mine) if (hit(m.r[0] + dx, m.r[1] + dy)) score++;
           const cost = Math.abs(dx) + Math.abs(dy) + rz * 0.001;
           if (score > best.score || (score === best.score && cost < best.cost)) best = { score, rz, dx, dy, cost };
         }
