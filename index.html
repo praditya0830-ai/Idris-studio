@@ -7857,8 +7857,14 @@ const FEAT = {
   smedge: { en: 'Edge Flange', id: 'Edge Flange', fields: [
       S('edge', 'Edge', 'Tepi', [['x+', ['+X', '+X']], ['x-', ['-X', '-X']], ['y+', ['+Y', '+Y']], ['y-', ['-Y', '-Y']]]),
       S('angle', 'Bend angle', 'Sudut tekuk', [['45', ['45°', '45°']], ['60', ['60°', '60°']], ['90', ['90°', '90°']], ['120', ['120°', '120°']], ['135', ['135°', '135°']]], '90'),
-      N('F', 'Flange length', 'Panjang flange', 'mm', 30, { min: 1 })],
-    label: (p) => `${L('Edge flange', 'Flange tepi')} ${p.edge} · ${p.angle}° · ${p.F} mm` },
+      N('F', 'Flange length', 'Panjang flange', 'mm', 30, { min: 1 }),
+      /* 22 Dec 2026: a Hole step drills along Z, so a hole in a 90° leg could not be drawn at all, and the flat DXF had
+         none. The leg carries its own row of holes: the kernel cuts them in the leg and the flat places them exactly. */
+      N('hn', 'Holes in the leg', 'Lubang di kaki', '', 0, { min: 0, step: 1 }),
+      N('hd', 'Leg hole Ø', 'Ø lubang kaki', 'mm', 6.6, { min: 0.1, show: (p) => +p.hn > 0 }),
+      N('hs', 'Hole centre from the bend (along the leg)', 'Pusat lubang dari tekukan (sepanjang kaki)', 'mm', 15, { min: 0, show: (p) => +p.hn > 0 }),
+      N('hp', 'Hole pitch along the edge (centred)', 'Jarak antar lubang sepanjang tepi (di tengah)', 'mm', 40, { min: 0, show: (p) => +p.hn > 1 })],
+    label: (p) => `${L('Edge flange', 'Flange tepi')} ${p.edge} · ${p.angle}° · ${p.F} mm${+p.hn > 0 ? ` · ${p.hn}× Ø${p.hd}` : ''}` },
   smmiter: { en: 'Miter Flange', id: 'Miter Flange', fields: [
       S('angle', 'Bend angle', 'Sudut tekuk', [['45', ['45°', '45°']], ['90', ['90°', '90°']], ['135', ['135°', '135°']]], '90'),
       N('F', 'Flange length', 'Panjang flange', 'mm', 25, { min: 1 })],
@@ -8007,20 +8013,29 @@ const defaults = (type) => Object.fromEntries(FEAT[type].fields.map((x) => [x.k,
 /* the flat pattern of the chain: a plate of the developed length, with the bend lines where they develop to */
 /* holes of the open part that go through the Base Flange plate (0..L, 0..W), with their Ø; the rest are counted */
 function smBaseHoles(chain) {
-  const p = state.part, out = { holes: [], left: 0 }; if (!p || !chain) return out;
-  const plain = (chain.folds || []).every((fd) => !fd.edge || fd.edge === 'x+');   /* a fold on another edge moves the base in the flat */
+  const p = state.part, out = { holes: [], left: 0, legs: 0 }; if (!p || !chain) return out;
+  const f2 = smFlat2D(chain);
+  const plain = !!f2 || (chain.folds || []).every((fd) => !fd.edge || fd.edge === 'x+');   /* a fold the flat cannot lay out moves the base */
   (p.features || []).filter((ft) => ft.type === 'hole' && !ft.off && !ft.miss).forEach((ft) => { const q = ft.p || {};
     const d = q.type === 'tap' ? TAP[q.M] : q.type === 'clear' ? +q.Dcat : +q.D, x = +q.x || 0, y = +q.y || 0;
     if (plain && d > 0 && x >= 0 && x <= chain.L && y >= 0 && y <= chain.W) out.holes.push({ x, y, d }); else out.left++; });
+  if (f2) f2.legHoles.forEach((hh) => { out.holes.push(hh); out.legs++; });
+  else (chain.folds || []).forEach((fd) => { out.left += (fd.holes || []).length; });
   return out;
 }
 function smFlatDxf(model) {
-  const Lf = model.flat, w = model.w;
+  const Lf = model.flat, w = model.w, f2 = model.flat2d || null;
   const lines = ['0', 'SECTION', '2', 'ENTITIES'];
-  const rect = [[0, 0], [Lf, 0], [Lf, w], [0, w]];
-  for (let i = 0; i < 4; i++) { const a = rect[i], b = rect[(i + 1) % 4];
-    lines.push('0', 'LINE', '8', 'OUTLINE', '10', String(a[0]), '20', String(a[1]), '11', String(b[0]), '21', String(b[1])); }
-  model.folds.forEach((fd, i) => {
+  const num = (v) => String(+(+v).toFixed(4));
+  const rect = f2 ? f2.outline : [[0, 0], [Lf, 0], [Lf, w], [0, w]];
+  for (let i = 0; i < rect.length; i++) { const a = rect[i], b = rect[(i + 1) % rect.length];
+    lines.push('0', 'LINE', '8', 'OUTLINE', '10', num(a[0]), '20', num(a[1]), '11', num(b[0]), '21', num(b[1])); }
+  if (f2) f2.bends.forEach(({ i, fd, lines: ln }) => {
+    for (const q of ln) lines.push('0', 'LINE', '8', 'BEND', '10', num(q[0]), '20', num(q[1]), '11', num(q[2]), '21', num(q[3]));
+    lines.push('0', 'TEXT', '8', 'NOTE', '10', num(f2.minx + 1), '20', num(f2.maxy + 6 + i * 5), '40', '3',
+      '1', `bend ${i + 1} (${fd.edge}): ${fd.th}deg R${fd.R} K${fd.k} BA=${fd.ba.toFixed(3)} t=${model.t}`);
+  });
+  else model.folds.forEach((fd, i) => {
     for (const x of [fd.at, fd.at + fd.ba]) lines.push('0', 'LINE', '8', 'BEND', '10', String(x), '20', '0', '11', String(x), '21', String(w));
     lines.push('0', 'TEXT', '8', 'NOTE', '10', String(fd.at + 1), '20', String(w + 6 + i * 5), '40', '3',
       '1', `bend ${i + 1}: ${fd.th}deg R${fd.R} K${fd.k} BA=${fd.ba.toFixed(3)} t=${model.t}`);
@@ -8028,8 +8043,10 @@ function smFlatDxf(model) {
   /* Manual test 21 Dec 2026: the flat DXF of a bracket with 4 × Ø6.6 holes had no holes, so a laser shop would cut
      a blank. Holes through the base plate keep their X, Y in the flat (the base is not moved by unfolding). */
   (model.holes || []).forEach((hh) => lines.push('0', 'CIRCLE', '8', 'HOLES', '10', String(+hh.x.toFixed(4)), '20', String(+hh.y.toFixed(4)), '40', String(+(hh.d / 2).toFixed(4))));
-  if (model.holesLeft) lines.push('0', 'TEXT', '8', 'NOTE', '10', '4', '20', String(-8), '40', '3', '1', `${model.holesLeft} hole(s) not on the base plate are NOT in this flat: add them by hand`);
-  lines.push('0', 'TEXT', '8', 'NOTE', '10', '4', '20', String(w + 6 + model.folds.length * 5), '40', '3.5',
+  if (model.holesLeft) lines.push('0', 'TEXT', '8', 'NOTE', '10', '4', '20', num((f2 ? f2.miny : 0) - 8), '40', '3', '1', `${model.holesLeft} hole(s) not on the base plate are NOT in this flat: add them by hand`);
+  if (f2) lines.push('0', 'TEXT', '8', 'NOTE', '10', num(f2.minx + 1), '20', num(f2.maxy + 6 + model.folds.length * 5), '40', '3.5',
+    '1', `flat blank ${(f2.maxx - f2.minx).toFixed(2)} x ${(f2.maxy - f2.miny).toFixed(2)} mm (area ${f2.area.toFixed(1)} mm2), t=${model.t}`);
+  else lines.push('0', 'TEXT', '8', 'NOTE', '10', '4', '20', String(w + 6 + model.folds.length * 5), '40', '3.5',
     '1', `flat ${Lf.toFixed(2)} x ${w} mm, t=${model.t}`);
   lines.push('0', 'ENDSEC', '0', 'EOF');
   return lines.join('\n');
@@ -8218,11 +8235,25 @@ async function buildPart(pArg) {
   const smBA = (th, r, k, t) => (th * Math.PI / 180) * (r + k * t);
   const smPlate = (Lx, Wy, t) => R.makeBox([0, 0, 0], [Lx, Wy, t]);
   /* one flange at the +X edge of a plate Lx×Wy, in that plate's frame: the bend, then its straight leg */
-  const smFlangePiece = (Lx, Wy, t, r, th, F) => {
+  const smFlangePiece = (Lx, Wy, t, r, th, F, holes) => {
     const sec = smSector(Lx, t + r, Wy, r, t, 90 - th, 90);
     let fl = R.makeBox([Lx + r, 0, t + r], [Lx + r + t, Wy, t + r + F]);
+    /* leg holes: s along the leg from the end of the bend, u along the edge, drilled through the leg's thickness */
+    for (const hh of holes || []) fl = fl.cut(R.makeCylinder(hh.d / 2, t + 4, [Lx + r - 2, hh.u, t + r + hh.s], [1, 0, 0]));
     if (th !== 90) fl = fl.rotate(90 - th, [Lx, 0, t + r], [0, 1, 0]);
     return sec.fuse(fl);
+  };
+  /* where the holes of a leg go: n holes Ø d, centred on the edge at pitch hp, s from the bend; every one must sit
+     inside the leg with material left around it, or the step says why and builds nothing */
+  const smLegHoles = (q, Wy, F) => {
+    const n = Math.round(+q.hn || 0); if (!(n > 0)) return [];
+    const d = +q.hd, sAt = +q.hs, hp = n > 1 ? +q.hp : 0;
+    if (!(d > 0)) throw new Error(L('Leg hole Ø must be above 0.', 'Ø lubang kaki harus di atas 0.'));
+    if (!(sAt - d / 2 > 0) || !(sAt + d / 2 < F)) throw new Error(L(`A Ø${d} leg hole ${sAt} mm from the bend does not fit in a ${F} mm leg (it needs ${f(d / 2, 2)} < centre < ${f(F - d / 2, 2)}).`, `Lubang kaki Ø${d} pada ${sAt} mm dari tekukan tidak muat di kaki ${F} mm (perlu ${f(d / 2, 2)} < pusat < ${f(F - d / 2, 2)}).`));
+    if (n > 1 && !(hp > d)) throw new Error(L(`The hole pitch ${hp} mm must be larger than the hole Ø${d}.`, `Jarak lubang ${hp} mm harus lebih besar dari Ø${d}.`));
+    const out = []; for (let i = 0; i < n; i++) out.push({ s: sAt, u: Wy / 2 + (i - (n - 1) / 2) * hp, d });
+    if (out[0].u - d / 2 <= 0 || out[n - 1].u + d / 2 >= Wy) throw new Error(L(`${n} holes at pitch ${hp} mm run past the ${f(Wy, 1)} mm edge.`, `${n} lubang dengan jarak ${hp} mm melewati tepi ${f(Wy, 1)} mm.`));
+    return out;
   };
   /* put a +X-edge piece on the edge the engineer picked: the +Y frame is the +X frame turned a quarter */
   const smPlace = (sh, edge) => {
@@ -9153,16 +9184,19 @@ async function buildPart(pArg) {
         smReady();
         const edge = q.edge || 'x+', th = +q.angle || 90, F = pos(q.F);
         const [Lx, Wy] = smFrame(edge);
-        const piece = smPlace(smFlangePiece(Lx, Wy, sm.t, sm.R, th, F), edge);
+        const legHoles = smLegHoles(q, Wy, F);
+        const piece = smPlace(smFlangePiece(Lx, Wy, sm.t, sm.R, th, F, legHoles), edge);
         const v = R.measureVolume(piece);
         apply(piece, 'add');
         const ba = smBA(th, sm.R, sm.k, sm.t);
         const at = sm.flat;
         sm.flat += ba + F;
-        sm.folds.push({ at, th, R: sm.R, k: sm.k, t: sm.t, F, ba, edge });
+        sm.folds.push({ at, th, R: sm.R, k: sm.k, t: sm.t, F, ba, edge, kind: 'edge', holes: legHoles });
+        if (legHoles.length) ft.legHoles = legHoles;
         ft.sheet = { edge, th, F, ba, vol: v, flat: sm.flat };
+        const legNote = legHoles.length ? L(` ${legHoles.length} × Ø${f(legHoles[0].d, 2)} hole(s) cut in the leg ${f(legHoles[0].s, 2)} mm from the bend; they are in the flat DXF.`, ` ${legHoles.length} × lubang Ø${f(legHoles[0].d, 2)} dipotong di kaki ${f(legHoles[0].s, 2)} mm dari tekukan; ada di DXF bentangan.`) : '';
         ft.note = L(`Edge flange ${edge} bent ${f(th, 0)}° at R${f(sm.R, 1)}, leg ${f(F, 1)} mm: bend allowance θ·(R+K·t) = ${f(ba, 3)} mm with K ${sm.k}, so the developed length is ${f(sm.flat, 2)} mm. The kernel added ${f(v / 1000, 3)} cm³.`,
-          `Flange tepi ${edge} ditekuk ${f(th, 0)}° di R${f(sm.R, 1)}, kaki ${f(F, 1)} mm: bend allowance θ·(R+K·t) = ${f(ba, 3)} mm dengan K ${sm.k}, jadi panjang bentangan ${f(sm.flat, 2)} mm. Kernel menambah ${f(v / 1000, 3)} cm³.`);
+          `Flange tepi ${edge} ditekuk ${f(th, 0)}° di R${f(sm.R, 1)}, kaki ${f(F, 1)} mm: bend allowance θ·(R+K·t) = ${f(ba, 3)} mm dengan K ${sm.k}, jadi panjang bentangan ${f(sm.flat, 2)} mm. Kernel menambah ${f(v / 1000, 3)} cm³.`) + legNote;
       } else if (ft.type === 'smmiter') {
         smReady();
         const th = +q.angle || 90, F = pos(q.F);
@@ -9211,12 +9245,22 @@ async function buildPart(pArg) {
             `Dilipat kembali ke part tekukan: volume ${f(R.measureVolume(body) / 1000, 3)} cm³ (kernel). Bentangan rangkaiannya tetap ${f(sm.flat, 2)} mm.`);
         } else {
           if (!sm.folded) sm.folded = body.clone();
-          const flat = smFlatBox();
+          /* 22 Dec 2026: flanges on several edges unfold outward from each edge, not into one long strip */
+          const f2 = smFlat2D(sm);
+          let flat = smFlatBox();
+          if (f2) { const bx = [R.makeBox([0, 0, 0], [sm.L, sm.W, sm.t])];
+            if (f2.maxx > sm.L) bx.push(R.makeBox([sm.L, 0, 0], [f2.maxx, sm.W, sm.t]));
+            if (f2.minx < 0) bx.push(R.makeBox([f2.minx, 0, 0], [0, sm.W, sm.t]));
+            if (f2.maxy > sm.W) bx.push(R.makeBox([0, sm.W, 0], [sm.L, f2.maxy, sm.t]));
+            if (f2.miny < 0) bx.push(R.makeBox([0, f2.miny, 0], [sm.L, 0, sm.t]));
+            flat = bx.reduce((acc, b2) => acc.fuse(b2));
+            for (const hh of f2.legHoles) flat = flat.cut(R.makeCylinder(hh.d / 2, sm.t + 4, [hh.x, hh.y, -2], [0, 0, 1])); }
           body = flat;
           const v = R.measureVolume(flat);
           ft.sheet = { flat: sm.flat, w: sm.W, t: sm.t, vol: v, folds: sm.folds.length, dxf: true };
           ft.note = L(`${ft.type === 'smflatten' ? 'Flat pattern' : 'Unfolded'}: ${f(sm.flat, 2)} mm developed length × ${f(sm.W, 1)} mm wide × ${f(sm.t, 2)} mm, volume ${f(v / 1000, 3)} cm³ (kernel). The ${sm.folds.length} bend(s) add ${f(sm.flat - sm.L, 2)} mm of allowance — the flat is not the folded volume divided by the thickness, bending stretches material. The DXF with the bend lines is in Sheet Metal → Flat Pattern.`,
             `${ft.type === 'smflatten' ? 'Bentangan datar' : 'Dibuka'}: panjang ${f(sm.flat, 2)} mm × lebar ${f(sm.W, 1)} mm × ${f(sm.t, 2)} mm, volume ${f(v / 1000, 3)} cm³ (kernel). ${sm.folds.length} tekukan menambah ${f(sm.flat - sm.L, 2)} mm allowance — bentangan bukan volume terlipat dibagi tebal, bahan memanjang saat ditekuk. DXF dengan garis tekuk ada di Sheet Metal → Flat Pattern.`);
+          if (f2) { ft.sheet.blank = [f2.maxx - f2.minx, f2.maxy - f2.miny]; ft.note += L(` The flanges sit on ${sm.folds.length > 1 ? 'several edges' : 'their edge'}, so the blank is laid out from each edge: ${f(f2.maxx - f2.minx, 2)} × ${f(f2.maxy - f2.miny, 2)} mm overall, area ${f(f2.area, 1)} mm²${f2.legHoles.length ? `, ${f2.legHoles.length} leg hole(s) cut` : ''}.`, ` Flange ada di ${sm.folds.length > 1 ? 'beberapa tepi' : 'tepinya'}, jadi blank dibentangkan dari tiap tepi: ${f(f2.maxx - f2.minx, 2)} × ${f(f2.maxy - f2.miny, 2)} mm total, luas ${f(f2.area, 1)} mm²${f2.legHoles.length ? `, ${f2.legHoles.length} lubang kaki dipotong` : ''}.`); }
         }
       } else if (ft.type === 'smrelief') {
         if (!body) throw new Error(L('Corner Relief cuts a body: build a sheet-metal part first.', 'Corner Relief memotong badan: buat part sheet metal dulu.'));
@@ -10464,6 +10508,33 @@ function p1PathDrawing(R, ents) {
     else pen = pen.lineTo([e.b[0], e.b[1]]);
   }
   return pen.done ? pen.done() : null;
+}
+/* 22 Dec 2026: the flat of a base plate with Edge Flanges on any of its four edges, in the base plate's own X, Y.
+   Each flange unfolds outward from its edge: the bend allowance (between two BEND lines), then the straight leg.
+   Only one Edge Flange per edge and no other bend kind (hem, jog, miter, sketched bend): for those it returns null
+   and the strip flat (one row of bends along X) stays, as before. Nothing is guessed for a case it cannot lay out. */
+function smFlat2D(chain) {
+  if (!chain || !(+chain.L > 0) || !(+chain.W > 0)) return null;
+  const folds = chain.folds || [], seen = {};
+  if (!folds.length) return null;
+  for (const fd of folds) { if (fd.kind !== 'edge' || !/^[xy][+-]$/.test(fd.edge) || seen[fd.edge]) return null; seen[fd.edge] = fd; }
+  const Lb = +chain.L, Wb = +chain.W, ext = (e) => (seen[e] ? seen[e].ba + seen[e].F : 0);
+  const a = ext('x-'), b = ext('x+'), c = ext('y-'), d = ext('y+');
+  const pts = [[0, 0]]; if (c) pts.push([0, -c], [Lb, -c]); pts.push([Lb, 0]); if (b) pts.push([Lb + b, 0], [Lb + b, Wb]);
+  pts.push([Lb, Wb]); if (d) pts.push([Lb, Wb + d], [0, Wb + d]); pts.push([0, Wb]); if (a) pts.push([-a, Wb], [-a, 0]);
+  /* corners only: a point on a straight run between its neighbours is dropped, so each side is one OUTLINE line */
+  const outline = pts.filter((q, i) => { const a0 = pts[(i + pts.length - 1) % pts.length], n = pts[(i + 1) % pts.length];
+    return Math.abs((q[0] - a0[0]) * (n[1] - q[1]) - (q[1] - a0[1]) * (n[0] - q[0])) > 1e-9; });
+  const bends = [], holes = [];
+  folds.forEach((fd, i) => { const ba = fd.ba;
+    const ln = { 'x+': [[Lb, 0, Lb, Wb], [Lb + ba, 0, Lb + ba, Wb]], 'x-': [[0, 0, 0, Wb], [-ba, 0, -ba, Wb]],
+      'y+': [[0, Wb, Lb, Wb], [0, Wb + ba, Lb, Wb + ba]], 'y-': [[0, 0, Lb, 0], [0, -ba, Lb, -ba]] }[fd.edge];
+    bends.push({ i, fd, lines: ln });
+    /* a leg hole s from the bend and u along the edge, in the frame the kernel built the flange in (smPlace) */
+    (fd.holes || []).forEach((hh) => holes.push({ d: hh.d, x: { 'x+': Lb + ba + hh.s, 'x-': -(ba + hh.s), 'y+': Lb - hh.u, 'y-': Lb - hh.u }[fd.edge],
+      y: { 'x+': hh.u, 'x-': hh.u, 'y+': Wb + ba + hh.s, 'y-': -(ba + hh.s) }[fd.edge], leg: fd.edge })); });
+  const area = Lb * Wb + (a + b) * Wb + (c + d) * Lb;
+  return { outline, bends, legHoles: holes, minx: -a, maxx: Lb + b, miny: -c, maxy: Wb + d, area };
 }
 /* ---- end P1c helpers */
 
@@ -19196,8 +19267,12 @@ async function dfmPart(focus) {
     const shp = typeof partInfo !== 'undefined' && partInfo && partInfo.sheet;
     if (shp) { body.sheet = { thickness_mm: shp.t, bend_radius_mm: shp.R };
       body.bends = (shp.folds || []).map((fd) => ({ radius_mm: fd.R }));
-      const hs = smBaseHoles(shp), lines = (shp.folds || []).filter((fd) => !fd.edge || fd.edge === 'x+').map((fd) => fd.at);
-      if (hs.holes.length && lines.length && !hs.left) body.holes = hs.holes.map((x) => ({ d: x.d, center_to_bend_mm: +Math.min(...lines.map((at) => Math.abs(at - x.x))).toFixed(4) })); }
+      const hs = smBaseHoles(shp), f2 = smFlat2D(shp);
+      /* centre to the nearest BEND line in the flat, for folds on any edge (22 Dec 2026); a strip flat keeps X only */
+      const ats = (shp.folds || []).filter((fd) => !fd.edge || fd.edge === 'x+').map((fd) => fd.at);
+      const dist = f2 ? (x) => Math.min(...f2.bends.flatMap((b) => b.lines.map((q) => (q[0] === q[2] ? Math.abs(x.x - q[0]) : Math.abs(x.y - q[1])))))
+        : (ats.length ? (x) => Math.min(...ats.map((at) => Math.abs(at - x.x))) : null);
+      if (hs.holes.length && dist && !hs.left) body.holes = hs.holes.map((x) => ({ d: x.d, center_to_bend_mm: +dist(x).toFixed(4) })); }
     const res = await apiJSON('/dfm/part', body, 120000).catch((e) => ({ status: 0, d: { error: e.message } }));
     if (my !== seq) return;
     out.innerHTML = ''; if (sm.note) out.append(h('div', { class: 'hint', id: 'dfmMatNote' }, sm.note)); const d = res.d || {}, o = d.outputs || d;
@@ -20291,8 +20366,8 @@ function sheetMetalPanel() {
         `Dari part yang terbuka: ${chain.folds.length} tekukan, bentangan ${f(chain.flat, 2)} mm, t ${f(chain.t, 2)} mm, lebar ${f(chain.W, 1)} mm`)),
       (() => { const hs = smBaseHoles(chain); return h('div', { class: 'hint', id: 'smHolesNote' }, hs.left
         ? L(`${hs.holes.length} hole(s) through the base plate are in the DXF; ${hs.left} hole(s) elsewhere are not unfolded and are listed in the DXF note.`, `${hs.holes.length} lubang di pelat dasar ada di DXF; ${hs.left} lubang lain tidak dibentangkan dan dicatat di DXF.`)
-        : L(`${hs.holes.length} hole(s) through the base plate are in the DXF (layer HOLES).`, `${hs.holes.length} lubang di pelat dasar ada di DXF (layer HOLES).`)); })(),
-      h('button', { class: 'chip primary', id: 'sm-chain-dxf', onclick: () => { const hs = smBaseHoles(chain); dlText(smFlatDxf({ flat: chain.flat, w: chain.W, t: chain.t, folds: chain.folds, holes: hs.holes, holesLeft: hs.left }), 'idris-flat-chain.dxf', 'application/dxf'); } },
+        : L(`${hs.holes.length - hs.legs} hole(s) through the base plate${hs.legs ? ` and ${hs.legs} in the flange legs` : ''} are in the DXF (layer HOLES).`, `${hs.holes.length - hs.legs} lubang di pelat dasar${hs.legs ? ` dan ${hs.legs} di kaki flange` : ''} ada di DXF (layer HOLES).`)); })(),
+      h('button', { class: 'chip primary', id: 'sm-chain-dxf', onclick: () => { const hs = smBaseHoles(chain); dlText(smFlatDxf({ flat: chain.flat, w: chain.W, t: chain.t, folds: chain.folds, holes: hs.holes, holesLeft: hs.left, flat2d: smFlat2D(chain) }), 'idris-flat-chain.dxf', 'application/dxf'); } },
         L("Download the part's flat DXF", 'Unduh DXF bentangan part'))));
   };
   const dlg = h('div', { class: 'libdlg', id: 'smdlg', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Sheet Metal', onclick: (e) => { if (e.target === dlg) close(); } },
