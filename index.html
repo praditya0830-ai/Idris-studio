@@ -9034,7 +9034,7 @@ async function buildPart(pArg) {
         apply(smPlace(piece, edge), 'add');
         const ba = Math.PI * (r + sm.k * t);
         sm.flat += ba + F;
-        sm.folds.push({ at: sm.flat - ba - F, th: 180, R: r, k: sm.k, t, F, ba, edge });
+        sm.folds.push({ at: sm.flat - ba - F, th: 180, R: r, k: sm.k, t, F, ba, edge, kind: 'hem' });
         ft.sheet = { edge, th: 180, F, ba, vol: v, flat: sm.flat, hem: true };
         ft.note = L(`Hem ${edge}, ${f(F, 1)} mm leg, 180° fold at R${f(r, 1)}: the return layer sits ${f(2 * r + t, 2)} mm above the plate, so the sheet does not merge with itself. Developed length adds θ·(R+K·t) = ${f(ba, 3)} mm plus the leg, so ${f(sm.flat, 2)} mm in all, and the kernel added ${f(v / 1000, 3)} cm³.`,
           `Lipatan ${edge}, kaki ${f(F, 1)} mm, tekuk 180° di R${f(r, 1)}: lapisan balik berada ${f(2 * r + t, 2)} mm di atas pelat, jadi lembaran tidak menembus dirinya sendiri. Bentangan bertambah θ·(R+K·t) = ${f(ba, 3)} mm plus kaki, jadi ${f(sm.flat, 2)} mm, dan kernel menambah ${f(v / 1000, 3)} cm³.`);
@@ -10542,13 +10542,15 @@ function p1PathDrawing(R, ents) {
 }
 /* 22 Dec 2026: the flat of a base plate with Edge Flanges on any of its four edges, in the base plate's own X, Y.
    Each flange unfolds outward from its edge: the bend allowance (between two BEND lines), then the straight leg.
-   Only one Edge Flange per edge and no other bend kind (hem, jog, miter, sketched bend): for those it returns null
+   Only one Edge Flange or Hem per edge and no other bend kind (jog, miter, sketched bend): for those it returns null
    and the strip flat (one row of bends along X) stays, as before. Nothing is guessed for a case it cannot lay out. */
 function smFlat2D(chain) {
   if (!chain || !(+chain.L > 0) || !(+chain.W > 0)) return null;
   const folds = chain.folds || [], seen = {};
   if (!folds.length) return null;
-  for (const fd of folds) { if (fd.kind !== 'edge' || !/^[xy][+-]$/.test(fd.edge) || seen[fd.edge]) return null; seen[fd.edge] = fd; }
+  /* a hem is a 180° fold built on the base plate's edge (like an Edge Flange there), so it unfolds the same way:
+     its bend allowance π·(R + K·t), then its return leg (22 Dec 2026) */
+  for (const fd of folds) { if (!['edge', 'hem'].includes(fd.kind) || !/^[xy][+-]$/.test(fd.edge) || seen[fd.edge]) return null; seen[fd.edge] = fd; }
   const Lb = +chain.L, Wb = +chain.W, ext = (e) => (seen[e] ? seen[e].ba + seen[e].F : 0);
   const a = ext('x-'), b = ext('x+'), c = ext('y-'), d = ext('y+');
   const pts = [[0, 0]]; if (c) pts.push([0, -c], [Lb, -c]); pts.push([Lb, 0]); if (b) pts.push([Lb + b, 0], [Lb + b, Wb]);
