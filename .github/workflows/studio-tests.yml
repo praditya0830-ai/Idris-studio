@@ -71,6 +71,8 @@ jobs:
           node tests/s16b-flat2d.test.mjs
           node tests/s16-sheetmetal.test.mjs
           node tests/p1d-weldments.test.mjs
+          # 22 Dec 2026: Draft on the inside walls of a shelled part (hand prismoid volumes)
+          node tests/draft-inner-22des.test.mjs
 
       - name: Serve the Studio and the feed fixture
         run: |
