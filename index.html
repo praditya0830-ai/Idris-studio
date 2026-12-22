@@ -22096,6 +22096,8 @@ function executorBrief(text) {
 if (EXECUTOR_MODE) setTimeout(renderExecPanel, 0);
 
 const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewer,
+  /* Akun (L6): open a design saved to the account. Same path as a part from the local list: the current part is saved first. */
+  openPart: (p) => { if (!p || !Array.isArray(p.features)) return false; if (state.part) { savePart(); state.part = null; } startPart(p); return true; },
   /* D0: the Library and the gearbox demo chips, so a spec clicks what a visitor clicks; text sends a typed sentence */
   demos: { library: () => openLibrary(), starterCards: () => starterCards(), text: (t) => handleText(t) },
   /* manual path (20 Dec): the same actions as the buttons, for specs */

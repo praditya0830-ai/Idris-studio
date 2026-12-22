@@ -130,7 +130,9 @@
     if (state.designs.length) {
       panel.append(mk('ul', { class: 'acc-list', id: 'accountDesigns' },
         state.designs.slice(0, 20).map((d) => mk('li', { 'data-design-id': d.id || '' },
-          mk('b', { text: d.name || 'Untitled' }), mk('span', { class: 'acc-muted', text: ` · ${String(d.updated_at || d.created_at || '').slice(0, 19).replace('T', ' ')}` })))));
+          mk('b', { text: d.name || 'Untitled' }), mk('span', { class: 'acc-muted', text: ` · ${String(d.updated_at || d.created_at || '').slice(0, 19).replace('T', ' ')}` }),
+          mk('button', { class: 'acc-btn', type: 'button', 'data-open-design': d.id || '', text: 'Open' })))));
+      panel.querySelectorAll('[data-open-design]').forEach((b) => b.addEventListener('click', () => openDesign(b.dataset.openDesign).catch((e) => showError(e))));
     } else {
       panel.append(mk('p', { class: 'acc-muted', id: 'accountDesignsEmpty', text: 'No saved designs yet.' }));
     }
@@ -232,7 +234,6 @@
     const tok = await freshToken();
     if (!tok) { throw new Error('Clerk returned no session token'); }
     await fetchAccount();
-    state.listener = state.listener;
     paintUi();
     return state.account;
   }
@@ -250,6 +251,9 @@
       const panel = document.getElementById('accountPanel');
       if (panel) panel.hidden = false;
       paintUi();
+      if (state.account) {
+        try { await listDesigns(); } catch (e) { showError(e); }
+      }
       return state.account;
     } finally { state.busy = false; paintUi(); }
   }
@@ -309,6 +313,26 @@
     } finally { state.busy = false; paintUi(); }
   }
 
+  /* Opens a saved design in the editor. Both /v1/account/designs and /v1/account/designs/{id} return payload in
+   * Idris-ai (account_ext.py + accounts.py), pending live check once Clerk and DATABASE_URL are enabled. */
+  async function openDesign(id) {
+    const hit = state.designs.find((d) => String(d.id) === String(id));
+    let part = hit && hit.payload && hit.payload.part;
+    if (!part) {
+      const r = await api('/v1/account/designs/' + encodeURIComponent(String(id)), { auth: true });
+      if (!r.ok || !r.d || r.d.success === false) throw new Error((r.d && r.d.error) || `open failed (HTTP ${r.status})`);
+      part = r.d.design && r.d.design.payload && r.d.design.payload.part;
+    }
+    const api2 = window.__idris && window.__idris.openPart;
+    if (!api2) throw new Error('The editor is not ready yet. Try again in a moment.');
+    if (!api2(part)) throw new Error('This saved design has no part to open.');
+    const panel = document.getElementById('accountPanel');
+    if (panel) panel.hidden = true;
+    const btn = document.getElementById('accountBtn');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+    return true;
+  }
+
   async function listDesigns() {
     const r = await api('/v1/account/designs', { auth: true });
     if (!r.ok || !r.d || r.d.success === false) throw new Error((r.d && r.d.error) || `list failed (HTTP ${r.status})`);
@@ -355,6 +379,7 @@
     getToken: freshToken,
     saveDesign,
     listDesigns,
+    openDesign,
     fetchAccount,
   };
 

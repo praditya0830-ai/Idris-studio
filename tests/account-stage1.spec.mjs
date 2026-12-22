@@ -171,6 +171,43 @@ const browser = await chromium.launch({ args: ['--no-sandbox', '--disable-gpu', 
   await page.close();
 }
 
+/* 4. open saved design: GET /v1/account/designs returns payload.part with features: [], Open loads it and closes panel */
+{
+  const { page, errors, external } = await open(browser, 'enabled-clerk');
+  await check('open saved design: clicking Open loads payload.part into editor and closes the account panel', async () => {
+    await page.waitForFunction(() => document.body.dataset.account === 'enabled' && document.querySelector('#accountBtn') && window.__idris && typeof window.__idris.openPart === 'function');
+    await page.evaluate(() => {
+      window.__accountMock.designs.push({
+        id: 'dsg_open_1',
+        name: 'SavedBracket',
+        payload: { part: { name: 'SavedBracket', material: 'aluminium', features: [] }, saved_at: '2026-12-21T10:00:00Z' },
+        created_at: '2026-12-21T10:00:00Z',
+        updated_at: '2026-12-21T10:00:00Z',
+      });
+    });
+    await page.click('#accountBtn');
+    await page.waitForFunction(() => window.IDRIS_ACCOUNT.state().authenticated);
+    await page.waitForSelector('[data-open-design="dsg_open_1"]');
+    const gets = await page.evaluate(() => window.__accountCalls.filter((c) => c.path === '/v1/account/designs' && c.method === 'GET'));
+    ok(gets.length >= 1 && gets.every((c) => c.authorization === 'Bearer test-token'), 'list did not carry the Bearer token: ' + JSON.stringify(gets));
+    await page.click('[data-open-design="dsg_open_1"]');
+    await page.waitForFunction(() => window.__idris && window.__idris.state && window.__idris.state.part && window.__idris.state.part.name === 'SavedBracket');
+    const res = await page.evaluate(() => ({
+      partName: window.__idris.state.part.name,
+      features: window.__idris.state.part.features,
+      panelHidden: document.getElementById('accountPanel').hidden,
+      expanded: document.getElementById('accountBtn').getAttribute('aria-expanded'),
+    }));
+    ok(res.partName === 'SavedBracket', 'unexpected opened part name: ' + res.partName);
+    ok(Array.isArray(res.features) && res.features.length === 0, 'expected empty features array: ' + JSON.stringify(res.features));
+    ok(res.panelHidden === true && !(await page.locator('#accountPanel').isVisible()), 'account panel stayed open after Open');
+    ok(res.expanded === 'false', 'expected aria-expanded="false" after Open, got: ' + res.expanded);
+    ok(external.length === 0, 'external request(s) were attempted: ' + external.join(' | '));
+    ok(errors.length === 0, 'page errors: ' + errors.join(' | '));
+  });
+  await page.close();
+}
+
 await browser.close();
 console.log(`\n${pass} passed, ${fails.length} failed`);
 if (fails.length) { for (const [n, e] of fails) console.log('FAIL ' + n + ': ' + (e && e.message)); process.exit(1); }
