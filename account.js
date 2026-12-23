@@ -351,7 +351,16 @@
     box.append(mk('ul', { class: 'acc-list' }, vs.slice().reverse().map((v) => mk('li', { 'data-version': txt(v.version) },
       mk('b', { text: `v${v.version}` }), mk('span', { class: 'acc-muted', text: ` · ${txt(v.created_at).slice(0, 19).replace('T', ' ')}${v.verdict ? ' · ' + v.verdict : ''}${v.note ? ' · ' + v.note : ''}` }),
       v.version !== last ? mk('button', { class: 'acc-btn', type: 'button', 'data-compare': txt(v.version), text: `Compare with v${last}` }) : mk('span', { class: 'acc-muted', text: ' (latest)' })))));
-    const out = mk('div', { id: 'accountDiff' }); box.append(out);
+    const out = mk('div', { id: 'accountDiff' });
+    /* Branch and merge (solver #222): a branch is a new design started from one version; a branch merges back into the
+       design it came from with a three-way merge, previewed first; a conflict is shown and nothing is written. */
+    const brRow = mk('div', { class: 'acc-row' }, mk('button', { class: 'acc-btn', type: 'button', id: 'accountBranch', text: `Branch from v${last}` }));
+    const bf = r.d.branched_from;
+    if (bf && bf.parent_design_id) brRow.append(mk('button', { class: 'acc-btn', type: 'button', id: 'accountMergePreview', text: `Merge into the design it came from` }));
+    box.append(brRow, out);
+    box.querySelector('#accountBranch').addEventListener('click', () => branchFrom(id, last, out).catch((e) => showError(e)));
+    const mp = box.querySelector('#accountMergePreview');
+    if (mp) mp.addEventListener('click', () => mergeInto(String(bf.parent_design_id), id, false, out).catch((e) => showError(e)));
     box.querySelectorAll('[data-compare]').forEach((b) => b.addEventListener('click', () => compare(id, +b.dataset.compare, last, out).catch((e) => showError(e))));
     state.extra = box; paintPanel();
     return vs;
@@ -367,6 +376,30 @@
         ...show(d.changed).map(([k, v]) => mk('li', { text: `${k}: ${JSON.stringify(v.from)} → ${JSON.stringify(v.to)}` })),
         ...show(d.added).map(([k, v]) => mk('li', { text: `+ ${k}: ${JSON.stringify(v)}` })),
         ...show(d.removed).map(([k, v]) => mk('li', { text: `− ${k}: ${JSON.stringify(v)}` }))]));
+    return d;
+  }
+  async function branchFrom(id, version, out) {
+    const r = await api('/v1/account/designs/branch', { method: 'POST', auth: true, body: { design_id: String(id), version, name: `branch of v${version}` } });
+    if (!r.ok || !r.d || r.d.success === false || !r.d.design) throw new Error((r.d && r.d.error) || `branch failed (HTTP ${r.status})`);
+    out.replaceChildren(mk('p', { id: 'accountBranchDone', text: `Branch “${txt(r.d.design.name)}” made from v${r.d.branched_from.version}. It is a design of its own in the list; merge it back from its history.` }));
+    try { await listDesigns(); } catch (e) { /* the branch exists; the list refreshes next time */ }
+    return r.d;
+  }
+  async function mergeInto(targetId, sourceId, apply, out) {
+    const r = await api('/v1/account/designs/merge', { method: 'POST', auth: true, body: { target_id: targetId, source_id: String(sourceId), apply } });
+    const d = r.d || {};
+    if (!r.ok && r.status !== 409) throw new Error(d.error || `merge failed (HTTP ${r.status})`);
+    const conf = Array.isArray(d.conflicts) ? d.conflicts : [], took = Array.isArray(d.taken_from_source) ? d.taken_from_source : [];
+    const box = mk('div', { id: 'accountMerge' },
+      mk('p', { text: d.applied ? `Merged: the design is now v${d.version}.` : conf.length ? `${conf.length} conflict(s): nothing can be merged until they are resolved.` : `${took.length} change(s) would come from the branch. Nothing is written yet.` }),
+      took.length ? mk('ul', { class: 'acc-list acc-diff' }, took.slice(0, 12).map((k) => mk('li', { text: '← ' + txt(k) }))) : mk('span'),
+      conf.length ? mk('ul', { class: 'acc-list acc-diff', id: 'accountMergeConflicts' }, conf.slice(0, 12).map((c) => mk('li', { text: typeof c === 'string' ? c : `${txt(c.path)}: ours ${JSON.stringify(c.ours)} · branch ${JSON.stringify(c.theirs)}` }))) : mk('span'));
+    if (!apply && !conf.length && took.length) {
+      const go = mk('button', { class: 'acc-btn', type: 'button', id: 'accountMergeApply', text: 'Apply the merge' });
+      go.addEventListener('click', () => mergeInto(targetId, sourceId, true, out).catch((e) => showError(e)));
+      box.append(go);
+    }
+    out.replaceChildren(box);
     return d;
   }
   function shareDialog(id) {

@@ -4348,7 +4348,7 @@ async function requestStep(btn, rec) {
    named tapped holes, interference / hole / section checks; refused or unavailable -> said, the faceted STEP stays. */
 function openSvgDrawing(svg, title) {
   const box = h('div', { class: 'dwg-svg', id: 'occtDrawing', style: 'background:#fff;overflow:auto;max-height:70vh' }); box.innerHTML = svg;
-  toolDlg('occtdwg', title, box, h('div', { class: 'gen-var' }, h('button', { class: 'chip', onclick: () => dlText(svg, fileBase() + '_housing_occt.svg', 'image/svg+xml') }, L('⬇ SVG', '⬇ SVG'))));
+  toolDlg('occtdwg', title, box, h('div', { class: 'gen-var' }, h('button', { class: 'chip', onclick: () => dlText(svg, fileBase() + '_' + String(title || 'drawing').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40) + '_occt.svg', 'image/svg+xml') }, L('⬇ SVG', '⬇ SVG'))));
 }
 async function requestExactStep(btn, quiet) {
   const v = state.variants[state.sel]; const t0 = btn.textContent; btn.disabled = true; btn.textContent = L('Building exact STEP…', 'Membangun STEP eksak…');
@@ -4374,6 +4374,12 @@ async function requestExactStep(btn, quiet) {
     }
     if (d.drawing && d.drawing.svg) say(h('div', { class: 'gen-var' }, h('button', { class: 'chip', id: 'occtDwgBtn', onclick: () => openSvgDrawing(d.drawing.svg, L('Housing drawing from the solid (OCCT)', 'Gambar housing dari solid (OCCT)')) },
       L('📐 Housing drawing from the solid', '📐 Gambar housing dari solid'))));
+    const more = (d.drawings || []).filter((x) => x && x.svg && x.sheet !== 'housing'), ap = (d.ap242 || []);
+    if (more.length || ap.length) say(h('div', { class: 'gen-var', id: 'occtMore' },
+      ...more.map((x) => h('button', { class: 'chip', 'data-sheet': x.sheet, onclick: () => openSvgDrawing(x.svg, x.title + L(' (from the solid)', ' (dari solid)')) }, '📐 ' + x.title + (x.ok === false ? ' ⚠' : ''))),
+      ...ap.filter((x) => x.ok && x.step_base64).map((x) => h('button', { class: 'chip', 'data-ap242': x.part, onclick: () => { const b = atob(x.step_base64), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+        const url = URL.createObjectURL(new Blob([u], { type: 'application/step' })), el = h('a', { href: url, download: fileBase() + '_' + x.filename }); document.body.append(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(url), 8000); } }, `⬇ AP242 ${x.part.replace('_', ' ')}`)),
+      ap.some((x) => !x.ok) ? h('div', { class: 'warnbox' }, L('AP242 not written for: ', 'AP242 tidak ditulis untuk: ') + ap.filter((x) => !x.ok).map((x) => `${x.part} (${x.error})`).join('; ')) : null));
     return true;
   } finally { btn.disabled = false; btn.textContent = t0; }
 }
@@ -4393,7 +4399,7 @@ function shopCard(v, rec) {
     h('div', { class: 'bom-wrap' }, h('table', { class: 'bomt' }, h('thead', null, h('tr', null, ['#', L('Part', 'Part'), L('Qty', 'Jml'), L('Made/bought', 'Buat/beli'), L('Standard', 'Standar'), L('Material', 'Material'), L('Mass each', 'Massa/pc')].map((x) => h('th', null, x)))),
       h('tbody', null, rows.map((r) => h('tr', { title: r.desc }, h('td', null, String(r.no)), h('td', null, h('b', null, r.name), r.desc ? h('div', { class: 'sub' }, r.desc) : null), h('td', null, String(r.qty)), h('td', null, r.src),
         h('td', null, r.std), h('td', null, r.mat), h('td', null, isFinite(r.mass) && r.mass > 0 ? (r.mass < 0.1 ? f(r.mass * 1000, 1) + ' g' : f(r.mass, 2) + ' kg') : '—'))))))) : null;
-  const c = card(L('Shop files', 'File untuk bengkel'), [btns,
+  const c = card(L('Shop files', 'File untuk bengkel'), [btns, solidRow(rec),
     h('div', { class: 'hint2' }, rec.stepMode === 'exact'
       ? L('STEP: exact solids from OpenCascade (cylinders stay cylinders). Gears may still be faceted; no fillets or threads yet — see the engine notes.', 'STEP: solid eksak dari OpenCascade (silinder tetap silinder). Gear mungkin masih faceted; belum ada fillet dan ulir — lihat catatan engine.')
       : L('STEP: faceted solids (flat faces merged, round faces as facets), not exact geometry — no fillets or threads yet. About 10 MB; prepared on request.', 'STEP: solid faceted (muka datar digabung, muka bulat berupa faset), bukan geometri eksak — belum ada fillet dan ulir. Sekitar 10 MB; disiapkan saat diminta.')),
@@ -12028,6 +12034,7 @@ const RIBBON = [
     ['Measure', [T('Measure', 'measure', 'on', 'Size of the part from the kernel.', 'Ukuran part dari kernel.', 'Inspect, Measure', 'measureAny'),
       T('Tolerance Stack-up', 'dim', 'on', '1D dimension loop: nominal gap, worst case (decides) and RSS (statistical estimate) from the solver, with the deviations you type.', 'Rantai dimensi 1D: celah nominal, worst case (memutuskan), dan RSS (perkiraan statistik) dari solver, dengan deviasi yang kamu ketik.', 'TolAnalyst, Stack-up', 'tolStack'),
       T('Mass Properties', 'mass', 'on', 'Volume and area from the kernel, mass = volume × density, with the density and its source shown.', 'Volume dan luas dari kernel, massa = volume × densitas, dengan densitas dan sumbernya ditampilkan.', 'Physical Properties', 'mass'),
+      T('Hole → Bolt Size', 'measure', 'on', 'Which bolt a hole diameter belongs to: ISO 273 clearance series or ISO 2306 tap drill (GET /catalog/hole).', 'Lubang dengan diameter ini milik baut apa: seri clearance ISO 273 atau bor tap ISO 2306 (GET /catalog/hole).', 'Hole Wizard, Fastener lookup', 'holeSize'),
       T('Section View', 'section', 'on', 'Cut the model open on XY, XZ or YZ at an offset. The section is the kernel’s own solid, not a picture.', 'Potong model pada XY, XZ, atau YZ di offset tertentu. Potongannya solid kernel sendiri, bukan gambar.', 'Section Analysis', 'sectionAny')]],
     ['Analysis', [      T('Edit Sizes on the Model', 'edit', 'on', 'Change one size of any step in the tree and the kernel rebuilds from that step: pick the step, the size and the new value, and the note names the step, the size and what it was. The same edit also drives a sketch size, which Smart Dimension sets.', 'Ubah satu ukuran dari langkah mana pun di pohon dan kernel membangun ulang dari langkah itu: pilih langkah, ukuran, dan nilai barunya, dan catatannya menyebut langkah, ukuran, dan nilai sebelumnya. Edit yang sama juga bisa mengatur ukuran sketch, seperti Smart Dimension.', 'Direct Edit, Press Pull, Parameters', { part: 'sizes' }),
       T('Design for Manufacturing', 'dfm', 'on', 'Tool access, wall thickness, standard parts.', 'Akses pahat, tebal dinding, part standar.', 'DFMXpress, Manufacturability', 'dfmPart'),
@@ -12038,11 +12045,14 @@ const RIBBON = [
     ['Gearbox (solver)', [      T('Gear Rating ISO 6336', 'gear', 'on', 'Bending and contact safety of a gear pair from the solver: module, tooth counts, face width, torque and speed go to POST /solve/gear_pair_iso6336, and the result carries SF bending and SF contact with the solver’s benchmarks and limits.', 'Keamanan bending dan kontak sepasang gear dari solver: modul, jumlah gigi, lebar muka, torsi, dan putaran dikirim ke POST /solve/gear_pair_iso6336, dan hasilnya membawa SF bending dan SF kontak dengan benchmark serta batasan solver.', 'KISSsoft, Romax', 'gearCalc'),
       T('Static Stress (FEA)', 'fea', 'on', 'Static stress of the open part (Part Stress, solver), or the gearbox housing check. The solver used is named in the result.', 'Tegangan statik part yang terbuka (Part Stress, solver), atau cek housing gearbox. Solver yang dipakai ditulis di hasil.', 'Static, Linear Stress', 'stressAny'),
       T('CalculiX Studies', 'fea', 'on', 'Thermal stress, joints and contact, plasticity, drop test, topology, natural frequencies and layered shells on the CalculiX worker. Not yet QA-tested: shown as such.', 'Tegangan termal, sambungan dan kontak, plastisitas, uji jatuh, topologi, frekuensi alami dan shell berlapis di worker CalculiX. Belum diuji QA: ditampilkan begitu.', 'Advanced Simulation, Nonlinear, Thermal Stress, Modal, Topology', 'ccxStudies'),
+      T('Shaft Design', 'cyl', 'on', 'Both shafts of a gear stage with their bearings from the solver (POST /design-shaft): DE-Goodman fatigue, deflection, critical speed, ISO 281 life.', 'Kedua poros satu tahap gear beserta bearing dari solver (POST /design-shaft): fatik DE-Goodman, defleksi, putaran kritis, umur ISO 281.', 'Shaft Design, Shaft Calculator', 'shaftDesign'),
       T('Modal / Frequency', 'modal', 'on', 'Natural frequencies of the open part (solver), or the gearbox frequency check against the gear mesh.', 'Frekuensi alami part yang terbuka (solver), atau cek frekuensi gearbox terhadap mesh gear.', 'Frequency', 'modalAny'),
       T('Thermal', 'therm', 'on', 'Lumped 1D thermal of the open part (POST /solve/thermal_lumped): area and thickness from the kernel, h typed by you or picked from the solver’s table. The result says lumped / 1D, not 3D FEA.', 'Termal lumped 1D untuk part yang terbuka (POST /solve/thermal_lumped): luas dan tebal dari kernel, h kamu ketik atau pilih dari tabel solver. Hasilnya menyebut lumped / 1D, bukan FEA 3D.', 'Heat Transfer', 'thermalAny'),
       T('Thermal (3D)', 'therm', 'no', 'Steady 3D temperature field of the part on the FEA worker.', 'Medan suhu 3D tunak part di FEA worker.', 'Heat Transfer, Thermal Simulation'),
       T('Bearing Life & Fatigue', 'fatigue', 'on', 'ISO 281 modified rating life L_nm of a catalogue deep-groove bearing (calculator S4). Inside a gearbox it runs the solver’s shaft and bearing check instead; the solver used is named in the result.', 'Umur rating termodifikasi L_nm ISO 281 untuk bearing deep-groove dari katalog (kalkulator S4). Di dalam gearbox, yang jalan adalah cek poros dan bearing dari solver; solver yang dipakai ditulis di hasil.', 'Fatigue', 'bearingAny')]],
     ['Advanced', [T('Calculators', 'calc', 'on', 'Engineering calculators built from the solver’s own schema: pressure vessel, bolted joint, bearing life, oil viscosity, mesh GCI and more.', 'Kalkulator teknik dari skema solver sendiri: bejana tekan, sambungan baut, umur bantalan, viskositas oli, GCI mesh, dan lainnya.', 'Engineering Reference', 'calculators'),
+      T('Engineering Bench', 'calc', 'on', 'Ask a sizing question: the solver answers only with formulas from the inputs you stated, and checks the numbers of a pasted text (POST /engineer/solve, /engineer/verify).', 'Ajukan pertanyaan ukuran: solver menjawab hanya dengan rumus dari input yang kamu sebut, dan mengecek angka teks yang ditempel (POST /engineer/solve, /engineer/verify).', 'Hand Calculation, Engineering Calculator', 'engBench'),
+      T('Target Check', 'calc', 'on', 'Is a performance target achievable by reshaping one part, and what can be checked (GET /design/target-check).', 'Apakah target performa bisa dicapai dengan mengubah bentuk satu part, dan apa yang bisa dicek (GET /design/target-check).', 'Design Goals, Requirements', 'targetCheck'),
       T('Topology Optimisation', 'topo', 'no', 'Remove material that carries no load.', 'Buang material yang tidak menahan beban.', 'Generative Design, Shape Optimization'),
       T('CFD', 'cfd', 'no', 'Air and fluid flow.', 'Aliran udara dan fluida.', 'Flow Simulation'),
       T('CFD (3D)', 'cfd', 'no', 'Steady 3D flow field of the part or duct on the flow worker.', 'Medan aliran 3D tunak part atau saluran di flow worker.', 'Flow Simulation, CFD 3D'),
@@ -12058,6 +12068,9 @@ const RIBBON = [
       T('Export PDF / DXF', 'pdf', 'on', 'The A3 drawing as PDF (the browser’s print dialog, A3 landscape) or DXF (the app’s own DXF writer, layer OUTLINE). Both come from the same measured drawing.', 'Gambar A3 sebagai PDF (dialog cetak browser, A3 landscape) atau DXF (penulis DXF aplikasi ini, layer OUTLINE). Keduanya dari gambar terukur yang sama.', 'Print, Save As', 'expPdf')]]]],
   ['manage', 'Manage', 'Kelola', [
     ['File', [T('Library', 'lib', 'on', 'Example parts and gearbox demos. Numbers are computed when you open one.', 'Contoh part dan demo gearbox. Angka dihitung saat dibuka.', 'Design Library, Samples', 'library'),
+      T('Proven Designs & Reports', 'lib', 'on', 'What the solver kept: designs that passed every number given for them, and failed-design reports (GET /design/proven, /design/reports).', 'Yang disimpan solver: desain yang lolos semua angka, dan laporan desain gagal (GET /design/proven, /design/reports).', 'Design Library, History', 'provenReports'),
+      T('Rebuild on the Solver (OCCT)', 'step', 'on', 'The open part’s feature tree rebuilt step by step by OpenCascade on the solver and checked; volume compared with this browser (POST /model/build).', 'Pohon fitur part yang terbuka dibangun ulang langkah demi langkah oleh OpenCascade di solver dan dicek; volume dibandingkan dengan browser ini (POST /model/build).', 'Rebuild, Verify geometry', 'serverRebuild'),
+      T('Solver Status', 'rep', 'on', 'Exact CAD kernel on the solver, the geometry checks every design must pass, and the CalculiX benchmark gate (GET /geometry/kernel, /geometry/checks, /fea3d/verify).', 'Kernel CAD eksak di solver, cek geometri yang wajib dilewati setiap desain, dan gate benchmark CalculiX (GET /geometry/kernel, /geometry/checks, /fea3d/verify).', 'System status, Diagnostics', 'serverStatus'),
       T('Export STEP', 'step', 'on', 'Exact B-rep of the part, opens in any CAD.', 'B-rep eksak part, bisa dibuka di CAD apa pun.', 'Save As STEP', 'expStep'),
       T('Export STL', 'step', 'on', 'Mesh for 3D printing.', 'Mesh untuk cetak 3D.', 'Save As STL', 'expStl'),
       T('Direct Edit', 'ext', 'on', 'Edit an imported STEP without a feature history: move a flat face along its normal, or resize a round hole. The kernel proves each edit (one valid solid, volume change = the edit\'s own volume) or refuses it.', 'Edit STEP impor tanpa riwayat fitur: geser muka datar searah normalnya, atau ubah diameter lubang bulat. Kernel membuktikan setiap edit (satu solid valid, perubahan volume = volume edit itu sendiri) atau menolaknya.', 'Move Face, Direct Modeling', 'reform'),
@@ -20166,7 +20179,279 @@ function ccxStudiesTool() {
   return toolDlg('ccxdlg', L('CalculiX Studies (not yet QA-tested)', 'Studi CalculiX (belum diuji QA)'),
     h('p', { class: 'hint' }, L('Each study runs on the CalculiX worker after its benchmark gate passed there; if the gate has not passed, the worker answers not checked. Edit the input (JSON, mm, N, MPa) and run.', 'Setiap studi jalan di worker CalculiX setelah gate benchmark-nya lulus di sana; kalau belum lulus, worker menjawab tidak dicek. Ubah input (JSON, mm, N, MPa) lalu jalankan.')),
     h('label', { class: 'visov' }, L('Study', 'Studi'), sel), ta,
-    h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', id: 'ccxGo', onclick: go }, L('Run', 'Jalankan'))), out);
+    h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', id: 'ccxGo', onclick: go }, L('Run', 'Jalankan')),
+      h('button', { class: 'chip', id: 'ccxVerify', onclick: async () => { out.innerHTML = ''; out.append(para(L('Asking the worker for its gate…', 'Menanyakan gate ke worker…'), 'm')); const r = await apiJSON('/fea3d/verify', undefined, 120000).catch((e) => ({ status: 0, ok: false, d: { error: e.message } })); out.innerHTML = ''; out.append(feaVerifyBox(r)); } }, L('Check the gate', 'Cek gate'))), out);
+}
+/* ---------- Solver ↔ Studio wiring (23 Dec 2026) ----------
+ * Endpoints the solver already answered but no button called: POST /design-shaft, /engineer/solve + /engineer/verify,
+ * GET /design/target-check, /catalog/hole, /design/proven, /design/reports, /geometry/kernel, /geometry/checks,
+ * /fea3d/verify, POST /model/build, /assembly/manifest, /assembly/node. Every panel shows the solver's own numbers
+ * and its own reason when it refuses; nothing is computed or filled in here. */
+const SHAFT_MATS = [['4140_QT650', 'AISI 4140 Q&T 650 °C'], ['4140_QT425', 'AISI 4140 Q&T 425 °C'], ['1045_CD', 'AISI 1045 cold drawn'],
+  ['1020_CD', 'AISI 1020 cold drawn'], ['17-4PH_H1025', '17-4PH H1025']];
+const wNum = (id, ph, val) => h('input', { type: 'number', step: 'any', class: 'visin', id, placeholder: ph || '', value: val == null || !isFinite(+val) ? '' : String(val) });
+const wRow = (lab, el) => h('label', { class: 'dr-f' }, h('span', null, lab), el);
+const wBad = (t, id) => h('div', { class: 'warnbox bad', ...(id ? { id } : {}) }, t);
+const wPass = (ok) => (ok ? '✓' : '✗');
+function shaftResultBox(name, s) {
+  if (!s) return null;
+  if (s.ok === false) return h('div', { class: 'warnbox bad' }, h('b', null, name + ': '), (s.errors || []).join('; ') || s.status || L('not designed', 'tidak didesain'));
+  const g = s.geometry || {}, br = s.bearings || {}, secs = Array.isArray(s.sections) ? s.sections : [];
+  const nf = secs.map((x) => +x.n_fatigue).filter(isFinite), ny = secs.map((x) => +x.n_yield).filter(isFinite);
+  const chk = Object.entries(s.checks || {});
+  return h('div', { class: 'rcard', 'data-shaft': name },
+    h('b', null, `${name} · ${s.status || ''}`),
+    kvs([[L('Material', 'Material'), (s.material && s.material.name) || '—'],
+      [L('Steps', 'Tingkat'), (g.segments || []).map((x) => `Ø${x.dia_mm} (${f(x.x0_mm, 1)}–${f(x.x1_mm, 1)})`).join(' · ') || '—'],
+      [L('Length · mass', 'Panjang · massa'), `${f(g.length_mm, 1)} mm · ${f(g.mass_kg, 3)} kg`],
+      ...['A', 'B'].filter((k) => br[k]).map((k) => [L('Bearing ', 'Bearing ') + k, `${br[k].designation} · L10 ${fi(Math.round(+br[k].life_h_at_reliability))} h @ R ${br[k].reliability} · s0 ${f(br[k].static_safety_s0, 1)}`]),
+      [L('Lowest safety (fatigue / yield)', 'Safety terendah (fatik / luluh)'), `${nf.length ? f(Math.min(...nf), 2) : '—'} / ${ny.length ? f(Math.min(...ny), 2) : '—'}`]]),
+    chk.length ? h('div', { class: 'sub' }, chk.map(([k, c]) => `${wPass(c.pass)} ${k.replace(/_/g, ' ')} ${c.value} / ${c.limit} ${c.unit || ''}`).join(' · ')) : null,
+    (s.warnings || []).length ? h('div', { class: 'warnbox' }, s.warnings.join(' · ')) : null);
+}
+function shaftDesignTool() {
+  const v = state.part ? null : state.variants && state.variants[state.sel], d = (v && v.design) || {}, k = (v && v.kinematics) || {};
+  const m = +d.module_mm, zp = +d.pinion_teeth, zg = +d.gear_teeth;
+  const T = wNum('shTorque', 'N·m', k.input_torque_nm), n = wNum('shRpm', 'rpm', k.input_rpm), dp = wNum('shDp', 'mm', m && zp ? m * zp : null),
+    dg = wNum('shDg', 'mm', m && zg ? m * zg : null), b = wNum('shB', 'mm', d.face_width_mm), mm = wNum('shM', 'mm', d.module_mm), life = wNum('shLife', 'h', 5000);
+  const mat = h('select', { class: 'visin', id: 'shMat' }, SHAFT_MATS.map(([key, lab]) => h('option', { value: key }, lab)));
+  const out = h('div', { class: 'tool-out', id: 'shOut' });
+  const go = async () => {
+    out.innerHTML = '';
+    const miss = [[T, L('input torque', 'torsi input')], [n, 'rpm'], [dp, L('pinion pitch diameter', 'diameter pitch pinion')], [dg, L('gear pitch diameter', 'diameter pitch gear')], [b, L('face width', 'lebar gigi')], [mm, 'module']]
+      .filter(([el]) => !(+el.value > 0)).map(([, t]) => t);
+    if (miss.length) return out.append(h('div', { class: 'warnbox' }, L('Give: ', 'Isi: ') + miss.join(', ') + L('. IDRIS does not assume values.', '. IDRIS tidak mengasumsikan nilai.')));
+    const body = { gear_stage: { input_torque_Nm: +T.value, input_rpm: +n.value, pitch_dia_pinion_mm: +dp.value, pitch_dia_gear_mm: +dg.value, face_width_mm: +b.value, module_mm: +mm.value },
+      options: { material: mat.value, ...(+life.value > 0 ? { life_hours: +life.value } : {}) } };
+    out.append(para(L('Designing the shafts on the solver…', 'Mendesain poros di solver…'), 'm'));
+    const res = await apiJSON('/design-shaft', body, 60000).catch((e) => ({ status: 0, d: { error: e.message } }));
+    const r = res.d || {}; out.innerHTML = '';
+    if (!r.ok) return out.append(wBad(solverErr(res, 'POST /design-shaft'), 'shErr'));
+    out.append(kvs([[L('Centre distance', 'Jarak sumbu'), `${f(r.center_distance_mm, 2)} mm`]]), shaftResultBox(L('Input shaft', 'Poros input'), r.input_shaft), shaftResultBox(L('Output shaft', 'Poros output'), r.output_shaft),
+      sourceLine(`${r.engine || ''} · ${(r.input_shaft && r.input_shaft.method) || ''}`));
+  };
+  return toolDlg('shaftdlg', L('Shaft Design (solver)', 'Desain Poros (solver)'),
+    h('p', { class: 'hint' }, L('Both shafts of one gear stage with their bearings: fatigue (DE-Goodman), deflection, critical speed and ISO 281 bearing life, from POST /design-shaft. Fields from the open gearbox are filled in; the rest is yours.', 'Kedua poros satu tahap gear beserta bearing-nya: fatik (DE-Goodman), defleksi, putaran kritis, dan umur bearing ISO 281, dari POST /design-shaft. Kolom dari gearbox yang terbuka sudah terisi; sisanya dari kamu.')),
+    h('div', { class: 'tool-grid' }, wRow(L('Input torque (N·m)', 'Torsi input (N·m)'), T), wRow(L('Input speed (rpm)', 'Putaran input (rpm)'), n), wRow(L('Pinion pitch Ø (mm)', 'Ø pitch pinion (mm)'), dp),
+      wRow(L('Gear pitch Ø (mm)', 'Ø pitch gear (mm)'), dg), wRow(L('Face width (mm)', 'Lebar gigi (mm)'), b), wRow('Module (mm)', mm), wRow(L('Material', 'Material'), mat), wRow(L('Bearing life target (h)', 'Target umur bearing (h)'), life)),
+    h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', id: 'shGo', onclick: go }, L('Design the shafts', 'Desain poros'))), out);
+}
+function engBenchTool() {
+  const q = h('textarea', { class: 'visin', id: 'ebQ', rows: 3, style: 'width:100%', placeholder: L('e.g. preload and tightening torque of an M10 bolt, class 8.8', 'mis. preload dan torsi pengencangan baut M10 kelas 8.8') });
+  const ans = h('textarea', { class: 'visin', id: 'ebA', rows: 3, style: 'width:100%', placeholder: L('Optional: a text with numbers to check against the bench', 'Opsional: teks berisi angka untuk dicek terhadap bench') });
+  const out = h('div', { class: 'tool-out', id: 'ebOut' });
+  const go = async () => {
+    out.innerHTML = '';
+    if (!q.value.trim()) return out.append(h('div', { class: 'warnbox' }, L('Type the question first.', 'Ketik pertanyaannya dulu.')));
+    const res = await apiJSON('/engineer/solve', { message: q.value.trim(), ...(ans.value.trim() ? { answer: ans.value.trim() } : {}) }, 30000).catch((e) => ({ status: 0, d: { error: e.message } }));
+    const d = res.d || {};
+    if (!res.ok || d.success === false) return out.append(wBad(solverErr(res, 'POST /engineer/solve')));
+    const claims = d.claims || [];
+    out.append(claims.length ? h('table', { class: 'tool-tab', id: 'ebClaims' }, h('tr', null, ...[L('Quantity', 'Besaran'), L('Value', 'Nilai'), L('Formula', 'Rumus'), L('Source', 'Sumber')].map((x) => h('th', null, x))),
+      ...claims.map((c) => h('tr', null, h('td', null, c.label || c.id), h('td', null, h('b', null, `${f(+c.value, Math.abs(+c.value) >= 100 ? 1 : 3)} ${c.unit || ''}`)), h('td', null, c.formula || ''), h('td', null, c.source || ''))))
+      : para(L('Nothing could be computed from what was stated.', 'Tidak ada yang bisa dihitung dari yang disebutkan.'), 'm'));
+    if ((d.missing || []).length) out.append(h('div', { class: 'warnbox', id: 'ebMissing' }, L('Still needed: ', 'Masih dibutuhkan: ') + d.missing.map((x) => (typeof x === 'string' ? x : [x.name || x.input || x.id, x.unit ? `(${x.unit})` : '', x.why || x.reason || ''].filter(Boolean).join(' '))).join('; ')));
+    const vf = d.verification;
+    if (vf) out.append(h('div', { class: vf.ok ? 'warnbox ok' : 'warnbox bad', id: 'ebVerify' }, vf.ok ? L('Every number in the text was computed by the bench.', 'Setiap angka di teks dihitung oleh bench.')
+      : L('Numbers the bench did not compute: ', 'Angka yang tidak dihitung bench: ') + (vf.unverified || []).map((x) => `${x.value} («${x.phrase}»)`).join('; ')));
+    out.append(sourceLine(L('Engineering bench of the solver (closed-form, evidence level 2). A missing input is asked for, never filled in.', 'Bench teknik solver (rumus tertutup, level bukti 2). Input yang hilang ditanyakan, tidak diisi.')));
+  };
+  return toolDlg('ebdlg', L('Engineering Bench', 'Bench Teknik'), h('p', { class: 'hint' }, L('Ask a sizing question; the solver answers only with formulas from the inputs you stated (POST /engineer/solve). Paste a text to check its numbers (POST /engineer/verify).', 'Ajukan pertanyaan ukuran; solver menjawab hanya dengan rumus dari input yang kamu sebut (POST /engineer/solve). Tempel teks untuk mengecek angkanya (POST /engineer/verify).')),
+    q, ans, h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', id: 'ebGo', onclick: go }, L('Compute', 'Hitung'))), out);
+}
+function targetCheckTool() {
+  const q = h('input', { class: 'visin', id: 'tcQ', style: 'width:100%', placeholder: L('e.g. 20% lighter and stiffer', 'mis. ringan 20% dan lebih kaku') });
+  const out = h('div', { class: 'tool-out', id: 'tcOut' });
+  const go = async () => {
+    out.innerHTML = '';
+    if (!q.value.trim()) return out.append(h('div', { class: 'warnbox' }, L('Type the target first.', 'Ketik targetnya dulu.')));
+    const res = await apiJSON('/design/target-check?q=' + encodeURIComponent(q.value.trim().slice(0, 600))).catch((e) => ({ status: 0, d: { error: e.message } }));
+    const d = res.d || {};
+    if (!res.ok || d.success === false) return out.append(wBad(solverErr(res, 'GET /design/target-check')));
+    const tc = d.target_check;
+    if (!tc) return out.append(para(d.note || L('No performance target found in that sentence.', 'Tidak ada target performa di kalimat itu.'), 'm'));
+    out.append(h('div', { class: /achievable$|^checkable/.test(String(tc.verdict)) && !/not_/.test(String(tc.verdict)) ? 'warnbox ok' : 'warnbox', id: 'tcVerdict' }, h('b', null, String(tc.verdict || '').replace(/_/g, ' ') + ': '), tc.reason || ''),
+      kvs((tc.targets || []).map((t) => [t.quantity, `${t.stated}${t.percent ? ' · ' + t.percent + '%' : ''}`])),
+      (tc.what_is_checkable || []).length ? para(L('What IDRIS can check: ', 'Yang bisa dicek IDRIS: ') + tc.what_is_checkable.join('; '), 'm') : null,
+      sourceLine(L('Judged from a physical law written in the solver, never from a guessed percentage.', 'Dinilai dari hukum fisika yang tertulis di solver, bukan dari persentase tebakan.')));
+  };
+  return toolDlg('tcdlg', L('Target Check', 'Cek Target'), h('p', { class: 'hint' }, L('Is a performance target in a sentence achievable by reshaping one part, and what can be checked? (GET /design/target-check)', 'Apakah target performa di sebuah kalimat bisa dicapai dengan mengubah bentuk satu part, dan apa yang bisa dicek? (GET /design/target-check)')),
+    q, h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', id: 'tcGo', onclick: go }, L('Check', 'Cek'))), out);
+}
+function holeSizeTool() {
+  const dIn = wNum('hsD', 'mm');
+  const out = h('div', { class: 'tool-out', id: 'hsOut' });
+  const go = async () => {
+    out.innerHTML = '';
+    if (!(+dIn.value > 0)) return out.append(h('div', { class: 'warnbox' }, L('Give the hole diameter in mm.', 'Isi diameter lubang dalam mm.')));
+    const res = await apiJSON('/catalog/hole?d=' + encodeURIComponent(+dIn.value)).catch((e) => ({ status: 0, d: { error: e.message } }));
+    const d = res.d || {};
+    if (!res.ok || d.success === false) return out.append(wBad(solverErr(res, 'GET /catalog/hole')));
+    const m = d.matches || [];
+    out.append(m.length ? h('ul', { id: 'hsList' }, m.map((x) => h('li', null, h('b', null, x.size), ' · ', x.kind === 'tap_drill' ? L('tap drill', 'bor tap') : L(`clearance, ${x.series} series`, `clearance, seri ${x.series}`))))
+      : para(L('No ISO metric size matches this diameter within 0.05 mm.', 'Tidak ada ukuran metrik ISO yang cocok dalam 0,05 mm.'), 'm'),
+      sourceLine(L('Solver catalogue: ISO 273 clearance holes (fine / medium / coarse) and ISO 2306 tap drills.', 'Katalog solver: lubang clearance ISO 273 (fine / medium / coarse) dan bor tap ISO 2306.')));
+  };
+  return toolDlg('hsdlg', L('Hole → Bolt Size', 'Lubang → Ukuran Baut'), h('p', { class: 'hint' }, L('Which bolt a hole diameter belongs to (GET /catalog/hole).', 'Lubang dengan diameter ini milik baut apa (GET /catalog/hole).')),
+    wRow(L('Hole Ø (mm)', 'Ø lubang (mm)'), dIn), h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', id: 'hsGo', onclick: go }, L('Find', 'Cari'))), out);
+}
+function provenReportsTool() {
+  const out = h('div', { class: 'tool-out', id: 'prOut' });
+  const proven = async () => {
+    out.innerHTML = '';
+    const res = await apiJSON('/design/proven').catch((e) => ({ status: 0, d: { error: e.message } }));
+    const d = res.d || {};
+    if (!res.ok || d.success === false) return out.append(wBad(solverErr(res, 'GET /design/proven')));
+    const ds = d.designs || [];
+    out.append(h('b', null, L(`Proven designs · ${ds.length}`, `Desain terbukti · ${ds.length}`)), ds.length ? h('ul', { id: 'prList' }, ds.map((x) => h('li', null, h('b', null, x.shape || x.key), ` · ${String(x.brief || '').slice(0, 120)}`,
+      h('span', { class: 'acc-muted' }, ` · ${x.steps} ${L('steps', 'langkah')}, ${x.checks} ${L('checks passed', 'cek lolos')}, ${L('used', 'dipakai')} ${x.uses || 0}× · ${String(x.created || '').slice(0, 10)}`))))
+      : para(d.reason || L('No design has passed every given number yet.', 'Belum ada desain yang lolos semua angka.'), 'm'),
+      sourceLine(L('Designs that passed every number given for them, kept by the solver for reuse.', 'Desain yang lolos semua angka yang diberikan, disimpan solver untuk dipakai ulang.')));
+  };
+  const reports = async () => {
+    out.innerHTML = '';
+    const res = await apiJSON('/design/reports?limit=50').catch((e) => ({ status: 0, d: { error: e.message } }));
+    const d = res.d || {};
+    if (!res.ok || d.success === false) return out.append(wBad(solverErr(res, 'GET /design/reports')));
+    const rs = d.reports || [];
+    out.append(h('b', null, L(`Failed-design reports · ${rs.length}`, `Laporan desain gagal · ${rs.length}`)), rs.length ? h('ul', { id: 'repList' }, rs.map((x) => h('li', null, h('b', null, String(x.saved_at || '').replace('T', ' ').slice(0, 16)),
+      ` · ${x.topic || ''} · ${String(x.message || '').slice(0, 140)}`, x.report && (x.report.reason || x.report.verdict) ? h('div', { class: 'sub' }, String(x.report.reason || x.report.verdict).slice(0, 200)) : null)))
+      : para(L('No report kept yet.', 'Belum ada laporan tersimpan.'), 'm'),
+      sourceLine(L('Kept by the solver without personal data: the report, the message, the topic, the solver version.', 'Disimpan solver tanpa data pribadi: laporan, pesan, topik, versi solver.')));
+  };
+  const dlg = toolDlg('prdlg', L('Proven Designs & Reports', 'Desain Terbukti & Laporan'), h('p', { class: 'hint' }, L('What the solver kept: designs that passed every number (GET /design/proven) and failed-design reports (GET /design/reports).', 'Yang disimpan solver: desain yang lolos semua angka (GET /design/proven) dan laporan desain gagal (GET /design/reports).')),
+    h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', id: 'prProven', onclick: proven }, L('Proven designs', 'Desain terbukti')), h('button', { class: 'chip', id: 'prReports', onclick: reports }, L('Failed-design reports', 'Laporan gagal'))), out);
+  proven(); return dlg;
+}
+function feaVerifyBox(res) {
+  const d = res.d || {};
+  if (!res.ok) return wBad(solverErr(res, 'GET /fea3d/verify'));
+  if (d.deployed === false) return h('div', { class: 'warnbox', 'data-fea': 'off' }, L('The CalculiX worker is not deployed: ', 'Worker CalculiX belum di-deploy: ') + (d.reason || ''));
+  const an = Object.entries(d.analyses || {});
+  if (!an.length) return h('div', { class: 'warnbox', 'data-fea': 'empty' }, d.reason || d.note || d.error || L('The worker reported no analysis.', 'Worker tidak melaporkan analisis.'));
+  return h('table', { class: 'tool-tab', 'data-fea': 'gate' }, h('tr', null, h('th', null, L('Analysis', 'Analisis')), h('th', null, L('Gate', 'Gate')), h('th', null, L('Detail', 'Detail'))),
+    ...an.map(([k, x]) => h('tr', null, h('td', null, k), h('td', null, h('b', null, x && x.validated ? L('✓ passed', '✓ lolos') : L('✗ not passed', '✗ belum lolos'))),
+      h('td', null, (x && (x.error || x.reason)) || ((x && x.benchmarks) || []).map((b) => `${b.name}: ${b.error_pct != null ? f(+b.error_pct, 3) + '%' : b.ok ? 'ok' : '—'}`).join(' · ')))));
+}
+async function serverStatusTool() {
+  const out = h('div', { class: 'tool-out', id: 'ssOut' }, para(L('Asking the solver…', 'Bertanya ke solver…'), 'm'));
+  const dlg = toolDlg('ssdlg', L('Solver Status', 'Status Solver'), h('p', { class: 'hint' }, L('What the solver can do right now: the exact CAD kernel (GET /geometry/kernel), the geometry checks every design must pass (GET /geometry/checks) and the CalculiX benchmark gate (GET /fea3d/verify).', 'Apa yang bisa dilakukan solver sekarang: kernel CAD eksak (GET /geometry/kernel), cek geometri yang wajib dilewati setiap desain (GET /geometry/checks), dan gate benchmark CalculiX (GET /fea3d/verify).')), out);
+  const get = (p, ms) => apiJSON(p, undefined, ms || 30000).catch((e) => ({ status: 0, ok: false, d: { error: e.message } }));
+  const [kr, cr, fr] = await Promise.all([get('/geometry/kernel'), get('/geometry/checks'), get('/fea3d/verify', 120000)]);
+  out.innerHTML = '';
+  const kd = kr.d || {};
+  out.append(h('div', { class: kr.ok && kd.available ? 'warnbox ok' : 'warnbox', id: 'ssKernel' }, h('b', null, 'OCCT: '), kr.ok ? (kd.available ? L('available. ', 'tersedia. ') : L('not available. ', 'tidak tersedia. ')) + (kd.detail || '') : solverErr(kr, 'GET /geometry/kernel')));
+  const cd = cr.d || {}, cl = Array.isArray(cd.checks) ? cd.checks : Object.entries(cd.checks || {}).map(([k, v]) => ({ id: k, what: typeof v === 'string' ? v : (v && (v.what || v.description)) || '' }));
+  out.append(h('details', { id: 'ssChecks', open: true }, h('summary', null, L(`Geometry checks · ${cl.length}`, `Cek geometri · ${cl.length}`)),
+    cr.ok ? h('ul', null, cl.map((x) => h('li', null, typeof x === 'string' ? x : h('span', null, h('b', null, x.id || x.name || ''), ' ', x.what || x.description || x.detail || '')))) : wBad(solverErr(cr, 'GET /geometry/checks')),
+    cd.note ? para(cd.note, 'm') : null));
+  out.append(h('b', null, L('CalculiX gate', 'Gate CalculiX')), feaVerifyBox(fr));
+  return dlg;
+}
+/* POST /model/build: the open part's feature tree (the same graph the SolidWorks macro uses) rebuilt by the solver's OCCT */
+async function serverRebuildTool() {
+  const p = state.part;
+  if (!p || !(p.features || []).length) return say(para(L('Open a part with a feature tree first.', 'Buka part yang punya pohon fitur dulu.'), 'm'));
+  if (p.gen) return say(h('div', { class: 'warnbox' }, L('This part was written by the AI as code, so it has no feature tree for the solver to rebuild.', 'Part ini ditulis AI sebagai kode, jadi tidak punya pohon fitur untuk dibangun ulang solver.')));
+  const g = swGraph(p), out = h('div', { class: 'tool-out', id: 'srOut' }, para(L('Rebuilding on the solver…', 'Membangun ulang di solver…'), 'm'));
+  toolDlg('srdlg', L('Rebuild on the Solver (OCCT)', 'Bangun Ulang di Solver (OCCT)'), h('p', { class: 'hint' }, L('The feature tree is sent to POST /model/build and rebuilt step by step with OpenCascade on the solver, then checked. Steps the solver does not translate are listed, not dropped silently.', 'Pohon fitur dikirim ke POST /model/build dan dibangun ulang langkah demi langkah dengan OpenCascade di solver, lalu dicek. Langkah yang tidak diterjemahkan solver ditampilkan, tidak dibuang diam-diam.')), out);
+  const res = await apiJSON('/model/build', { model: g.model }, 120000).catch((e) => ({ status: 0, d: { error: e.message } }));
+  const d = res.d || {}; out.innerHTML = '';
+  if (res.status === 503) return out.append(h('div', { class: 'warnbox', id: 'srNoKernel' }, L('The solver has no OCCT kernel right now: ', 'Solver tidak punya kernel OCCT sekarang: ') + (d.detail || d.error || '')));
+  if (!res.ok || !d.success) return out.append(wBad(solverErr(res, 'POST /model/build'), 'srErr'));
+  const fin = d.final || {}, sm = fin.summary || {}, checks = fin.checks || [];
+  const mine = partInfo && isFinite(+partInfo.vol) ? +partInfo.vol : null, theirs = isFinite(+sm.volume_mm3) ? +sm.volume_mm3 : null;
+  out.append(kvs([[L('Volume (solver OCCT)', 'Volume (OCCT solver)'), theirs != null ? `${f(theirs, 3)} mm³` : '—'],
+    [L('Volume (this browser)', 'Volume (browser ini)'), mine != null ? `${f(mine, 3)} mm³` : '—'],
+    [L('Difference', 'Selisih'), mine && theirs != null ? `${f((theirs - mine) / mine * 100, 3)} %` : '—'],
+    [L('Steps rebuilt / reused', 'Langkah dibangun / dipakai ulang'), `${(d.regenerated || []).length} / ${(d.reused || []).length}`]]),
+    checks.length ? h('div', { class: checks.every((c) => c.ok) ? 'warnbox ok' : 'warnbox', id: 'srChecks' }, checks.map((c) => `${wPass(c.ok)} ${c.id}${c.detail ? ' (' + c.detail + ')' : ''}`).join(' · ')) : null,
+    (g.local || []).length ? para(L('Not sent to the solver: ', 'Tidak dikirim ke solver: ') + g.local.map((x) => `${x.feature} · ${x.what}`).join('; '), 'm') : null,
+    sourceLine(L('Rebuilt by OpenCascade on the solver; the run record keeps the inputs and the kernel version.', 'Dibangun ulang OpenCascade di solver; catatan run menyimpan input dan versi kernel.')));
+}
+/* POST /assembly/manifest and /assembly/node: the open assembly as an instance tree, checked by the solver */
+function asmTree() {
+  const a = state.assy2; if (!a || !a.comps || !a.comps.length) return null;
+  const rows = bomRows(), keyOf = new Map(), geo = (c) => (c.src === 'part' && c.part ? JSON.stringify([c.part.features || [], c.part.gen && c.part.gen.code, c.part.params, c.part.config || '', c.mir || null]) : JSON.stringify([c.src, c.bolt || c.nut || c.washer || null, c.mir || null]));
+  const kids = a.comps.map((c) => {
+    const g = geo(c); if (!keyOf.has(g)) keyOf.set(g, `${String(c.name || c.src).replace(/[^\w.-]+/g, '_').slice(0, 40)}_${keyOf.size + 1}`);
+    const inf = (a.info || []).find((x) => x.cid === c.cid), rho = c.src === 'part' ? (pmatKey(c.part.material) ? pmatRho(c.part.material) : null) : PMAT.steel[1];
+    const massKg = inf && inf.ok && inf.vol > 0 && rho != null ? inf.vol / 1000 * rho / 1000 : 0;
+    return { id: c.cid, kind: 'instance', part: keyOf.get(g), mass_kg: +massKg.toFixed(9), transform: { translate: (c.t || [0, 0, 0]).map(Number), rotate: [0, 0, 1, +c.rz || 0] } };
+  });
+  return { tree: { model_id: 'studio-assembly', revision: 0, tree: { id: 'root', kind: 'assembly', children: kids } }, rows };
+}
+async function asmServerCheck(out) {
+  const t = asmTree(); out.innerHTML = '';
+  if (!t) return out.append(para(L('Insert components first.', 'Masukkan komponen dulu.'), 'm'));
+  out.append(para(L('Sending the instance tree to the solver…', 'Mengirim pohon instance ke solver…'), 'm'));
+  const res = await apiJSON('/assembly/manifest', { assembly: t.tree }, 30000).catch((e) => ({ status: 0, d: { error: e.message } }));
+  const d = res.d || {}; out.innerHTML = '';
+  if (!res.ok || !d.success) return out.append(wBad(solverErr(res, 'POST /assembly/manifest'), 'amErr'));
+  const browserTotal = t.rows.rows.reduce((s, r) => s + (r.mass != null ? r.mass : 0), 0) / 1000;
+  const serverTotal = (d.bom || []).reduce((s, r) => s + (+r.mass_total || 0), 0);
+  out.append(kvs([[L('Instances / unique parts', 'Instance / part unik'), `${d.instances} / ${d.unique_geometry}`],
+    [L('Mass (solver, from the tree)', 'Massa (solver, dari pohon)'), `${f(serverTotal, 4)} kg`], [L('Mass (BOM in this browser)', 'Massa (BOM di browser ini)'), `${f(browserTotal, 4)} kg`]]),
+    h('div', { class: (d.checks || []).every((c) => c.ok) ? 'warnbox ok' : 'warnbox', id: 'amChecks' }, (d.checks || []).map((c) => `${wPass(c.ok)} ${c.id} (${c.detail})`).join(' · ')),
+    h('table', { class: 'tool-tab', id: 'amBom' }, h('tr', null, h('th', null, L('Part', 'Part')), h('th', null, L('Count', 'Jumlah')), h('th', null, L('Mass total', 'Massa total'))),
+      ...(d.bom || []).map((r) => h('tr', null, h('td', null, r.part), h('td', null, String(r.count)), h('td', null, `${f(+r.mass_total, 4)} kg`)))),
+    h('div', { class: 'gen-var' }, h('button', { class: 'chip', id: 'amNodes', onclick: () => asmServerNodes(out) }, L('Read each part’s STEP on the solver', 'Baca STEP tiap part di solver'))));
+}
+async function asmServerNodes(out) {
+  const a = state.assy2, t = asmTree(); if (!t) return;
+  const box = h('div', { id: 'amNodeOut' }, para(L('Sending each unique part as STEP…', 'Mengirim tiap part unik sebagai STEP…'), 'm')); out.append(box);
+  const seen = new Set(), rows = [];
+  for (const k of t.tree.tree.children) {
+    if (seen.has(k.part) || seen.size >= 8) continue; seen.add(k.part);
+    const inf = (a.info || []).find((x) => x.cid === k.id);
+    if (!inf || !inf.ok || !inf.shape) { rows.push([k.part, L('not built in this browser', 'belum dibangun di browser ini'), '—']); continue; }
+    let b64; try { const buf = new Uint8Array(await inf.shape.blobSTEP().arrayBuffer()); let s = ''; for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000)); b64 = btoa(s); }
+    catch (e) { rows.push([k.part, L('STEP not written: ', 'STEP tidak ditulis: ') + String(e.message || e).slice(0, 80), '—']); continue; }
+    const res = await apiJSON('/assembly/node', { assembly: t.tree, node: k.id, parts: { [k.part]: { step_base64: b64, filename: k.part + '.step' } } }, 120000).catch((e) => ({ status: 0, d: { error: e.message } }));
+    const d = res.d || {};
+    if (res.status === 503) { rows.push([k.part, L('solver has no OCCT kernel', 'solver tidak punya kernel OCCT'), '—']); continue; }
+    if (!res.ok || !d.success) { rows.push([k.part, solverErr(res, 'POST /assembly/node'), '—']); continue; }
+    const sv = d.summary && +d.summary.volume_mm3, bv = +inf.vol;
+    rows.push([k.part, `${f(sv, 3)} mm³ (${L('browser', 'browser')} ${f(bv, 3)})`, isFinite(sv) && bv > 0 ? `${f((sv - bv) / bv * 100, 4)} %` : '—']);
+  }
+  box.replaceChildren(h('table', { class: 'tool-tab' }, h('tr', null, h('th', null, L('Part', 'Part')), h('th', null, L('Volume read by the solver', 'Volume dibaca solver')), h('th', null, L('Difference', 'Selisih'))),
+    ...rows.map((r) => h('tr', null, ...r.map((x) => h('td', null, x))))), sourceLine(L('Each part’s STEP from this browser’s kernel, read back by OpenCascade on the solver (POST /assembly/node): two kernels, one geometry.', 'STEP tiap part dari kernel browser ini, dibaca ulang OpenCascade di solver (POST /assembly/node): dua kernel, satu geometri.')));
+}
+/* /generate-assembly with solid: true: the gearbox as OCCT solids next to the mesh parts */
+async function requestSolidModel(btn, rec) {
+  const v = state.variants[state.sel]; if (!v) return;
+  const t0 = btn.textContent; btn.disabled = true; btn.textContent = L('Building the solid model…', 'Membangun model solid…');
+  try {
+    const res = await apiJSON('/generate-assembly', { design: v.design, kinematics: v.kinematics, shaft: v.shaft, housing_params: v.housing_params, materials: v.materials, solid: true, drawings: false }, 300000)
+      .catch((e) => ({ status: 0, d: { error: e.message } }));
+    const s = (res.d || {}).solid; openChatIfNarrow();
+    if (!res.ok || !s) return say(wBad(solverErr(res, 'POST /generate-assembly (solid)'), 'solidErr'));
+    if (!s.available) return say(h('div', { class: 'warnbox', id: 'solidOff' }, L('Solid model not available: ', 'Model solid tidak tersedia: ') + (s.reason || '')));
+    if (s.error) return say(wBad(L('Solid model failed: ', 'Model solid gagal: ') + s.error, 'solidErr'));
+    rec.solid = s; setTimeout(renderSim, 0);
+    say(h('div', { class: s.ok ? 'warnbox ok' : 'warnbox', id: 'solidDone' }, L(`Solid model: ${s.parts.length} OCCT solids, ${s.drawings.length} drawings from the solids, ${s.ap242.filter((x) => x.ok).length} AP242 files with GD&T. `, `Model solid: ${s.parts.length} solid OCCT, ${s.drawings.length} gambar dari solid, ${s.ap242.filter((x) => x.ok).length} file AP242 dengan GD&T. `)
+      + (s.checks ? (s.checks.interferences && s.checks.interferences.length ? L('Interference found. ', 'Ada tabrakan. ') : L('No interference. ', 'Tidak ada tabrakan. ')) + (s.checks.holes_ok ? '' : L('A tapped hole breaks out. ', 'Ada lubang tap yang tembus. ')) : '') + (s.notes || []).slice(-2).join(' ')));
+  } finally { btn.disabled = false; btn.textContent = t0; }
+}
+async function showSolidInViewer(rec) {
+  const s = rec && rec.solid; if (!s || !s.parts) return;
+  const bufs = await Promise.all(s.parts.map((p) => fetchSTL(p.download_url)));
+  viewer.setParts(s.parts.map((p, i) => ({ buf: bufs[i], kind: p.kind, name: p.name }))); rec.showingSolid = true;
+  say(para(L('Viewer shows the OCCT solids (no seals, O-rings or plugs: those are only in the mesh model). Open the variant again for the mesh model.', 'Viewer menampilkan solid OCCT (tanpa seal, O-ring, atau plug: itu hanya ada di model mesh). Buka varian lagi untuk model mesh.'), 'm'));
+}
+function solidRow(rec) {
+  const s = rec && rec.solid;
+  if (!s) return h('div', { class: 'snd-row' }, h('button', { class: 'chip', id: 'solidBtn', title: L('OCCT solids on the solver: STL, drawings, exact STEP and AP242', 'Solid OCCT di solver: STL, gambar, STEP eksak, dan AP242'), onclick: (e) => requestSolidModel(e.currentTarget, rec) }, L('🧊 Solid model (OCCT)', '🧊 Model solid (OCCT)')));
+  const dl = (u, name) => (e) => saveUrl(u, name, e.currentTarget);
+  return h('div', null,
+    h('div', { class: 'snd-row', id: 'solidRow' },
+      h('button', { class: 'chip', id: 'solidView', onclick: () => showSolidInViewer(rec) }, L('👁 Show solids', '👁 Tampilkan solid')),
+      s.combined ? h('button', { class: 'chip', onclick: dl(s.combined.download_url, fileBase() + '_solid.stl') }, L('⬇ STL (solid)', '⬇ STL (solid)')) : null,
+      s.step ? h('button', { class: 'chip', onclick: dl(s.step.download_url, fileBase() + '_exact.step') }, L('⬇ Exact STEP', '⬇ STEP eksak')) : null,
+      ...(s.ap242 || []).filter((x) => x.ok && x.download_url).map((x) => h('button', { class: 'chip', 'data-ap242': x.part, onclick: dl(x.download_url, fileBase() + '_' + x.filename) }, `⬇ AP242 ${x.part.replace('_', ' ')}`))),
+    (s.drawings || []).length ? h('div', { class: 'snd-row', id: 'solidDwgRow' }, s.drawings.map((d) => h('button', { class: 'chip dwg-open', onclick: () => openDrawing({ ...d, sheet: 'solid_' + d.sheet }) }, '📐 ' + d.title + (d.ok === false ? ' ⚠' : '')))) : null,
+    h('div', { class: 'hint2' }, L('Solid model: drawings, STEP and AP242 GD&T (datums, flatness, seat runout) come from the OCCT solids, not from the mesh.', 'Model solid: gambar, STEP, dan GD&T AP242 (datum, kerataan, runout dudukan) berasal dari solid OCCT, bukan dari mesh.')),
+    (s.ap242 || []).some((x) => !x.ok) ? h('div', { class: 'warnbox' }, L('AP242 not written for: ', 'AP242 tidak ditulis untuk: ') + s.ap242.filter((x) => !x.ok).map((x) => `${x.part} (${x.error})`).join('; ')) : null);
 }
 function importStepTool() {
   const out = h('div', { class: 'tool-out', id: 'impOut' });
@@ -20723,7 +21008,8 @@ async function asmBom() {
       para(L('Item, quantity, material and mass. Source: ', 'Item, jumlah, material, dan massa. Sumber: ') + d.source + '.', 'm'), table,
       d.hasConfig ? h('p', { class: 'hint' }, L('Configuration is the set of parameter values the part was built with; a part whose components mix configurations shows “—”.', 'Konfigurasi adalah set nilai parameter yang dipakai part; part yang komponennya mencampur konfigurasi menampilkan “—”.')) : null,
       h('p', { class: 'hint' }, L('Mass = kernel volume × the density of the material table; standard parts (bolts, nuts, washers) use the steel density of that table. A mass that was not measured shows —, never 0 g.', 'Massa = volume kernel × densitas tabel material; part standar (baut, mur, ring) memakai densitas baja dari tabel itu. Massa yang tidak terukur tampil —, tidak pernah 0 g.')),
-      h('div', { class: 'pact' }, h('button', { class: 'chip', onclick: csv }, L('Download CSV', 'Unduh CSV')), h('button', { class: 'chip', onclick: () => window.print() }, L('Print', 'Cetak')))));
+      h('div', { class: 'pact' }, h('button', { class: 'chip', onclick: csv }, L('Download CSV', 'Unduh CSV')), h('button', { class: 'chip', onclick: () => window.print() }, L('Print', 'Cetak')),
+        h('button', { class: 'chip', id: 'bomServer', onclick: () => asmServerCheck($('#bomServerOut')) }, L('Check on the solver', 'Cek di solver'))), h('div', { class: 'tool-out', id: 'bomServerOut' })));
   document.body.append(dlg);
 }
 async function asmExplode() {
@@ -20835,6 +21121,13 @@ function checkPanelAction() {
     if (a === 'impStep') return importStepTool();
     if (a === 'reform') return reformTool();
     if (a === 'ccxStudies') return ccxStudiesTool();
+    if (a === 'shaftDesign') return shaftDesignTool();
+    if (a === 'engBench') return engBenchTool();
+    if (a === 'targetCheck') return targetCheckTool();
+    if (a === 'holeSize') return holeSizeTool();
+    if (a === 'provenReports') return provenReportsTool();
+    if (a === 'serverRebuild') return serverRebuildTool();
+    if (a === 'serverStatus') return serverStatusTool();
     return ra6.apply(this, arguments); }; }
 
 /* ---- v0.43 sheet metal (P1e): bend allowance, setback and the flat pattern, with a DXF of the flat part.
@@ -22617,7 +22910,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
     start: () => assyStart(), insert: (p) => assyInsertPart(p), rebuild: (f2) => assyRebuild(f2), auto: () => assyAuto(), interference: (q) => assyInterference(q), tryInfo: () => state.assy2 && state.assy2.info,
     review: { rung: (pt) => reviewRung(pt), numbers: (pt) => reviewNumbers(pt), assumptions: (pt) => reviewAssumptions(pt), failure: (pt) => reviewFailure(pt), unresolved: (parts) => reviewUnresolved(parts), locked: (parts) => reviewApproveLocked(parts), reason: (parts) => reviewApproveReason(parts), post: (a2, b) => asmReviewPost(a2, b), restart: () => asmRestart(), editSizes: (a2, pt) => asmEditSizes(a2, pt), redesign: (a2, pt) => asmRedesign(a2, pt), dims: (pt) => asmRedesignDims(pt), syncSkipped: (a2, d) => asmSyncSkipped(a2, d), startDesign: () => assemblyStart(), poll: (a2) => asmPoll(a2) },
     state: () => state.assy2, select: (cid) => { assySel = cid; renderCad(); }, tool: (k) => { asmTool = k; renderCad(); },
-    run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), requestExactStep, requestStep, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
+    run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
 /* D4: expose the API only after kernel/sanity.mjs (and its hashed catalog) has loaded, so every spec and door sees
  * the same shared judge from the first call. */
