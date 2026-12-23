@@ -8195,6 +8195,8 @@ async function buildPart(pArg) {
     for (const ft of (p.features || [])) {
       if (ft.off || !['reface', 'rehole', 'refillet'].includes(ft.type)) continue;
       ft.err = null;
+      /* a removed fillet is already in the STEP: the solver edited the B-rep itself (POST /exchange/defeature) */
+      if (ft.type === 'refillet') { ft.note = (ft.p && ft.p.note) || ''; continue; }
       try { const got = reformApply(R, shape, ft.type, ft.p || {}); shape = got.shape; ft.note = got.note; ft.reform = got.info; }
       catch (e) { ft.err = String((e && e.message) || e); }
     }
@@ -10652,7 +10654,7 @@ function reformValid(R, sh) {
 function reformApply(R, shape, type, q) {
   const faces = reformFaces(R, shape), idx = Math.round(+q.face), F = faces.find((x) => x.i === idx);
   const v0 = R.measureVolume(shape), tolV = (exp) => Math.max(1e-3, Math.abs(exp) * 0.002);
-  if (type === 'refillet') throw new Error(L('Removing a fillet needs the kernel\u2019s defeaturing (BRepAlgoAPI_Defeaturing), which this kernel build does not include. Nothing was changed.', 'Menghapus fillet butuh defeaturing kernel (BRepAlgoAPI_Defeaturing), yang tidak ada di build kernel ini. Tidak ada yang diubah.'));
+  if (type === 'refillet') throw new Error(L('A fillet is removed by the solver (Direct Edit > Remove fillet), not by this kernel build. Nothing was changed.', 'Fillet dihapus oleh solver (Direct Edit > Hapus fillet), bukan oleh build kernel ini. Tidak ada yang diubah.'));
   if (!F) throw new Error(L(`There is no face ${idx} on this part (it has ${faces.length}).`, `Tidak ada muka ${idx} di part ini (ada ${faces.length}).`));
   if (type === 'reface') {
     if (F.kind !== 'plane') throw new Error(L(`Face ${idx} is ${F.kind}, not flat: only a flat face can be pushed or pulled.`, `Muka ${idx} adalah ${F.kind}, bukan datar: hanya muka datar yang bisa didorong atau ditarik.`));
@@ -20009,10 +20011,50 @@ async function reformTool() {
       out.append(h('div', { class: 'warnbox bad', id: 'reformRefused' }, ft.err)); }
     else out.append(h('div', { class: 'warnbox ok', id: 'reformDone' }, (ft && ft.note) || L('Done.', 'Selesai.')));
   };
+  /* Remove fillet (S8, 23 Dec 2026): this browser kernel has no defeaturing, the solver's OCCT has. The face goes as a
+     point on it (face numbers differ between OCCT builds); the solver checks one valid solid and answers the new STEP. */
+  const blends = faces.filter((x) => x.kind === 'boss' || ['torus', 'cone', 'sphere', 'bspline', 'bezier', 'revolution', 'extrusion', 'other'].includes(x.kind));
+  const fpick = h('select', { class: 'visin', id: 'reformFillet' }, blends.map((x) => h('option', { value: String(x.i) },
+    x.kind === 'boss' ? L(`face ${x.i} · round Ø${f(x.d, 3)} (fillet R${f(x.d / 2, 3)}?) at (${x.center.map((v) => f(v, 1)).join(', ')})`, `muka ${x.i} · bulat Ø${f(x.d, 3)} (fillet R${f(x.d / 2, 3)}?) di (${x.center.map((v) => f(v, 1)).join(', ')})`)
+      : L(`face ${x.i} · ${x.kind}`, `muka ${x.i} · ${x.kind}`))));
+  const fout = h('div', { class: 'tool-out', id: 'reformFilletOut' });
+  const fgo = async () => {
+    fout.innerHTML = '';
+    const idx = +fpick.value, face = shape.faces[idx];
+    const edits = (p.features || []).filter((x) => !x.off && (x.type === 'reface' || x.type === 'rehole'));
+    if (edits.length) return fout.append(h('div', { class: 'warnbox bad', id: 'reformFilletRefused' }, L('Remove fillets before moving faces or resizing holes: the solver edits the imported STEP itself, and the later edits name faces by number. Remove those edits first. Nothing was changed.', 'Hapus fillet sebelum menggeser muka atau mengubah lubang: solver mengedit STEP impor itu sendiri, dan edit sesudahnya menyebut muka dengan nomor. Hapus edit itu dulu. Tidak ada yang diubah.')));
+    if (!face) return;
+    const pt = face.pointOnSurface(0.5, 0.5), v0 = R.measureVolume(shape);
+    fout.append(para(L('Sending the STEP to the solver…', 'Mengirim STEP ke solver…'), 'm'));
+    let d = null, code = 0;
+    try { const r = await fetch(API + '/exchange/defeature', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ step_base64: p.step.b64, points: [[pt.x, pt.y, pt.z]] }) });
+      code = r.status; d = await r.json().catch(() => null); } catch (e) { d = null; }
+    fout.innerHTML = '';
+    if (!d || !d.success) {
+      const why = !d ? L('the solver could not be reached', 'solver tidak bisa dihubungi') : (d.refused ? d.error : (d.detail || d.error || ('HTTP ' + code)));
+      return fout.append(h('div', { class: 'warnbox bad', id: 'reformFilletRefused' }, L('Fillet not removed: ', 'Fillet tidak dihapus: ') + why + (/[Nn]othing was changed/.test(why) ? '' : L(' Nothing was changed.', ' Tidak ada yang diubah.'))));
+    }
+    const rep = d.report || {}, dv = (+rep.volume_after_mm3) - (+rep.volume_before_mm3);
+    const note = L(`Fillet face ${idx} removed by the solver (OCCT defeaturing): volume ${dv >= 0 ? '+' : ''}${f(dv, 3)} mm³, one valid solid.`, `Muka fillet ${idx} dihapus solver (defeaturing OCCT): volume ${dv >= 0 ? '+' : ''}${f(dv, 3)} mm³, satu solid valid.`);
+    p.features.push({ id: 'rf' + Date.now().toString(36), type: 'refillet', p: { face: idx, note }, prevB64: p.step.b64 });
+    p.step.b64 = d.step_base64; savePart(); await rebuildPart(false);
+    const v1 = (lastKernelBuild && lastKernelBuild.body) ? R.measureVolume(lastKernelBuild.body) : null;
+    fout.append(h('div', { class: 'warnbox ok', id: 'reformFilletDone' }, note + (v1 != null ? L(` Measured here: ${f(v0, 3)} → ${f(v1, 3)} mm³.`, ` Diukur di sini: ${f(v0, 3)} → ${f(v1, 3)} mm³.`) : '')));
+  };
+  const last = (p.features || []).slice(-1)[0];
+  const undo = last && last.type === 'refillet' && last.prevB64 ? h('button', { class: 'chip', id: 'reformFilletUndo', onclick: async () => {
+    p.step.b64 = last.prevB64; p.features = p.features.filter((x) => x !== last); savePart(); await rebuildPart(false);
+    fout.innerHTML = ''; fout.append(h('div', { class: 'warnbox ok' }, L('The fillet is back (the STEP before the removal).', 'Fillet kembali (STEP sebelum dihapus).'))); } }, L('Undo the last fillet removal', 'Batalkan hapus fillet terakhir')) : null;
   toolDlg('reformdlg', L('Direct Edit (imported STEP)', 'Direct Edit (STEP impor)'),
-    h('p', { class: 'hint' }, L('The face numbers are the kernel\'s own list for this STEP. Removing a fillet needs a kernel feature this build does not have, so it is not offered.', 'Nomor muka adalah daftar kernel untuk STEP ini. Menghapus fillet butuh fitur kernel yang tidak ada di build ini, jadi tidak ditawarkan.')),
+    h('p', { class: 'hint' }, L('The face numbers are the kernel\'s own list for this STEP.', 'Nomor muka adalah daftar kernel untuk STEP ini.')),
     h('label', { class: 'visov' }, L('Face', 'Muka'), pick), h('label', { class: 'visov' }, lab, val),
-    h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', id: 'reformGo', onclick: go }, L('Apply', 'Terapkan'))), out);
+    h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', id: 'reformGo', onclick: go }, L('Apply', 'Terapkan'))), out,
+    h('h4', null, L('Remove fillet (solver)', 'Hapus fillet (solver)')),
+    blends.length ? h('div', null,
+      h('p', { class: 'hint' }, L('This browser kernel cannot remove a fillet; the solver\'s OpenCascade does it and checks the result is one valid solid. Do it before moving faces or resizing holes.', 'Kernel browser ini tidak bisa menghapus fillet; OpenCascade di solver yang mengerjakannya dan mengecek hasilnya satu solid valid. Lakukan sebelum menggeser muka atau mengubah lubang.')),
+      h('label', { class: 'visov' }, L('Fillet face', 'Muka fillet'), fpick),
+      h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', id: 'reformFilletGo', onclick: fgo }, L('Remove fillet', 'Hapus fillet')), undo), fout)
+      : h('p', { class: 'hint', id: 'reformNoFillet' }, L('No round or blend faces on this part.', 'Tidak ada muka bulat atau blend di part ini.')), undo && !blends.length ? undo : null);
 }
 function importStepTool() {
   const out = h('div', { class: 'tool-out', id: 'impOut' });
