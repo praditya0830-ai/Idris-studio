@@ -4341,6 +4341,26 @@ async function requestStep(btn, rec) {
   } catch (e) { openChatIfNarrow(); say(h('div', { class: 'err' }, L('STEP export failed: ', 'Ekspor STEP gagal: ') + e.message)); }
   finally { btn.disabled = false; btn.textContent = t0; }
 }
+/* G4 (23 Dec 2026): the gearbox as OCCT feature solids on the solver (POST /exchange/gearbox-occt): exact flanks,
+   named tapped holes, interference / hole / section checks; refused or unavailable -> said, the faceted STEP stays. */
+async function requestExactStep(btn) {
+  const v = state.variants[state.sel]; const t0 = btn.textContent; btn.disabled = true; btn.textContent = L('Building exact STEP…', 'Membangun STEP eksak…');
+  try {
+    const res = await apiJSON('/exchange/gearbox-occt', { variant: { design: v.design, kinematics: v.kinematics, shaft: v.shaft, housing_params: v.housing_params, materials: v.materials } }, 300000)
+      .catch((e) => ({ status: 0, d: { error: e.message } }));
+    const d = res.d || {};
+    if (!res.ok || !d.success) { openChatIfNarrow(); return say(h('div', { class: 'warnbox bad', id: 'exactStepRefused' }, L('Exact STEP not made: ', 'STEP eksak tidak dibuat: ') + (d.detail || d.error || ('HTTP ' + res.status)) + L(' The faceted STEP is still available.', ' STEP faceted tetap tersedia.'))); }
+    const bin = atob(d.step_base64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    const blob = new Blob([u8], { type: 'application/step' }), a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = fileBase() + '_assembly_exact.step'; document.body.append(a); a.click(); a.remove();
+    const c = d.checks || {}, bad = [...(c.interferences || []).map((x) => `${x.a} ↔ ${x.b} (${f(x.volume_mm3, 3)} mm³)`), ...(c.holes || []).filter((x) => !x.ok).map((x) => `${x.thread} hole at (${x.at_xy.join(', ')}) breaks out`), ...(c.sections || []).filter((x) => !x.match).map((x) => `${x.bearing}: seat in section ≠ model`)];
+    openChatIfNarrow();
+    say(h('div', { class: bad.length ? 'warnbox' : 'warnbox ok', id: 'exactStepDone' },
+      L(`Exact STEP: ${d.parts.length} OCCT solids, volume ${f(d.step.volume_mm3, 1)} mm³, ${d.step.cylindrical_faces} cylindrical faces, read back and matched. `, `STEP eksak: ${d.parts.length} solid OCCT, volume ${f(d.step.volume_mm3, 1)} mm³, ${d.step.cylindrical_faces} muka silinder, dibaca ulang dan cocok. `)
+      + (bad.length ? L('Checks found: ', 'Cek menemukan: ') + bad.join('; ') : L('No interference, every tapped hole inside its pad, every bearing seat in the section equals the model.', 'Tidak ada tabrakan, setiap lubang tap di dalam pad-nya, setiap dudukan bearing di potongan sama dengan model.'))
+      + ' ' + (d.assumed || []).join('; ')));
+  } finally { btn.disabled = false; btn.textContent = t0; }
+}
 function shopCard(v, rec) {
   if (!rec || rec.mode !== 'assembly' || !rec.resp) return null;
   const a = rec.resp, rows = gbBomRows(a.bom), dw = Array.isArray(a.drawings) ? a.drawings.filter((d) => d && d.download_url) : [], csv = a.bom_csv && a.bom_csv.download_url;
@@ -4348,6 +4368,7 @@ function shopCard(v, rec) {
   const btns = h('div', { class: 'snd-row' },
     h('button', { class: 'chip', onclick: () => downloadSTL() }, '⬇ STL'),
     h('button', { class: 'chip', id: 'stepBtn', onclick: (e) => requestStep(e.currentTarget, rec) }, '⬇ STEP'),
+    h('button', { class: 'chip', id: 'exactStepBtn', title: L('OpenCascade solids on the solver, checked for interference', 'Solid OpenCascade di solver, dicek tabrakannya'), onclick: (e) => requestExactStep(e.currentTarget) }, L('⬇ Exact STEP (OCCT)', '⬇ STEP eksak (OCCT)')),
     csv ? h('button', { class: 'chip', id: 'bomCsvBtn', onclick: (e) => saveUrl(csv, fileBase() + '_bom.csv', e.currentTarget) }, '⬇ BOM CSV') : null);
   const dwRow = dw.length ? h('div', { class: 'snd-row' }, dw.map((d) => h('button', { class: 'chip dwg-open', onclick: () => openDrawing(d) }, '📐 ' + dwgName(d)))) : null;
   const made = rows.filter((r) => /made|make|manuf|fabric/i.test(r.src)), bought = rows.filter((r) => /buy|bought|purch|std|standard/i.test(r.src));
@@ -22580,7 +22601,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
     start: () => assyStart(), insert: (p) => assyInsertPart(p), rebuild: (f2) => assyRebuild(f2), auto: () => assyAuto(), interference: (q) => assyInterference(q), tryInfo: () => state.assy2 && state.assy2.info,
     review: { rung: (pt) => reviewRung(pt), numbers: (pt) => reviewNumbers(pt), assumptions: (pt) => reviewAssumptions(pt), failure: (pt) => reviewFailure(pt), unresolved: (parts) => reviewUnresolved(parts), locked: (parts) => reviewApproveLocked(parts), reason: (parts) => reviewApproveReason(parts), post: (a2, b) => asmReviewPost(a2, b), restart: () => asmRestart(), editSizes: (a2, pt) => asmEditSizes(a2, pt), redesign: (a2, pt) => asmRedesign(a2, pt), dims: (pt) => asmRedesignDims(pt), syncSkipped: (a2, d) => asmSyncSkipped(a2, d), startDesign: () => assemblyStart(), poll: (a2) => asmPoll(a2) },
     state: () => state.assy2, select: (cid) => { assySel = cid; renderCad(); }, tool: (k) => { asmTool = k; renderCad(); },
-    run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
+    run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), requestExactStep, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
 /* D4: expose the API only after kernel/sanity.mjs (and its hashed catalog) has loaded, so every spec and door sees
  * the same shared judge from the first call. */
