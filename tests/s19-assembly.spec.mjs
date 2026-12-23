@@ -149,6 +149,9 @@ await page.evaluate(() => { const I = window.__idris, a = I.asm.state(); const c
 await page.waitForFunction(() => { const a = window.__idris.asm.state(), i = a.info; return i && i[1] && i[1].ok && i[1].bounds[0][2] > 30; }, null, { timeout: 60000 });
 await page.evaluate(() => window.__idris.asm.select(window.__idris.asm.state().comps[1].cid));
 await clickTool('Mate');
+/* 23 Dec 2026: Mate opens a form (component to move, target, mate type); Run applies it */
+await page.waitForSelector('#asmTool[data-tool="mate"]', { timeout: 10000 });
+await page.evaluate(() => [...document.querySelectorAll('#asmTool button')].find((b) => /^(Run|Jalankan)$/.test(b.textContent.trim())).click());
 await page.waitForTimeout(2500);
 chat = await chatText();
 check('mate: Ø7.6 probe hits 0.00 mm³, Ø10.0 probe hits material, gap 0.000 mm', () => {
