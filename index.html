@@ -12000,6 +12000,7 @@ const RIBBON = [
   ['sim', 'Simulation · FEA', 'Simulasi · FEA', [
     ['Gearbox (solver)', [      T('Gear Rating ISO 6336', 'gear', 'on', 'Bending and contact safety of a gear pair from the solver: module, tooth counts, face width, torque and speed go to POST /solve/gear_pair_iso6336, and the result carries SF bending and SF contact with the solver’s benchmarks and limits.', 'Keamanan bending dan kontak sepasang gear dari solver: modul, jumlah gigi, lebar muka, torsi, dan putaran dikirim ke POST /solve/gear_pair_iso6336, dan hasilnya membawa SF bending dan SF kontak dengan benchmark serta batasan solver.', 'KISSsoft, Romax', 'gearCalc'),
       T('Static Stress (FEA)', 'fea', 'on', 'Static stress of the open part (Part Stress, solver), or the gearbox housing check. The solver used is named in the result.', 'Tegangan statik part yang terbuka (Part Stress, solver), atau cek housing gearbox. Solver yang dipakai ditulis di hasil.', 'Static, Linear Stress', 'stressAny'),
+      T('CalculiX Studies', 'fea', 'on', 'Thermal stress, joints and contact, plasticity, drop test, topology, natural frequencies and layered shells on the CalculiX worker. Not yet QA-tested: shown as such.', 'Tegangan termal, sambungan dan kontak, plastisitas, uji jatuh, topologi, frekuensi alami dan shell berlapis di worker CalculiX. Belum diuji QA: ditampilkan begitu.', 'Advanced Simulation, Nonlinear, Thermal Stress, Modal, Topology', 'ccxStudies'),
       T('Modal / Frequency', 'modal', 'on', 'Natural frequencies of the open part (solver), or the gearbox frequency check against the gear mesh.', 'Frekuensi alami part yang terbuka (solver), atau cek frekuensi gearbox terhadap mesh gear.', 'Frequency', 'modalAny'),
       T('Thermal', 'therm', 'on', 'Lumped 1D thermal of the open part (POST /solve/thermal_lumped): area and thickness from the kernel, h typed by you or picked from the solver’s table. The result says lumped / 1D, not 3D FEA.', 'Termal lumped 1D untuk part yang terbuka (POST /solve/thermal_lumped): luas dan tebal dari kernel, h kamu ketik atau pilih dari tabel solver. Hasilnya menyebut lumped / 1D, bukan FEA 3D.', 'Heat Transfer', 'thermalAny'),
       T('Thermal (3D)', 'therm', 'no', 'Steady 3D temperature field of the part on the FEA worker.', 'Medan suhu 3D tunak part di FEA worker.', 'Heat Transfer, Thermal Simulation'),
@@ -20056,6 +20057,80 @@ async function reformTool() {
       h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', id: 'reformFilletGo', onclick: fgo }, L('Remove fillet', 'Hapus fillet')), undo), fout)
       : h('p', { class: 'hint', id: 'reformNoFillet' }, L('No round or blend faces on this part.', 'Tidak ada muka bulat atau blend di part ini.')), undo && !blends.length ? undo : null);
 }
+/* ---- CalculiX Studies (23 Dec 2026, Tim solver; specs/perintah-muse-panel-fea-baru-23des.md): the seven analyses of
+   S1-S7 through POST /fea3d/<route> (Render forwards to the worker). Honest-UI: every study is marked "not yet QA-tested";
+   a not_checked answer shows its reason and no number as a result; Yield never shows a safety factor; a modal rigid-body
+   mode is not a natural frequency; a Carve result is offered only when the worker says so (and DFM still has to pass). */
+const CCX_STUDIES = [
+  { id: 'heatstress', en: 'Thermal stress (Heatstress)', idn: 'Tegangan termal (Heatstress)',
+    ex: { box_mm: [100, 10, 10], mesh: { size_mm: 5 }, material: 'steel', constraints: [{ face: { point: [0, 5, 5], normal: [-1, 0, 0] } }],
+      temperature: { reference_C: 20, uniform_C: 120 } } },
+  { id: 'joint', en: 'Joint / contact (Joint)', idn: 'Sambungan / kontak (Joint)',
+    ex: { bodies: [{ box_mm: [50, 10, 10], origin_mm: [0, 0, 0], size_mm: 5, material: 'steel' }, { box_mm: [50, 10, 10], origin_mm: [50, 0, 0], size_mm: 5, material: 'steel' }],
+      joins: [{ bodies: [0, 1], type: 'tie' }], constraints: [{ body: 0, face: { point: [0, 5, 5], normal: [-1, 0, 0] }, dofs: [1, 2, 3] }],
+      loads: [{ body: 1, face: { point: [100, 5, 5], normal: [1, 0, 0] }, force_n: [0, -1000, 0] }] } },
+  { id: 'yield', en: 'Plasticity / large deflection (Yield)', idn: 'Plastisitas / defleksi besar (Yield)',
+    ex: { box_mm: [100, 5, 5], mesh: { size_mm: 2.5 }, material: { E_mpa: 210000, nu: 0.3, yield_mpa: 250, tangent_mpa: 2100, tangent_source: '' },
+      constraints: [{ face: { point: [0, 2.5, 2.5], normal: [-1, 0, 0] } }], loads: [{ face: { point: [100, 2.5, 2.5], normal: [1, 0, 0] }, force_n: [0, 0, -100] }], options: { nlgeom: true } } },
+  { id: 'impact', en: 'Drop test (Impact)', idn: 'Uji jatuh (Impact)',
+    ex: { box_mm: [40, 40, 10], mesh: { size_mm: 4 }, drop: { height_mm: 1000 }, material: { E_mpa: 70000, nu: 0.33, yield_mpa: 240, density_kg_m3: 2700 } } },
+  { id: 'carve', en: 'Topology (Carve)', idn: 'Topologi (Carve)',
+    ex: { domain: { width_mm: 120, height_mm: 40, thickness_mm: 5, nelx: 60 }, supports: [{ edge: 'left', dofs: [1, 2] }],
+      loads: [{ point_mm: [120, 20], force_n: [0, -2000] }], material: 'steel', volume_fraction: 0.4 } },
+  { id: 'modal', en: 'Natural frequencies (CalculiX modal)', idn: 'Frekuensi alami (modal CalculiX)',
+    ex: { box_mm: [200, 10, 10], mesh: { size_mm: 4 }, material: { E_mpa: 210000, nu: 0.3, density_kg_m3: 7850 }, constraints: [{ face: { point: [0, 5, 5], normal: [-1, 0, 0] } }], n_modes: 6 } },
+  { id: 'layup', en: 'Layered shell (Layup)', idn: 'Shell berlapis (Layup)',
+    ex: { plies: [{ angle_deg: 0, thickness_mm: 0.125 }, { angle_deg: 90, thickness_mm: 0.125 }], material: { E1: 181000, E2: 10300, G12: 7170, nu12: 0.28 }, Nx: 10 } },
+];
+function ccxSummary(id, d) {
+  const rows = [];
+  const add = (k, v) => { if (v !== undefined && v !== null && v !== '') rows.push([k, v]); };
+  if (id === 'heatstress') { add(L('Max von Mises', 'von Mises maks'), d.max_von_mises_mpa != null ? f(d.max_von_mises_mpa, 2) + ' MPa' : null); add(L('Max displacement', 'Perpindahan maks'), d.max_disp_mm != null ? f(d.max_disp_mm, 4) + ' mm' : null);
+    if (d.temperature) add(L('Temperature', 'Suhu'), `${f(d.temperature.min_c, 1)}–${f(d.temperature.max_c, 1)} °C (α ${d.temperature.alpha_per_k}, ${d.temperature.alpha_source})`);
+    if (d.fit_at_temperature) add(L('Fit at temperature', 'Suaian pada suhu operasi'), `${f(d.fit_at_temperature.interference_at_operating_um, 1)} µm${d.fit_at_temperature.loose ? L(' (loose)', ' (longgar)') : ''}`); }
+  if (id === 'joint') { (d.bodies || []).forEach((b) => add(L(`Body ${b.body}`, `Body ${b.body}`), `${f(b.max_von_mises_mpa, 2)} MPa · ${f(b.max_disp_mm, 4)} mm`)); add(L('Max contact pressure', 'Tekanan kontak maks'), d.max_contact_pressure_mpa != null ? f(d.max_contact_pressure_mpa, 2) + ' MPa' : null); }
+  if (id === 'yield') { add(L('Max displacement', 'Perpindahan maks'), d.max_disp_mm != null ? f(d.max_disp_mm, 4) + ' mm' : null); add(L('Max equivalent plastic strain', 'Regangan plastis ekuivalen maks'), d.max_equivalent_plastic_strain != null ? f(d.max_equivalent_plastic_strain, 5) : null);
+    add(L('Yielded', 'Luluh'), d.yielded ? L('yes', 'ya') : L('no', 'tidak')); add(L('Load steps', 'Langkah beban'), (d.load_displacement || []).length || null);
+    add(L('Safety factor', 'Faktor keamanan'), L('not given after yield (judge by plastic strain and the collapse margin)', 'tidak diberikan setelah luluh (nilai dari regangan plastis dan batas runtuh)')); }
+  if (id === 'impact') { add(L('Impact speed', 'Kecepatan tumbukan'), d.impact_speed_m_s != null ? f(d.impact_speed_m_s, 3) + ' m/s' : null); add(L('Peak von Mises', 'von Mises puncak'), d.max_von_mises_mpa != null ? f(d.max_von_mises_mpa, 1) + ' MPa' : null);
+    if (d.energy) add(L('Energy balance', 'Neraca energi'), `${f(d.energy.error_pct, 2)} % (${L('limit', 'batas')} ${d.energy.limit_pct} %)`); }
+  if (id === 'carve') { add(L('Mass kept', 'Massa tersisa'), d.mass_ratio != null ? f(100 * d.mass_ratio, 1) + ' %' : null); if (d.rebuilt) add(L('Rebuilt part, safety factor', 'Part rebuild, faktor keamanan'), `${d.rebuilt.safety_factor ?? '—'} (${L('required', 'syarat')} ${d.rebuilt.required})`);
+    add(L('Offered', 'Ditawarkan'), d.offered ? L('yes, after the DFM check on the API side', 'ya, setelah cek DFM di sisi API') : L('no', 'tidak')); }
+  if (id === 'modal') { const el = (d.modes || []).filter((m) => !m.rigid_body);
+    el.forEach((m) => add(L(`Mode ${m.mode}`, `Mode ${m.mode}`), `${f(m.frequency_hz, 2)} Hz` + (m.effective_mass_fraction_xyz ? ` · ${L('mass', 'massa')} x/y/z ${m.effective_mass_fraction_xyz.map((v) => v == null ? '—' : f(v, 3)).join(' / ')}` : '')));
+    if (d.rigid_body_modes) add(L('Rigid-body modes', 'Mode benda kaku'), L(`${d.rigid_body_modes} (the part is not fully held; not natural frequencies)`, `${d.rigid_body_modes} (part tidak tertahan penuh; bukan frekuensi alami)`)); }
+  if (id === 'layup' && d.calculix && d.clt) { add('ε_x', `${d.calculix.eps_x.toExponential(4)} (CLT ${d.clt.eps_x.toExponential(4)})`); add('ε_y', `${d.calculix.eps_y.toExponential(4)} (CLT ${d.clt.eps_y.toExponential(4)})`); add('κ_x', `${d.calculix.kappa_x.toExponential(4)} 1/mm (CLT ${d.clt.kappa_x.toExponential(4)})`); }
+  return rows;
+}
+function ccxResultBox(id, code, d) {
+  const qa = h('div', { class: 'scr-note', 'data-ccx': 'qa' }, L('Not yet QA-tested: use with care, the CalculiX benchmarks of this study passed on the worker.', 'Belum diuji QA: pakai dengan hati-hati, benchmark CalculiX untuk studi ini lulus di worker.'));
+  if (!d) return h('div', { class: 'warnbox bad', 'data-ccx': 'error' }, L('No answer from the solver.', 'Tidak ada jawaban dari solver.'));
+  if (d.deployed === false || d.state === 'waking') return h('div', { class: 'warnbox', 'data-ccx': 'off' }, (d.state === 'waking' ? L('The CalculiX worker is waking up: try again in a minute. ', 'Worker CalculiX sedang bangun: coba lagi semenit lagi. ') : L('The CalculiX worker is not available: ', 'Worker CalculiX tidak tersedia: ')) + (d.reason || ''));
+  if (d.verdict === 'not_checked' || d.ok === false) return h('div', null, qa, h('div', { class: 'warnbox', 'data-ccx': 'not_checked' }, h('b', null, L('Not checked: ', 'Tidak dicek: ')), d.reason || d.error || ('HTTP ' + code)));
+  const rows = ccxSummary(id, d);
+  return h('div', { 'data-ccx': 'done' }, qa, rows.length ? kvs(rows) : para(L('The worker answered with no number this panel knows.', 'Worker menjawab tanpa angka yang dikenal panel ini.'), 'm'),
+    (d.not_checked && d.not_checked.length) ? para(L('Not checked: ', 'Tidak dicek: ') + d.not_checked.join('; '), 'm') : null,
+    (d.warnings && d.warnings.length) ? h('div', { class: 'warnbox' }, d.warnings.join(' ')) : null);
+}
+function ccxStudiesTool() {
+  const sel = h('select', { class: 'visin', id: 'ccxStudy' }, CCX_STUDIES.map((x) => h('option', { value: x.id }, L(x.en, x.idn))));
+  const ta = h('textarea', { class: 'visin', id: 'ccxInput', rows: 14, spellcheck: 'false', style: 'width:100%;font-family:monospace;font-size:12px' });
+  const out = h('div', { class: 'tool-out', id: 'ccxOut' });
+  const fill = () => { const s0 = CCX_STUDIES.find((x) => x.id === sel.value); ta.value = JSON.stringify(s0.ex, null, 1); out.innerHTML = ''; };
+  sel.onchange = fill; fill();
+  const go = async () => {
+    out.innerHTML = ''; let body;
+    try { body = JSON.parse(ta.value); } catch (e) { return out.append(h('div', { class: 'warnbox bad', 'data-ccx': 'error' }, L('The input is not valid JSON: ', 'Input bukan JSON yang valid: ') + e.message)); }
+    out.append(para(L('Sending to the CalculiX worker…', 'Mengirim ke worker CalculiX…'), 'm'));
+    let code = 0, d = null;
+    try { const r = await fetch(API + '/fea3d/' + sel.value, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); code = r.status; d = await r.json().catch(() => null); } catch (e) { d = null; }
+    out.innerHTML = ''; out.append(ccxResultBox(sel.value, code, d));
+  };
+  return toolDlg('ccxdlg', L('CalculiX Studies (not yet QA-tested)', 'Studi CalculiX (belum diuji QA)'),
+    h('p', { class: 'hint' }, L('Each study runs on the CalculiX worker after its benchmark gate passed there; if the gate has not passed, the worker answers not checked. Edit the input (JSON, mm, N, MPa) and run.', 'Setiap studi jalan di worker CalculiX setelah gate benchmark-nya lulus di sana; kalau belum lulus, worker menjawab tidak dicek. Ubah input (JSON, mm, N, MPa) lalu jalankan.')),
+    h('label', { class: 'visov' }, L('Study', 'Studi'), sel), ta,
+    h('div', { class: 'gen-var' }, h('button', { class: 'chip primary', id: 'ccxGo', onclick: go }, L('Run', 'Jalankan'))), out);
+}
 function importStepTool() {
   const out = h('div', { class: 'tool-out', id: 'impOut' });
   const inp = h('input', { type: 'file', accept: '.step,.stp,.STEP,.STP,application/step', 'aria-label': L('STEP file', 'File STEP') });
@@ -20722,6 +20797,7 @@ function checkPanelAction() {
     if (a === 'expPdf') { if (state.part) return partDrawing(state.part); const g = gbRunner('gbShop'); return g ? g() : say(para(L('Build a part or open a gearbox design first: PDF and DXF come from its drawing.', 'Bangun part atau buka desain gearbox dulu: PDF dan DXF berasal dari gambarnya.'), 'm')); }
     if (a === 'impStep') return importStepTool();
     if (a === 'reform') return reformTool();
+    if (a === 'ccxStudies') return ccxStudiesTool();
     return ra6.apply(this, arguments); }; }
 
 /* ---- v0.43 sheet metal (P1e): bend allowance, setback and the flat pattern, with a DXF of the flat part.
@@ -22504,7 +22580,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
     start: () => assyStart(), insert: (p) => assyInsertPart(p), rebuild: (f2) => assyRebuild(f2), auto: () => assyAuto(), interference: (q) => assyInterference(q), tryInfo: () => state.assy2 && state.assy2.info,
     review: { rung: (pt) => reviewRung(pt), numbers: (pt) => reviewNumbers(pt), assumptions: (pt) => reviewAssumptions(pt), failure: (pt) => reviewFailure(pt), unresolved: (parts) => reviewUnresolved(parts), locked: (parts) => reviewApproveLocked(parts), reason: (parts) => reviewApproveReason(parts), post: (a2, b) => asmReviewPost(a2, b), restart: () => asmRestart(), editSizes: (a2, pt) => asmEditSizes(a2, pt), redesign: (a2, pt) => asmRedesign(a2, pt), dims: (pt) => asmRedesignDims(pt), syncSkipped: (a2, d) => asmSyncSkipped(a2, d), startDesign: () => assemblyStart(), poll: (a2) => asmPoll(a2) },
     state: () => state.assy2, select: (cid) => { assySel = cid; renderCad(); }, tool: (k) => { asmTool = k; renderCad(); },
-    run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
+    run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
 /* D4: expose the API only after kernel/sanity.mjs (and its hashed catalog) has loaded, so every spec and door sees
  * the same shared judge from the first call. */
