@@ -79,6 +79,7 @@ jobs:
           if [ -f tests/ccx-studies-23des.spec.mjs ]; then files+=(tests/ccx-studies-23des.spec.mjs); fi
           if [ -f tests/exact-step-23des.spec.mjs ]; then files+=(tests/exact-step-23des.spec.mjs); fi
           if [ -f tests/wire-solver-23des.spec.mjs ]; then files+=(tests/wire-solver-23des.spec.mjs); fi
+          if [ -f tests/auto-fix-23des.spec.mjs ]; then files+=(tests/auto-fix-23des.spec.mjs); fi
           if [ -f tests/sanity-copy.mjs ]; then files+=(tests/sanity-copy.mjs); fi
           if [ ${#files[@]} -eq 0 ]; then echo "no honest-UI specs in this branch"; exit 0; fi
           for f in "${files[@]}"; do

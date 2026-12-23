@@ -3329,6 +3329,7 @@ async function selectVariant(i) {
       chips([{ label: L('Re-run measuring to the shaft tips', 'Jalankan ulang, ukur sampai ujung poros'), fn: () => applyPatch({ envelope_basis: 'overall' }) }])));
     const notesBox = engineNotes(rec.warnings, howMade(v, rec), Array.isArray(v.warnings) ? v.warnings : [], v.name);
     if (notesBox) box.append(notesBox);
+    const afx = autoFixBox(v); if (afx) box.append(afx);
     const thin = [];
     if (thin.length) box.append(para(L('Shaft check: ', 'Cek poros: ') + thin.map(({ x, model, need, gov }) => L(`${x.name} is Ø${f(model, 1)} in the model but needs Ø${f(need, 1)}${gov ? ' (set by ' + (GOV_TXT[gov] || gov) + ')' : ''}`,
       `${x.name} Ø${f(model, 1)} di model tapi butuh Ø${f(need, 1)}${gov ? ' (ditentukan oleh ' + (GOV_TXT[gov] || gov) + ')' : ''}`)).join('; ') +
@@ -20456,6 +20457,21 @@ function solidRow(rec) {
     h('div', { class: 'hint2' }, L('Solid model: drawings, STEP and AP242 GD&T (datums, flatness, seat runout) come from the OCCT solids, not from the mesh.', 'Model solid: gambar, STEP, dan GD&T AP242 (datum, kerataan, runout dudukan) berasal dari solid OCCT, bukan dari mesh.')),
     (s.ap242 || []).some((x) => !x.ok) ? h('div', { class: 'warnbox' }, L('AP242 not written for: ', 'AP242 tidak ditulis untuk: ') + s.ap242.filter((x) => !x.ok).map((x) => `${x.part} (${x.error})`).join('; ')) : null);
 }
+/* Assembly checks on a variant (solver #239/#240/#245): parts the solver replaced on its own because a sourced part on
+ * file passes, and what still fails or is not checked. The solver's words and numbers, nothing added. */
+function autoFixBox(v) {
+  const fx = Array.isArray(v && v.auto_fixes) ? v.auto_fixes : [], ac = v && v.assembly_checks;
+  const rows = ac && Array.isArray(ac.checks) ? ac.checks : [];
+  const bad = rows.filter((r) => r.status === 'fail'), nc = rows.filter((r) => r.status === 'not_checked');
+  if (!fx.length && !rows.length) return null;
+  return h('div', { class: bad.length ? 'warnbox bad' : 'warnbox', id: 'autoFixBox' },
+    h('b', null, L('Assembly checks', 'Cek rakitan') + ` · ${rows.length - bad.length - nc.length} ${L('pass', 'lolos')}, ${bad.length} ${L('fail', 'gagal')}, ${nc.length} ${L('not checked', 'belum dicek')}`),
+    fx.length ? h('div', { 'data-autofix': fx.length }, h('div', null, L('Replaced automatically (a sourced part on file passes):', 'Diganti otomatis (ada part bersumber yang lolos):')),
+      h('ul', null, fx.map((x) => h('li', null, `${x.what} · ${x.shaft}: ${x.from} → `, h('b', null, x.to), ` (${x.why}; ${x.to} ${L('up to', 'sampai')} ${x.limit_after} m/s) · ${x.source}`, x.note ? h('div', { class: 'sub' }, x.note) : null)))) : null,
+    bad.length ? h('div', { 'data-autofail': bad.length }, h('div', null, L('Still failing (no part on file fixes it; the engineer decides):', 'Masih gagal (tidak ada part di katalog yang memperbaiki; engineer yang memutuskan):')),
+      h('ul', null, bad.map((r) => h('li', null, r.message + (r.fix ? ' → ' + Object.values(r.fix).flat().join(', ') : ''))))) : null,
+    nc.length ? h('details', null, h('summary', null, L('Not checked, with the reason', 'Belum dicek, beserta alasannya')), h('ul', null, nc.map((r) => h('li', null, `${r.name}: ${r.message}`)))) : null);
+}
 function importStepTool() {
   const out = h('div', { class: 'tool-out', id: 'impOut' });
   const inp = h('input', { type: 'file', accept: '.step,.stp,.STEP,.STP,application/step', 'aria-label': L('STEP file', 'File STEP') });
@@ -22913,7 +22929,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
     start: () => assyStart(), insert: (p) => assyInsertPart(p), rebuild: (f2) => assyRebuild(f2), auto: () => assyAuto(), interference: (q) => assyInterference(q), tryInfo: () => state.assy2 && state.assy2.info,
     review: { rung: (pt) => reviewRung(pt), numbers: (pt) => reviewNumbers(pt), assumptions: (pt) => reviewAssumptions(pt), failure: (pt) => reviewFailure(pt), unresolved: (parts) => reviewUnresolved(parts), locked: (parts) => reviewApproveLocked(parts), reason: (parts) => reviewApproveReason(parts), post: (a2, b) => asmReviewPost(a2, b), restart: () => asmRestart(), editSizes: (a2, pt) => asmEditSizes(a2, pt), redesign: (a2, pt) => asmRedesign(a2, pt), dims: (pt) => asmRedesignDims(pt), syncSkipped: (a2, d) => asmSyncSkipped(a2, d), startDesign: () => assemblyStart(), poll: (a2) => asmPoll(a2) },
     state: () => state.assy2, select: (cid) => { assySel = cid; renderCad(); }, tool: (k) => { asmTool = k; renderCad(); },
-    run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
+    run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), autoFixBox, requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
 /* D4: expose the API only after kernel/sanity.mjs (and its hashed catalog) has loaded, so every spec and door sees
  * the same shared judge from the first call. */
