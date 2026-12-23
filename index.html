@@ -9639,6 +9639,9 @@ function pform(type, p, onOk, okLabel, onCancel) {
           else if (EXECUTOR_MODE) orig[x.k] = { kind: 'assumed', why: why || L('value entered by the executor without a stated origin; the executor is not the engineer', 'nilai dimasukkan eksekutor tanpa asal yang dinyatakan; eksekutor bukan engineer') };
           else orig[x.k] = { kind: 'given', why: null };
           ghost(); } }), x.unit ? h('em', null, x.unit) : null));
+      /* text fields (Sketch Text 's'): restored, the branch was lost in a merge and the Text form threw on x.opts */
+      else if (x.t === 'txt') lab.append(h('span', { class: 'pnum' }, h('input', { type: 'text', value: p[x.k] ?? x.def ?? '', 'data-k': x.k, 'data-idris-field': x.k, spellcheck: 'false',
+        oninput: (e) => { p[x.k] = e.target.value; const orig = (p.__origins = p.__origins || {}); orig[x.k] = { kind: 'given', why: null }; ghost(); } })));
       else lab.append(h('select', { 'data-k': x.k, 'data-idris-field': x.k, onchange: (e) => { p[x.k] = e.target.value;
         const stated = e.target.getAttribute('data-idris-origin'), why = e.target.getAttribute('data-idris-origin-why');
         const orig = (p.__origins = p.__origins || {});
