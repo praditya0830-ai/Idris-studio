@@ -4330,6 +4330,9 @@ function gbBomRows(bom) {
 const DWG_NAME = { housing: ['Housing body', 'Body housing'], covers: ['Covers', 'Tutup'], cover: ['Covers', 'Tutup'], shafts: ['Shafts', 'Poros'], shaft: ['Shafts', 'Poros'] };
 const dwgName = (d) => { const s = String(d.sheet || d.name || '').toLowerCase(); return DWG_NAME[s] ? L(...DWG_NAME[s]) : (d.title || d.sheet || L('Drawing', 'Gambar')); };
 async function requestStep(btn, rec) {
+  /* G4/G5 (23 Dec 2026): STEP is exact by default. The solver builds the gearbox as OCCT solids and checks it; only
+     when that is refused or the server has no kernel does the old faceted STEP come, labelled as faceted. */
+  if (!rec.triedExact) { rec.triedExact = true; const got = await requestExactStep(btn, true); if (got) return; }
   if (rec.step && rec.step.download_url) return saveUrl(rec.step.download_url, fileBase() + '_assembly.step', btn);
   const v = state.variants[state.sel]; const t0 = btn.textContent; btn.disabled = true; btn.textContent = L('Preparing STEP…', 'Menyiapkan STEP…');
   try {
@@ -4343,13 +4346,17 @@ async function requestStep(btn, rec) {
 }
 /* G4 (23 Dec 2026): the gearbox as OCCT feature solids on the solver (POST /exchange/gearbox-occt): exact flanks,
    named tapped holes, interference / hole / section checks; refused or unavailable -> said, the faceted STEP stays. */
-async function requestExactStep(btn) {
+function openSvgDrawing(svg, title) {
+  const box = h('div', { class: 'dwg-svg', id: 'occtDrawing', style: 'background:#fff;overflow:auto;max-height:70vh' }); box.innerHTML = svg;
+  toolDlg('occtdwg', title, box, h('div', { class: 'gen-var' }, h('button', { class: 'chip', onclick: () => dlText(svg, fileBase() + '_housing_occt.svg', 'image/svg+xml') }, L('⬇ SVG', '⬇ SVG'))));
+}
+async function requestExactStep(btn, quiet) {
   const v = state.variants[state.sel]; const t0 = btn.textContent; btn.disabled = true; btn.textContent = L('Building exact STEP…', 'Membangun STEP eksak…');
   try {
     const res = await apiJSON('/exchange/gearbox-occt', { variant: { design: v.design, kinematics: v.kinematics, shaft: v.shaft, housing_params: v.housing_params, materials: v.materials } }, 300000)
       .catch((e) => ({ status: 0, d: { error: e.message } }));
     const d = res.d || {};
-    if (!res.ok || !d.success) { openChatIfNarrow(); return say(h('div', { class: 'warnbox bad', id: 'exactStepRefused' }, L('Exact STEP not made: ', 'STEP eksak tidak dibuat: ') + (d.detail || d.error || ('HTTP ' + res.status)) + L(' The faceted STEP is still available.', ' STEP faceted tetap tersedia.'))); }
+    if (!res.ok || !d.success) { openChatIfNarrow(); say(h('div', { class: 'warnbox bad', id: 'exactStepRefused' }, L('Exact STEP not made: ', 'STEP eksak tidak dibuat: ') + (d.detail || d.error || ('HTTP ' + res.status)) + (quiet ? L(' Falling back to the faceted STEP.', ' Pakai STEP faceted.') : L(' The faceted STEP is still available.', ' STEP faceted tetap tersedia.')))); return false; }
     const bin = atob(d.step_base64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
     const blob = new Blob([u8], { type: 'application/step' }), a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = fileBase() + '_assembly_exact.step'; document.body.append(a); a.click(); a.remove();
@@ -4359,6 +4366,15 @@ async function requestExactStep(btn) {
       L(`Exact STEP: ${d.parts.length} OCCT solids, volume ${f(d.step.volume_mm3, 1)} mm³, ${d.step.cylindrical_faces} cylindrical faces, read back and matched. `, `STEP eksak: ${d.parts.length} solid OCCT, volume ${f(d.step.volume_mm3, 1)} mm³, ${d.step.cylindrical_faces} muka silinder, dibaca ulang dan cocok. `)
       + (bad.length ? L('Checks found: ', 'Cek menemukan: ') + bad.join('; ') : L('No interference, every tapped hole inside its pad, every bearing seat in the section equals the model.', 'Tidak ada tabrakan, setiap lubang tap di dalam pad-nya, setiap dudukan bearing di potongan sama dengan model.'))
       + ' ' + (d.assumed || []).join('; ')));
+    const dfm = (c.dfm && c.dfm.Housing) || null;
+    if (dfm && dfm.findings) {
+      const bad2 = dfm.findings.filter((x) => x.status === 'fail' || x.status === 'warn');
+      say(h('div', { class: bad2.length ? 'warnbox' : 'warnbox ok', id: 'occtDfm' }, L('DFM on the solid housing (same rules as the DFM panel): ', 'DFM pada solid housing (aturan sama dengan panel DFM): ')
+        + (bad2.length ? bad2.map((x) => `${x.check}: ${x.message}`).join(' · ') : L('no rule failed or warned.', 'tidak ada aturan yang gagal atau memberi peringatan.'))));
+    }
+    if (d.drawing && d.drawing.svg) say(h('div', { class: 'gen-var' }, h('button', { class: 'chip', id: 'occtDwgBtn', onclick: () => openSvgDrawing(d.drawing.svg, L('Housing drawing from the solid (OCCT)', 'Gambar housing dari solid (OCCT)')) },
+      L('📐 Housing drawing from the solid', '📐 Gambar housing dari solid'))));
+    return true;
   } finally { btn.disabled = false; btn.textContent = t0; }
 }
 function shopCard(v, rec) {
@@ -22601,7 +22617,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
     start: () => assyStart(), insert: (p) => assyInsertPart(p), rebuild: (f2) => assyRebuild(f2), auto: () => assyAuto(), interference: (q) => assyInterference(q), tryInfo: () => state.assy2 && state.assy2.info,
     review: { rung: (pt) => reviewRung(pt), numbers: (pt) => reviewNumbers(pt), assumptions: (pt) => reviewAssumptions(pt), failure: (pt) => reviewFailure(pt), unresolved: (parts) => reviewUnresolved(parts), locked: (parts) => reviewApproveLocked(parts), reason: (parts) => reviewApproveReason(parts), post: (a2, b) => asmReviewPost(a2, b), restart: () => asmRestart(), editSizes: (a2, pt) => asmEditSizes(a2, pt), redesign: (a2, pt) => asmRedesign(a2, pt), dims: (pt) => asmRedesignDims(pt), syncSkipped: (a2, d) => asmSyncSkipped(a2, d), startDesign: () => assemblyStart(), poll: (a2) => asmPoll(a2) },
     state: () => state.assy2, select: (cid) => { assySel = cid; renderCad(); }, tool: (k) => { asmTool = k; renderCad(); },
-    run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), requestExactStep, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
+    run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), requestExactStep, requestStep, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
 /* D4: expose the API only after kernel/sanity.mjs (and its hashed catalog) has loaded, so every spec and door sees
  * the same shared judge from the first call. */
