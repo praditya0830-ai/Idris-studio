@@ -33,7 +33,8 @@ await page.waitForTimeout(500);
 const g = await page.evaluate(() => ({ info: window.__idris.partInfo(), ft: window.__idris.state.part.features[0], checks: document.querySelector('#cchecks') ? document.querySelector('#cchecks').innerText : '', props: document.querySelector('#cadProps') ? document.querySelector('#cadProps').innerText : '', left: document.querySelector('#cadLeft') ? document.querySelector('#cadLeft').innerText : '' }));
 check('m2 z20 pitch Ø 40 and tip Ø 44 recorded', () => ok(g.ft.gear && g.ft.gear.pitch_diameter_mm === 40 && g.ft.gear.tip_diameter_mm === 44, JSON.stringify(g.ft && g.ft.gear)));
 check('kernel measured tip Ø 44 and face 10', () => ok(Math.abs(g.info.size[0] - 44) < 0.2 && Math.abs(g.info.size[1] - 44) < 0.2 && Math.abs(g.info.size[2] - 10) < 0.2, JSON.stringify(g.info.size)));
-check('gear name and tree/properties note say simple profile, not involute', () => ok(/bukan involute|not involute/i.test(g.left) && /bukan involute|not involute/i.test(g.props), (g.left + ' | ' + g.props).slice(0, 400)));
+/* 24 Dec 2026 (manual assembly test v5, asked by Arya): the gear is now a real 20° involute, so the label says so */
+check('gear name and tree/properties note say involute 20°', () => ok(/involute 20°/i.test(g.left) && /involute 20°/i.test(g.props) && !/not involute|bukan involute/i.test(g.left + g.props), (g.left + ' | ' + g.props).slice(0, 400)));
 check('mass is marked approximately for simple gear', () => ok(/≈/.test(g.props) || /≈/.test(g.left), (g.props + ' | ' + g.left).slice(0, 400)));
 check('feature note reports pitch/tip diameters', () => ok(/pitch Ø 40/.test(g.props) && /tip Ø 44/.test(g.props), g.props.slice(0, 300)));
 check('Checks bar shows the measured size', () => ok(/44/.test(g.checks) && /10/.test(g.checks), g.checks));

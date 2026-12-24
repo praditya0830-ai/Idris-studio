@@ -1431,9 +1431,9 @@ class Viewer {
     this.pMesh = this._prog(
       `attribute vec3 aPos; attribute vec3 aNor; uniform mat4 uMVP; uniform mat4 uMV; uniform mat4 uModel; varying vec3 vN; varying vec3 vV; varying vec3 vP;
        void main(){ vP = (uModel*vec4(aPos,1.0)).xyz; vec4 p = uMV*vec4(aPos,1.0); vV = -p.xyz; vN = (uMV*vec4(aNor,0.0)).xyz; gl_Position = uMVP*vec4(aPos,1.0); }`,
-      `precision mediump float; varying vec3 vN; varying vec3 vV; varying vec3 vP; uniform vec3 uColor; uniform float uClip; uniform float uAlpha;
+      `precision mediump float; varying vec3 vN; varying vec3 vV; varying vec3 vP; uniform vec3 uColor; uniform float uClip; uniform vec4 uSec; uniform float uAlpha;
        void main(){
-         if(uClip>0.5 && vP.x>0.0) discard;
+         if(uClip>0.5 && dot(vP,uSec.xyz)>uSec.w) discard;
          vec3 n = normalize(vN); vec3 v = normalize(vV);
          vec3 base = uColor;
          if(!gl_FrontFacing){ n = -n; if(uClip>0.5) base = vec3(0.86,0.52,0.30); }
@@ -1451,7 +1451,7 @@ class Viewer {
        #else
        precision mediump float;
        #endif
-       varying vec3 vN; varying vec3 vV; varying vec3 vP; varying float vS; uniform float uClip;
+       varying vec3 vN; varying vec3 vV; varying vec3 vP; varying float vS; uniform float uClip; uniform vec4 uSec;
        vec3 turbo(float x){ x = clamp(x,0.0,1.0);
          vec4 r4 = vec4(0.13572138, 4.61539260, -42.66032258, 132.13108234); vec4 g4 = vec4(0.09140261, 2.19418839, 4.84296658, -14.18503333);
          vec4 b4 = vec4(0.10667330, 12.64194608, -60.58204836, 110.36276771); vec2 r2 = vec2(-152.94239396, 59.28637943);
@@ -1459,15 +1459,15 @@ class Viewer {
          vec4 v4 = vec4(1.0, x, x*x, x*x*x); vec2 v2 = v4.zw*v4.z;
          return vec3(dot(v4,r4)+dot(v2,r2), dot(v4,g4)+dot(v2,g2), dot(v4,b4)+dot(v2,b2)); }
        void main(){
-         if(uClip>0.5 && vP.x>0.0) discard;
+         if(uClip>0.5 && dot(vP,uSec.xyz)>uSec.w) discard;
          vec3 n = normalize(vN); if(!gl_FrontFacing) n = -n;
          vec3 l1 = normalize(vec3(0.35,0.7,0.65)); float d = max(dot(n,l1),0.0); float hemi = 0.5+0.5*n.y;
          gl_FragColor = vec4(turbo(0.1+0.85*vS)*(0.62+0.28*d+0.10*hemi), 1.0); }`);
     this.pLine = this._prog(
       `attribute vec3 aPos; attribute float aA; uniform mat4 uMVP; uniform mat4 uModel; varying float vA; varying vec3 vP;
        void main(){ vA = aA; vP = (uModel*vec4(aPos,1.0)).xyz; gl_Position = uMVP*vec4(aPos,1.0); }`,
-      `precision mediump float; varying float vA; varying vec3 vP; uniform vec4 uColor; uniform float uClip;
-       void main(){ if(uClip>0.5 && vP.x>0.0) discard; gl_FragColor = vec4(uColor.rgb, uColor.a*vA); }`);
+      `precision mediump float; varying float vA; varying vec3 vP; uniform vec4 uColor; uniform float uClip; uniform vec4 uSec;
+       void main(){ if(uClip>0.5 && dot(vP,uSec.xyz)>uSec.w) discard; gl_FragColor = vec4(uColor.rgb, uColor.a*vA); }`);
     gl.enable(gl.DEPTH_TEST); gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.clearColor(0, 0, 0, 0);
@@ -1534,6 +1534,13 @@ class Viewer {
   }
   setWireframe(on) { this.wire = on; this.dirty = true; }
   setSection(on) { this.section = on; if (on) this.goTo(1.05, 0.3); this.dirty = true; }
+  /* Assembly test v5: the cut plane. axis is the CAD axis (X, Y, Z), off the distance from the model centre in mm
+     along it, flip keeps the other side. Viewer frame: CAD X → x, CAD Y → −z, CAD Z → y. */
+  setSectionPlane(axis, off, flip) {
+    const n = axis === 'Y' ? [0, 0, -1] : axis === 'Z' ? [0, 1, 0] : [1, 0, 0], k = flip ? -1 : 1, w = +off || 0;
+    this.sec = [n[0] * k, n[1] * k, n[2] * k, w * k]; this.secAxis = axis || 'X'; this.secOff = w; this.secFlip = !!flip; this.dirty = true;
+  }
+  _secU(p) { const v = this.sec || [1, 0, 0, 0]; const l = this.gl.getUniformLocation(p, 'uSec'); if (l) this.gl.uniform4f(l, v[0], v[1], v[2], v[3]); }
   clear() { if (this.ok) { this._free(); this.setEnvelope(null); this.setMotion(null); this.setField(null); } this.anim = null; this.target = [0, 0, 0]; this.yaw = 0.62; this.pitch = 0.42; this.dist = 560; this.model = null; this.motion = null; this.playing = false; this.spinT = 0; this.section = false; this.dirty = true; }
 
   /** Upload several STL parts that share ONE coordinate frame (mm). parts: [{buf, kind, name}].
@@ -1742,7 +1749,7 @@ class Viewer {
       const w = m[3] * px + m[7] * py + m[11] * pz + m[15]; if (w <= 0) continue;
       const sx = ((m[0] * px + m[4] * py + m[8] * pz + m[12]) / w * 0.5 + 0.5) * W, sy = (1 - ((m[1] * px + m[5] * py + m[9] * pz + m[13]) / w * 0.5 + 0.5)) * H;
       if (Math.hypot(sx - x, sy - y) > r) continue;
-      if (this.section && px > 0) continue;
+      if (this.section) { const v = this.sec || [1, 0, 0, 0]; if (px * v[0] + py * v[1] + pz * v[2] > v[3]) continue; }
       if (w < bw - 1e-6) { bw = w; best = i; }
     }
     return best;
@@ -1872,7 +1879,7 @@ class Viewer {
     }
     const bmn = [Infinity, Infinity, Infinity], bmx = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < tris.length; i += 3) for (let k = 0; k < 3; k++) { const x = tris[i + k]; if (x < bmn[k]) bmn[k] = x; if (x > bmx[k]) bmx[k] = x; }
-    return { kind: p.kind || 'part', name: p.name, meta: p.meta, bb: { min: bmn, max: bmx }, cpu: p.kind === 'housing' ? tris : null, tris, fn, visible: true, n, pos: this._buf(tris), nor: this._buf(nor),
+    return { kind: p.kind || 'part', name: p.name, meta: p.meta, colour: Array.isArray(p.colour) ? p.colour : null, bb: { min: bmn, max: bmx }, cpu: p.kind === 'housing' ? tris : null, tris, fn, visible: true, n, pos: this._buf(tris), nor: this._buf(nor),
       feat: this._buf(new Float32Array(feat)), featN: feat.length / 3, featA: this._buf(new Float32Array(feat.length / 3).fill(1)),
       wire: this._buf(new Float32Array(wire)), wireN: wire.length / 3, wireA: this._buf(new Float32Array(wire.length / 3).fill(1)) };
   }
@@ -1961,7 +1968,7 @@ class Viewer {
       gl.uniformMatrix4fv(gl.getUniformLocation(p, 'uMVP'), false, mvp);
       gl.uniformMatrix4fv(gl.getUniformLocation(p, 'uMV'), false, view);
       gl.uniform1f(gl.getUniformLocation(p, 'uDef'), def);
-      gl.uniform1f(gl.getUniformLocation(p, 'uClip'), this.section ? 1 : 0);
+      gl.uniform1f(gl.getUniformLocation(p, 'uClip'), this.section ? 1 : 0); this._secU(p);
       const att = [['aPos', f.pos, 3], ['aNor', f.nor, 3], ['aS', f.s, 1], ['aD', f.d, 3]].map(([n, b, k]) => { const l = gl.getAttribLocation(p, n);
         gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, k, gl.FLOAT, false, 0, 0); return l; });
       gl.drawArrays(gl.TRIANGLES, 0, f.n * 3);
@@ -1976,7 +1983,7 @@ class Viewer {
     const cm = this.colorMode || 'material', hm = String(this.housingMat || '');
     const MAT = { part: [0.72, 0.75, 0.80], sketch: [0.25, 0.50, 0.95], housing: /steel|gg-|iron|cast/i.test(hm) ? [0.50, 0.52, 0.55] : [0.80, 0.83, 0.87], gear: [0.46, 0.48, 0.52], shaft: [0.62, 0.64, 0.67], bearing: [0.68, 0.70, 0.74], fastener: [0.24, 0.26, 0.29], seal: [0.36, 0.22, 0.18], plug: [0.80, 0.64, 0.26], placeholder: [0.86, 0.60, 0.20] };
     const hsl = (hh, ss, ll) => { const f = (n) => { const k = (n + hh / 30) % 12, a = ss * Math.min(ll, 1 - ll); return ll - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); }; return [f(0), f(8), f(4)]; };
-    const col = (p, i) => { let c = cm === 'metal' ? (p.kind === 'fastener' ? [0.42, 0.44, 0.48] : [0.72, 0.75, 0.79]) : cm === 'part' ? hsl((i * 137.508 + 205) % 360, 0.55, 0.58) : (MAT[p.kind] || KIND[p.kind] || [0.70, 0.74, 0.80]);
+    const col = (p, i) => { let c = cm === 'metal' ? (p.kind === 'fastener' ? [0.42, 0.44, 0.48] : [0.72, 0.75, 0.79]) : p.colour ? p.colour : cm === 'part' ? hsl((i * 137.508 + 205) % 360, 0.55, 0.58) : (MAT[p.kind] || KIND[p.kind] || [0.70, 0.74, 0.80]);
       if (!multi && p.kind === 'housing' && cm !== 'part') c = dark ? [0.64, 0.69, 0.76] : [0.70, 0.74, 0.80];
       return i === this.highlight ? [c[0] * 0.4 + 0.12, c[1] * 0.4 + 0.30, c[2] * 0.4 + 0.60] : c; };
     const glassOf = (p) => multi && p.kind === 'housing' && mode === 'glass' && !this.section;
@@ -2056,7 +2063,7 @@ class Viewer {
     gl.uniformMatrix4fv(gl.getUniformLocation(p, 'uModel'), false, model);
     gl.uniform3f(gl.getUniformLocation(p, 'uColor'), color[0], color[1], color[2]);
     gl.uniform1f(gl.getUniformLocation(p, 'uAlpha'), alpha);
-    gl.uniform1f(gl.getUniformLocation(p, 'uClip'), this.section ? 1 : 0);
+    gl.uniform1f(gl.getUniformLocation(p, 'uClip'), this.section ? 1 : 0); this._secU(p);
     const aP = gl.getAttribLocation(p, 'aPos'), aN = gl.getAttribLocation(p, 'aNor');
     gl.bindBuffer(gl.ARRAY_BUFFER, part.pos); gl.enableVertexAttribArray(aP); gl.vertexAttribPointer(aP, 3, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, part.nor); gl.enableVertexAttribArray(aN); gl.vertexAttribPointer(aN, 3, gl.FLOAT, false, 0, 0);
@@ -2095,7 +2102,7 @@ class Viewer {
     gl.uniformMatrix4fv(gl.getUniformLocation(p, 'uMVP'), false, mvp);
     gl.uniformMatrix4fv(gl.getUniformLocation(p, 'uModel'), false, model);
     gl.uniform4f(gl.getUniformLocation(p, 'uColor'), color[0], color[1], color[2], color[3]);
-    gl.uniform1f(gl.getUniformLocation(p, 'uClip'), this.section && clip ? 1 : 0);
+    gl.uniform1f(gl.getUniformLocation(p, 'uClip'), this.section && clip ? 1 : 0); this._secU(p);
     const aP = gl.getAttribLocation(p, 'aPos'), aA = gl.getAttribLocation(p, 'aA');
     gl.bindBuffer(gl.ARRAY_BUFFER, pos); gl.enableVertexAttribArray(aP); gl.vertexAttribPointer(aP, 3, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, alpha); gl.enableVertexAttribArray(aA); gl.vertexAttribPointer(aA, 1, gl.FLOAT, false, 0, 0);
@@ -6495,8 +6502,8 @@ function lpProperties() {
         wrap.append(lpRow(L(x.en, x.id), originValueText(v, x.unit, o), originSrcText(o)));
       });
       if (sel.type === 'gear') {
-        wrap.append(lpRow(L('Profile', 'Profil'), L('simple, not involute', 'sederhana, bukan involute')));
-        if (partInfo && !partInfo.surface) wrap.append(lpRow(L('Mass', 'Massa'), '≈ ' + f(partInfo.mass, 1) + ' g', L('simple gear profile, mass approximate', 'profil gear sederhana, massa perkiraan')));
+        wrap.append(lpRow(L('Profile', 'Profil'), L('involute 20° (ISO 53 rack), flank sampled', 'involute 20° (rack ISO 53), sisi disampel')));
+        if (partInfo && !partInfo.surface) wrap.append(lpRow(L('Mass', 'Massa'), '≈ ' + f(partInfo.mass, 1) + ' g', L('sampled flank, radial root line: mass approximate', 'sisi disampel, akar garis radial: massa perkiraan')));
         wrap.append(lpRow(L('Strength check', 'Cek kekuatan'), L('not used for this simple profile', 'tidak dipakai untuk profil sederhana ini')));
       }
       if (sel.note) wrap.append(h('p', { class: 'lphint' }, sel.note));
@@ -6507,7 +6514,7 @@ function lpProperties() {
         wrap.append(h('p', { class: 'lphint' }, L('A surface body has no volume or mass until you Thicken it (Surface → Thicken).', 'Body surface belum punya volume atau massa sampai ditebalkan (Surface → Thicken).'))); }
       else if (partInfo) { const simpleGear = (p.features || []).some((ft) => ft && ft.type === 'gear');
         wrap.append(lpRow(L('Mass', 'Massa'), partInfo.mass != null ? (simpleGear ? '≈ ' : '') + f(partInfo.mass, 1) + ' g' : 'not_checked'), lpRow(L('Size', 'Ukuran'), partInfo.size.map((x) => dimFmt(x)).join(' × ') + ' mm'));
-        if (simpleGear && partInfo.mass != null) wrap.append(h('p', { class: 'lphint' }, L('Mass is approximate (≈) for a simple gear profile; the gear is not used for strength checks.', 'Massa perkiraan (≈) untuk profil gear sederhana; gear ini tidak dipakai untuk cek kekuatan.')));
+        if (simpleGear && partInfo.mass != null) wrap.append(h('p', { class: 'lphint' }, L('Mass is approximate (≈): the involute flank is sampled and the root fillet is a radial line; the gear is not used for strength checks.', 'Massa perkiraan (≈): sisi involute disampel dan fillet akar berupa garis radial; gear ini tidak dipakai untuk cek kekuatan.')));
         if (partInfo.weld) wrap.append(h('p', { class: 'lphint' }, weldMassNote(partInfo.weld))); }
       const g = p.gen;
       if (g && Array.isArray(g.params) && g.params.length) {
@@ -7640,14 +7647,16 @@ function resolveParams(p, scope, type) {
   return out;
 }
 const FEAT = {
-  gear: { en: 'Gear (simple profile, not involute)', id: 'Gear (profil sederhana, bukan involute)', fields: [
+  gear: { en: 'Gear (involute 20°)', id: 'Gear (involute 20°)', fields: [
       N('m', 'Module', 'Modul', 'mm', 2, { min: 0.1 }),
       N('z', 'Teeth', 'Jumlah gigi', '', 20, { step: 1, min: 3 }),
       N('b', 'Face width', 'Lebar muka', 'mm', 10, { min: 0.1 }),
       N('bore', 'Bore', 'Bore', 'mm', 8, { min: 0 }),
       N('x', 'Centre X', 'Pusat X', 'mm', 0), N('y', 'Centre Y', 'Pusat Y', 'mm', 0),
+      N('bl', 'Backlash share (thinner tooth)', 'Bagian backlash (gigi lebih tipis)', 'mm', 0.05, { min: 0 }),
+      N('rot', 'Turn the teeth', 'Putar gigi', '°', 0),
       S('op', 'With the body', 'Terhadap body', OPS, 'add', { first: false })],
-    label: (p) => `Gear m${p.m} z${p.z} · Ø${+(p.m * p.z).toFixed(4)} / Ø${+(p.m * (p.z + 2)).toFixed(4)} · ${L('simple profile, not involute', 'profil sederhana, bukan involute')}` },
+    label: (p) => `Gear m${p.m} z${p.z} · Ø${+(p.m * p.z).toFixed(4)} / Ø${+(p.m * (p.z + 2)).toFixed(4)} · ${L('involute 20°', 'involute 20°')}` },
   shape: { en: 'Shape', id: 'Shape', fields: [S('kind', 'Shape', 'Bentuk', [['box', ['Box', 'Balok']], ['cyl', ['Cylinder', 'Silinder']], ['tube', ['Tube', 'Tabung']], ['sphere', ['Sphere', 'Bola']]], 'box'),
       N('L', 'Length X', 'Panjang X', 'mm', 100, { show: (p) => p.kind === 'box' }), N('W', 'Width Y', 'Lebar Y', 'mm', 60, { show: (p) => p.kind === 'box' }),
       N('D', 'Diameter', 'Diameter', 'mm', 40, { show: (p) => p.kind !== 'box' }), N('Di', 'Inner diameter', 'Diameter dalam', 'mm', 20, { show: (p) => p.kind === 'tube' }),
@@ -7686,8 +7695,8 @@ const FEAT = {
       N('x', 'Position X', 'Posisi X', 'mm', 0), N('y', 'Position Y', 'Posisi Y', 'mm', 0)],
     label: (p) => `${p.type === 'tap' ? `${p.M} ${L('tapped', 'ulir')}` : p.type === 'clear' ? `${p.M} ${L('clearance', 'clearance')} ${p.series || 'medium'}${p.Dcat ? ` Ø${p.Dcat}` : ''}` : `Ø${p.D}${p.type === 'cbore' ? ` cb Ø${p.cbD}` : ''}`} · ${p.depthMode === 'thru' ? L('through', 'tembus') : p.depth + ' mm'} @ ${p.x}, ${p.y}` },
   edge: { en: 'Edge', id: 'Edge', fields: [S('mode', 'Edge', 'Tepi', [['fillet', ['Round (fillet)', 'Bulat (fillet)']], ['chamfer', ['Bevel (chamfer)', 'Miring (chamfer)']]], 'fillet'), N('r', 'Size', 'Ukuran', 'mm', 2, { min: 0.1 }),
-      S('which', 'Which edges', 'Tepi yang mana', [['vertical', ['Vertical edges', 'Tepi tegak']], ['top', ['Top edges', 'Tepi atas']], ['bottom', ['Bottom edges', 'Tepi bawah']], ['all', ['All edges', 'Semua tepi']]], 'vertical')],
-    label: (p) => `${p.mode === 'fillet' ? 'Fillet' : 'Chamfer'} ${p.r} mm · ${L({ vertical: 'vertical', top: 'top', bottom: 'bottom', all: 'all' }[p.which], { vertical: 'tegak', top: 'atas', bottom: 'bawah', all: 'semua' }[p.which])}` },
+      S('which', 'Which edges', 'Tepi yang mana', [['vertical', ['Vertical edges', 'Tepi tegak']], ['top', ['Top edges', 'Tepi atas']], ['bottom', ['Bottom edges', 'Tepi bawah']], ['all', ['All edges', 'Semua tepi']], ['picked', ['Picked edges', 'Tepi pilihan']]], 'vertical')],
+    label: (p) => `${p.mode === 'fillet' ? 'Fillet' : 'Chamfer'} ${p.r} mm · ${p.which === 'picked' ? L(`edges ${(p.edges || []).map((i) => i + 1).join(', ')}`, `tepi ${(p.edges || []).map((i) => i + 1).join(', ')}`) : L({ vertical: 'vertical', top: 'top', bottom: 'bottom', all: 'all' }[p.which], { vertical: 'tegak', top: 'atas', bottom: 'bawah', all: 'semua' }[p.which])}` },
   repeat: { en: 'Repeat', id: 'Repeat', fields: [S('kind', 'Pattern', 'Pola', [['line', ['Line', 'Garis']], ['circle', ['Circle', 'Lingkaran']], ['mirror', ['Mirror', 'Cermin']]], 'line'),
       N('count', 'Count (incl. the first)', 'Jumlah (termasuk yang pertama)', '', 4, { step: 1, min: 2, show: (p) => p.kind !== 'mirror' }),
       N('dx', 'Step X', 'Jarak X', 'mm', 20, { show: (p) => p.kind === 'line' }), N('dy', 'Step Y', 'Jarak Y', 'mm', 0, { show: (p) => p.kind === 'line' }),
@@ -7893,6 +7902,8 @@ const FEAT = {
     label: (p) => `${L('Boundary', 'Batas')} ${(p.u || []).length} × ${(p.v || []).length}` },
   boundboss: { en: 'Boundary Boss/Base', id: 'Boundary Boss/Base', fields: [N('t', 'Thickness', 'Tebal', 'mm', 3, { min: 0.1 })],
     label: (p) => `${L('Boundary boss', 'Batas boss')} ${(p.u || []).length} × ${(p.v || []).length} · ${p.t} mm` },
+  edgepick: { en: 'Fillet / Chamfer (pick edges)', id: 'Fillet / Chamfer (pilih tepi)', fields: [N('r', 'Size', 'Ukuran', 'mm', 2, { min: 0.05 }), S('mode', 'Kind', 'Jenis', [['fillet', ['Fillet', 'Fillet']], ['chamfer', ['Chamfer', 'Chamfer']]], 'fillet')],
+    label: (p) => `${p.mode} ${p.r} mm` },
   vfillet: { en: 'Variable Fillet', id: 'Variable Fillet', fields: [N('r1', 'Radius at one end', 'Radius di ujung satu', 'mm', 2, { min: 0.1 }), N('r2', 'Radius at the other end', 'Radius di ujung lain', 'mm', 6, { min: 0.1 }), N('edge', 'Edge', 'Tepi', '', 0, { step: 1 })],
     label: (p) => `${L('Variable fillet', 'Fillet variabel')} R${p.r1}→${p.r2} mm · ${L('edge', 'tepi')} ${(+p.edge || 0) + 1}` },
   surfplane: { en: 'Planar Surface', id: 'Planar Surface', get fields() {
@@ -8404,20 +8415,33 @@ async function buildPart(pArg) {
         else t = R.makeSphere(pos(q.D) / 2).translate([+q.x, +q.y, +q.z + +q.D / 2]);
         apply(t, body ? (q.op || 'add') : 'add');
       } else if (ft.type === 'gear') {
-        /* S2-3 stage 2: spur gear action. Module and teeth set pitch Ø = m·z and tip Ø = m·(z+2);
-           the kernel builds the teeth outline and measures the body. */
-        const m = +q.m, z = Math.round(+q.z), bw = pos(q.b), bore = Math.max(0, +q.bore || 0);
+        /* Assembly test v5 (24 Dec 2026): the teeth are involutes now. A 20° involute of an ISO 53 basic rack
+           (x = 0): pitch Ø m·z, base Ø m·z·cos20°, tip Ø m·(z+2), root Ø m·(z−2.5). The flank is the exact involute
+           sampled finely (each chord lies inside the convex flank, so the drawn tooth is never fatter than the
+           real one); below the base circle a radial line runs to the root circle, which stays inside the space the
+           generating rack cuts. Each tooth is thinned by the backlash share at the pitch circle, so two gears meet
+           at their theoretical centre distance m·(z1+z2)/2 without overlapping. */
+        const m = +q.m, z = Math.round(+q.z), bw = pos(q.b), bore = Math.max(0, +q.bore || 0), bl = Math.max(0, +(q.bl ?? 0.05) || 0);
         if (!(m > 0)) throw new Error(L('Module must be above 0 mm.', 'Modul harus di atas 0 mm.'));
-        if (!(z >= 3)) throw new Error(L('Teeth must be a whole number, 3 or more.', 'Jumlah gigi harus bilangan bulat, 3 atau lebih.'));
-        const pitch = m * z, tip = m * (z + 2), root = m * Math.max(1, z - 2.5);
-        const tipR = tip / 2, rootR = root / 2;
-        if (bore >= 2 * rootR) throw new Error(L('Bore must fit inside the root diameter.', 'Bore harus muat di dalam diameter akar gigi.'));
-        const pts = [];
+        if (!(z >= 6)) throw new Error(L('An involute gear needs 6 teeth or more here.', 'Gear involute di sini butuh 6 gigi atau lebih.'));
+        const alpha = 20 * Math.PI / 180, inv = (x) => Math.tan(x) - x;
+        const rp = m * z / 2, rb = rp * Math.cos(alpha), ra = rp + m, rf = rp - 1.25 * m;
+        if (bore >= 2 * rf) throw new Error(L('Bore must fit inside the root diameter.', 'Bore harus muat di dalam diameter akar gigi.'));
+        const psi = (r) => Math.PI / (2 * z) - (bl / 2) / rp + inv(alpha) - inv(Math.acos(Math.min(1, rb / r)));   /* half tooth angle at r */
+        if (!(psi(ra) > 0)) throw new Error(L(`The tooth comes to a point below the tip circle (z ${z}, backlash ${bl} mm): use more teeth or less backlash.`, `Gigi meruncing di bawah lingkaran kepala (z ${z}, backlash ${bl} mm): pakai lebih banyak gigi atau backlash lebih kecil.`));
+        const r0 = Math.max(rb, rf), NI = 10, flank = [];
+        for (let i = 0; i <= NI; i++) { const r = r0 + (ra - r0) * Math.pow(i / NI, 1.4); flank.push([r, psi(r)]); }
+        const psiRoot = psi(r0), rot0 = (+q.rot || 0) * Math.PI / 180, pts = [], P = (r, a) => [r * Math.cos(a), r * Math.sin(a)];
         for (let i = 0; i < z; i++) {
-          const step = 2 * Math.PI / z, a0 = i * step;
-          [[-0.42, rootR], [0, tipR], [0.42, rootR]].forEach(([f, r]) => {
-            const a = a0 + f * step; pts.push([r * Math.cos(a), r * Math.sin(a)]);
-          });
+          const c = rot0 + i * 2 * Math.PI / z;
+          if (rf < r0) pts.push(P(rf, c - psiRoot));
+          for (const [r, t] of flank) pts.push(P(r, c - t));
+          const tTip = psi(ra); pts.push(P(ra, c));
+          for (let k = flank.length - 1; k >= 0; k--) pts.push(P(flank[k][0], c + flank[k][1]));
+          if (rf < r0) pts.push(P(rf, c + psiRoot));
+          const c2 = c + 2 * Math.PI / z, gap = (c2 - psiRoot) - (c + psiRoot);
+          for (let k = 1; k < 4; k++) pts.push(P(rf, c + psiRoot + gap * k / 4));
+          void tTip;
         }
         let pen = R.draw().movePointerTo(pts[0]);
         for (let i = 1; i < pts.length; i++) pen = pen.lineTo(pts[i]);
@@ -8425,11 +8449,12 @@ async function buildPart(pArg) {
         if (bore > 0) t = t.cut(R.makeCylinder(bore / 2, bw + 2, [0, 0, -1], [0, 0, 1]));
         t = t.translate(+q.x || 0, +q.y || 0, 0);
         apply(t, body ? (q.op || 'add') : 'add');
-        ft.gear = { module_mm: m, teeth: z, face_width_mm: bw, bore_mm: bore,
-          pitch_diameter_mm: +pitch.toFixed(6), tip_diameter_mm: +tip.toFixed(6), outline_points: pts.length,
-          profile: 'simple straight-sided (not involute)', strength_check: false, mass_approximate: true };
-        ft.note = L(`Gear m${m} z${z}: pitch Ø ${dimFmt(pitch)} mm (m·z), tip Ø ${dimFmt(tip)} mm (m·(z+2)), face ${dimFmt(bw)} mm, bore Ø ${dimFmt(bore)} mm. Outline from ${pts.length} points, measured by the kernel. Simple straight-sided profile, not an involute; mass is approximate (≈) and this gear is not used for strength checks.`,
-          `Gear m${m} z${z}: pitch Ø ${dimFmt(pitch)} mm (m·z), kepala Ø ${dimFmt(tip)} mm (m·(z+2)), lebar muka ${dimFmt(bw)} mm, bore Ø ${dimFmt(bore)} mm. Profil dari ${pts.length} titik, diukur kernel. Profil sederhana bersisi lurus, bukan involute; massa perkiraan (≈) dan gear ini tidak dipakai untuk cek kekuatan.`);
+        const pitch = 2 * rp, tip = 2 * ra;
+        ft.gear = { module_mm: m, teeth: z, face_width_mm: bw, bore_mm: bore, backlash_share_mm: bl, turn_deg: +q.rot || 0,
+          pitch_diameter_mm: +pitch.toFixed(6), base_diameter_mm: +(2 * rb).toFixed(6), tip_diameter_mm: +tip.toFixed(6), root_diameter_mm: +(2 * rf).toFixed(6),
+          outline_points: pts.length, profile: 'involute 20° (ISO 53 basic rack, x = 0), flank sampled, radial line below the base circle', strength_check: false, mass_approximate: true };
+        ft.note = L(`Gear m${m} z${z}, involute 20°: pitch Ø ${dimFmt(pitch)} mm, base Ø ${dimFmt(2 * rb)} mm, tip Ø ${dimFmt(tip)} mm, root Ø ${dimFmt(2 * rf)} mm, face ${dimFmt(bw)} mm, bore Ø ${dimFmt(bore)} mm; each tooth ${dimFmt(bl)} mm thinner at the pitch circle (backlash share, assumed). Two gears mesh at m·(z1+z2)/2; turn one by 180°/z when a tooth faces a tooth. Flank sampled at ${NI + 1} points, root fillet drawn as a radial line; mass ≈ from the kernel, no strength check here.`,
+          `Gear m${m} z${z}, involute 20°: pitch Ø ${dimFmt(pitch)} mm, base Ø ${dimFmt(2 * rb)} mm, kepala Ø ${dimFmt(tip)} mm, akar Ø ${dimFmt(2 * rf)} mm, lebar ${dimFmt(bw)} mm, bore Ø ${dimFmt(bore)} mm; tiap gigi ${dimFmt(bl)} mm lebih tipis di lingkaran pitch (bagian backlash, asumsi). Dua gear bertemu di m·(z1+z2)/2; putar satu gear 180°/z bila gigi berhadapan dengan gigi. Sisi gigi ${NI + 1} titik, fillet akar digambar garis radial; massa ≈ dari kernel, tanpa cek kekuatan di sini.`);
       } else if (ft.type === 'sketch') {
         const driven = { ...q, ...(dims[ft.id] || {}) };
         /* S21: an ellipse or spline profile is checked here, so the tree marks the sketch step that is wrong, not
@@ -8505,8 +8530,30 @@ async function buildPart(pArg) {
         if (missed) { ft.miss = true; ft.note = L(`The hole at X ${f(+q.x || 0, 1)}, Y ${f(+q.y || 0, 1)} misses the body: nothing was removed. `, `Lubang di X ${f(+q.x || 0, 1)}, Y ${f(+q.y || 0, 1)} tidak mengenai body: tidak ada yang terbuang. `) + (ft.note || ''); } else ft.miss = false;
       } else if (ft.type === 'edge') {
         if (!body) throw new Error(L('Edges need a body.', 'Tepi butuh body.'));
-        const [mn, mx] = bb(), r = pos(q.r), fl = q.which === 'vertical' ? (e) => e.inDirection('Z') : q.which === 'top' ? (e) => e.inPlane('XY', mx[2]) : q.which === 'bottom' ? (e) => e.inPlane('XY', mn[2]) : undefined;
-        body = q.mode === 'chamfer' ? body.chamfer(r, fl) : body.fillet(r, fl);
+        /* Assembly test v5 (24 Dec 2026): edges can be picked one by one (which 'picked', edges = 0-based indices of
+           the body as it stands before this step), and a kernel failure becomes a plain message that names the radius
+           and the edges; the step fails alone and the steps before it stay built. */
+        const [mn, mx] = bb(), r = pos(q.r), what = q.mode === 'chamfer' ? L('Chamfer', 'Chamfer') : L('Fillet', 'Fillet');
+        let fl, picked = null, pickTxt = '';
+        if (q.which === 'picked') {
+          const all = body.edges, idx = [...new Set((Array.isArray(q.edges) ? q.edges : String(q.edges || '').split(/[ ,;]+/)).map((x) => Math.round(+x)).filter((x) => Number.isFinite(x)))];
+          const bad = idx.filter((i) => i < 0 || i >= all.length);
+          if (!idx.length) throw new Error(L(`${what}: no edge picked. Click the edges in the viewport, then Build.`, `${what}: belum ada tepi dipilih. Klik tepinya di viewport, lalu Bangun.`));
+          if (bad.length) throw new Error(L(`${what}: edge ${bad.map((i) => i + 1).join(', ')} no longer exists (the body has ${all.length} edges now, an earlier step changed it). Pick the edges again.`, `${what}: tepi ${bad.map((i) => i + 1).join(', ')} sudah tidak ada (body sekarang punya ${all.length} tepi, step sebelumnya mengubahnya). Pilih ulang tepinya.`));
+          picked = idx.map((i) => all[i]); pickTxt = idx.map((i) => i + 1).join(', ');
+          fl = (e) => e.inList(picked);
+        } else fl = q.which === 'vertical' ? (e) => e.inDirection('Z') : q.which === 'top' ? (e) => e.inPlane('XY', mx[2]) : q.which === 'bottom' ? (e) => e.inPlane('XY', mn[2]) : undefined;
+        const edgeWord = picked ? L(`edge ${pickTxt}`, `tepi ${pickTxt}`) : L(`${q.which || 'all'} edges`, `tepi ${q.which || 'semua'}`);
+        let out;
+        try { out = q.mode === 'chamfer' ? body.chamfer(r, fl) : body.fillet(r, fl); }
+        catch (err) {
+          const raw = err && err.message && !/^\d+$/.test(String(err.message)) ? String(err.message) : '';
+          throw new Error(L(`${what} ${dimFmt(r)} mm on ${edgeWord} could not be built by the kernel${raw ? ` (${raw})` : ''}. Usually the radius is larger than a face next to the edge, or two rounded edges run into each other. Try a smaller radius or fewer edges. The steps before this one stay built.`,
+            `${what} ${dimFmt(r)} mm di ${edgeWord} tidak bisa dibangun kernel${raw ? ` (${raw})` : ''}. Biasanya radiusnya lebih besar dari muka di sebelah tepi, atau dua tepi bulat saling bertabrakan. Coba radius lebih kecil atau tepi lebih sedikit. Step sebelum ini tetap terbangun.`));
+        }
+        if (typeof s21lValid === 'function' && !s21lValid(R, out)) throw new Error(L(`${what} ${dimFmt(r)} mm on ${edgeWord} gave an invalid solid (the kernel's own check failed). Try a smaller radius.`, `${what} ${dimFmt(r)} mm di ${edgeWord} menghasilkan solid tidak valid (cek kernel gagal). Coba radius lebih kecil.`));
+        body = out;
+        if (picked) ft.note = L(`${what} ${dimFmt(r)} mm on ${picked.length} picked edge(s): ${pickTxt}.`, `${what} ${dimFmt(r)} mm di ${picked.length} tepi pilihan: ${pickTxt}.`);
       } else if (ft.type === 'vfillet') {
         /* S21l: one edge, a radius at each end, built by the kernel's fillet builder and measured. */
         if (!body) throw new Error(L('Variable Fillet rounds an edge of a body: build one first (a primitive or an Extrude).', 'Variable Fillet membulatkan tepi sebuah body: bangun dulu (primitive atau Extrude).'));
@@ -9691,12 +9738,36 @@ function p1ArcOn(g, p, tol = 0.05) {
   const a = p1NormA(Math.atan2(p[1] - g.c[1], p[0] - g.c[0]) - g.a0), sw = g.sweep;
   return sw >= 0 ? a <= sw + 1e-6 : a >= sw - 1e-6;
 }
-const p1Start = (e) => e.t === 'arc' ? e.s : e.t === 'line' ? e.a : (e.p || null);
-const p1End = (e) => e.t === 'arc' ? e.e : e.t === 'line' ? e.b : (e.p || null);
+/* Assembly test v5 (24 Dec 2026): two more drawn entities. { t: 'circle', o, r } is a whole circle (a closed loop by
+ * itself); { t: 'spline', pts } is a smooth curve through the clicked points, built from cubic Bézier segments with
+ * Catmull-Rom tangents (the same construction as the typed Spline), closed when its last point is its first. */
+const p1CircStart = (e) => [e.o[0] + e.r, e.o[1]];
+const p1Start = (e) => e.t === 'arc' ? e.s : e.t === 'line' ? e.a : e.t === 'circle' ? p1CircStart(e) : e.t === 'spline' ? e.pts[0] : (e.p || null);
+const p1End = (e) => e.t === 'arc' ? e.e : e.t === 'line' ? e.b : e.t === 'circle' ? p1CircStart(e) : e.t === 'spline' ? e.pts[e.pts.length - 1] : (e.p || null);
+/** the Bézier segments of a spline entity: [{ a, c1, c2, b }] */
+function p1SplineSegs(e) {
+  const P = e.pts || [], n = P.length; if (n < 2) return [];
+  const closed = n > 2 && p1Same(P[0], P[n - 1]), Q = closed ? P.slice(0, -1) : P, m = Q.length, out = [];
+  const at = (i) => closed ? Q[(i % m + m) % m] : Q[Math.max(0, Math.min(m - 1, i))];
+  const segs = closed ? m : m - 1;
+  for (let i = 0; i < segs; i++) {
+    const p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2);
+    out.push({ a: p1, c1: [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6], c2: [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6], b: closed && i === m - 1 ? P[n - 1] : p2 });
+  }
+  return out;
+}
+function p1SplinePoints(e, k = 16) {
+  const out = [];
+  for (const sg of p1SplineSegs(e)) for (let j = out.length ? 1 : 0; j <= k; j++) { const t = j / k, u = 1 - t;
+    out.push([u * u * u * sg.a[0] + 3 * u * u * t * sg.c1[0] + 3 * u * t * t * sg.c2[0] + t * t * t * sg.b[0], u * u * u * sg.a[1] + 3 * u * u * t * sg.c1[1] + 3 * u * t * t * sg.c2[1] + t * t * t * sg.b[1]]); }
+  return out.length ? out : [...(e.pts || [])];
+}
 /** the entity as a short polyline (arcs flattened), for hit tests, area and the overlay */
 function p1Points(e) {
   if (e.t === 'line') return [e.a, e.b];
   if (e.t === 'point') return [e.p];
+  if (e.t === 'circle') return Array.from({ length: 73 }, (_, i) => [e.o[0] + e.r * Math.cos(i * Math.PI / 36), e.o[1] + e.r * Math.sin(i * Math.PI / 36)]);
+  if (e.t === 'spline') return p1SplinePoints(e);
   const g = p1ArcFrom3(e.s, e.m, e.e);
   if (!g) return [e.s, e.e];
   const n = Math.max(4, Math.ceil(Math.abs(g.sweep) / 0.08));
@@ -9705,9 +9776,11 @@ function p1Points(e) {
 const p1Length = (e) => {
   if (e.t === 'line') return p1Len(p1Sub(e.b, e.a));
   if (e.t === 'point') return 0;
+  if (e.t === 'circle') return 2 * Math.PI * e.r;
+  if (e.t === 'spline') { const q = p1SplinePoints(e); let l = 0; for (let i = 1; i < q.length; i++) l += p1Len(p1Sub(q[i], q[i - 1])); return l; }
   const g = p1ArcFrom3(e.s, e.m, e.e); return g ? Math.abs(g.sweep) * g.r : 0;
 };
-const p1Radius = (e) => { const g = e.t === 'arc' ? p1ArcFrom3(e.s, e.m, e.e) : null; return g ? g.r : 0; };
+const p1Radius = (e) => { if (e.t === 'circle') return e.r; const g = e.t === 'arc' ? p1ArcFrom3(e.s, e.m, e.e) : null; return g ? g.r : 0; };
 /** signed area of a closed loop, with arcs counted by their own segments */
 function p1AreaLoop(ents) {
   let a = 0;
@@ -9717,7 +9790,7 @@ function p1AreaLoop(ents) {
   }
   return a / 2;
 }
-const p1Reverse = (e) => e.t === 'line' ? { ...e, a: e.b, b: e.a } : e.t === 'arc' ? { ...e, s: e.e, e: e.s } : e;
+const p1Reverse = (e) => e.t === 'line' ? { ...e, a: e.b, b: e.a } : e.t === 'arc' ? { ...e, s: e.e, e: e.s } : e.t === 'spline' ? { ...e, pts: [...e.pts].reverse() } : e;
 /** chain entities end to end: [{ ids, closed, ents }]. Each entity comes back facing the walk, so an area or a
  *  profile can be read in one direction without caring which way the engineer drew it. */
 function p1Loops(ents) {
@@ -9755,6 +9828,7 @@ function p1SnapPoints(ents) {
   const out = [];
   for (const e of ents || []) {
     if (e.t === 'point') out.push(e.p);
+    else if (e.t === 'circle') out.push(e.o);
     else { out.push(p1Start(e), p1End(e));
       if (e.t === 'arc') { const g = p1ArcFrom3(e.s, e.m, e.e); if (g) out.push(g.c); } }
   }
@@ -9762,6 +9836,8 @@ function p1SnapPoints(ents) {
 }
 function p1DistToEnt(p, e) {
   if (e.t === 'point') return Math.hypot(p[0] - e.p[0], p[1] - e.p[1]);
+  if (e.t === 'circle') return Math.abs(Math.hypot(p[0] - e.o[0], p[1] - e.o[1]) - e.r);
+  if (e.t === 'spline') { const q = p1SplinePoints(e, 10); let best = Infinity; for (let i = 1; i < q.length; i++) best = Math.min(best, p1DistToEnt(p, { t: 'line', a: q[i - 1], b: q[i] })); return best; }
   if (e.t === 'arc') {
     const g = p1ArcFrom3(e.s, e.m, e.e); if (!g) return Infinity;
     const d = Math.hypot(p[0] - g.c[0], p[1] - g.c[1]);
@@ -9966,7 +10042,7 @@ const P1_REL_DOF = { coincident: 2, horizontal: 1, vertical: 1, parallel: 1, per
 /** free parameters left: entity parameters minus relations, dimensions and the 3 the sketch itself uses */
 function p1DOF(ents, rels = [], dims = []) {
   let n = 0;
-  for (const e of ents || []) n += e.t === 'line' ? 4 : e.t === 'arc' ? 5 : 2;
+  for (const e of ents || []) n += e.t === 'line' ? 4 : e.t === 'arc' ? 5 : e.t === 'circle' ? 3 : e.t === 'spline' ? 2 * (e.pts || []).length : 2;
   let c = 0;
   for (const r of rels || []) c += P1_REL_DOF[r.t] || 0;
   c += (dims || []).length;
@@ -9977,7 +10053,7 @@ function p1DOF(ents, rels = [], dims = []) {
 }
 /** Apply the stored relations as rules, then the dimensions. Never invents a number: a dimension is the engineer's. */
 function p1Solve(ents, rels = [], dims = []) {
-  const out = (ents || []).map((e) => ({ ...e, a: e.a && [...e.a], b: e.b && [...e.b], s: e.s && [...e.s], e: e.e && [...e.e], m: e.m && [...e.m], p: e.p && [...e.p] }));
+  const out = (ents || []).map((e) => ({ ...e, a: e.a && [...e.a], b: e.b && [...e.b], s: e.s && [...e.s], e: e.e && [...e.e], m: e.m && [...e.m], p: e.p && [...e.p], o: e.o && [...e.o], pts: e.pts && e.pts.map((q) => [...q]) }));
   const byId = Object.fromEntries(out.map((e) => [e.id, e]));
   for (const r of rels || []) {
     const a = byId[(r.e || [])[0]], b = byId[(r.e || [])[1]];
@@ -9991,6 +10067,7 @@ function p1Solve(ents, rels = [], dims = []) {
       else if (pa && pb && b.t === 'line') { if (r.other === 1) b.b = [...pa]; else b.a = [...pa]; }
     } else if (b && r.t === 'equal') {
       if (a.t === 'line' && b.t === 'line') { const d = p1Unit(p1Sub(b.b, b.a)); b.b = p1Add(b.a, p1Mul(d, p1Length(a))); }
+      else if (a.t === 'circle' && b.t === 'circle') b.r = a.r;
       else if (a.t === 'arc' && b.t === 'arc') { const ga = p1ArcFrom3(a.s, a.m, a.e), gb = p1ArcFrom3(b.s, b.m, b.e);
         if (ga && gb) { const k = ga.r / gb.r; b.s = p1Add(gb.c, p1Mul(p1Sub(b.s, gb.c), k)); b.e = p1Add(gb.c, p1Mul(p1Sub(b.e, gb.c), k)); b.m = p1Add(gb.c, p1Mul(p1Sub(b.m, gb.c), k)); } }
     } else if (b && r.t === 'parallel' && a.t === 'line' && b.t === 'line') {
@@ -10007,6 +10084,7 @@ function p1Solve(ents, rels = [], dims = []) {
     const e = byId[(d.e || [])[0]];
     if (!e || !(d.value > 0)) continue;
     if (d.t === 'length' && e.t === 'line') { const dir = p1Unit(p1Sub(e.b, e.a)); e.b = p1Add(e.a, p1Mul(dir, d.value)); }
+    else if ((d.t === 'radius' || d.t === 'diameter') && e.t === 'circle') e.r = d.t === 'diameter' ? d.value / 2 : d.value;
     else if ((d.t === 'radius' || d.t === 'diameter') && e.t === 'arc') {
       const g = p1ArcFrom3(e.s, e.m, e.e); if (!g) continue;
       const want = d.t === 'diameter' ? d.value / 2 : d.value, k = want / g.r;
@@ -10020,8 +10098,11 @@ function p1Drawing(R, ents) {
   const loop = p1OuterLoop(ents);
   if (!loop) return null;
   const walk = loop.ents, first = p1Start(walk[0]);
+  if (walk.length === 1 && walk[0].t === 'circle') return R.drawCircle(walk[0].r).translate(walk[0].o[0], walk[0].o[1]);
   let pen = R.draw().movePointerTo([first[0], first[1]]);
   for (const e of walk) {
+    if (e.t === 'spline') { for (const sg of p1SplineSegs(e)) pen = pen.cubicBezierCurveTo([sg.b[0], sg.b[1]], [sg.c1[0], sg.c1[1]], [sg.c2[0], sg.c2[1]]); continue; }
+    if (e.t === 'circle') return null;
     /* replicad's threePointsArcTo takes (end, a point on the arc) */
     if (e.t === 'arc') { if (!p1ArcFrom3(e.s, e.m, e.e)) return null; pen = pen.threePointsArcTo([e.e[0], e.e[1]], [e.m[0], e.m[1]]); }
     else pen = pen.lineTo([e.b[0], e.b[1]]);
@@ -10037,6 +10118,8 @@ function p1Drawing(R, ents) {
 const p1Reflect = (p, a, b) => { const d = p1Unit(p1Sub(b, a)), v = p1Sub(p, a), t = v[0] * d[0] + v[1] * d[1], q = p1Add(a, p1Mul(d, t)); return [2 * q[0] - p[0], 2 * q[1] - p[1]]; };
 const p1Rotate2 = (p, c, rad) => { const dx = p[0] - c[0], dy = p[1] - c[1], co = Math.cos(rad), si = Math.sin(rad); return [c[0] + dx * co - dy * si, c[1] + dx * si + dy * co]; };
 const p1MapEnt = (e, fn, id) => e.t === 'line' ? { id, t: 'line', a: fn(e.a), b: fn(e.b), c: 0 }
+  : e.t === 'circle' ? { id, t: 'circle', o: fn(e.o), r: e.r, c: 0 }
+  : e.t === 'spline' ? { id, t: 'spline', pts: e.pts.map(fn), c: 0 }
   : e.t === 'arc' ? { id, t: 'arc', s: fn(e.s), e: fn(e.e), m: fn(e.m), c: 0 }
     : { id, t: 'point', p: fn(e.p), c: 0 };
 /** the mirror of the selected entities about a line; null when there is no line or nothing is selected */
@@ -10892,6 +10975,8 @@ function skOverlay() {
   }
   const pen = a.pen || [];                      // the chain being drawn
   if (pen.length && skPtr) skDrawPath(svg, [...pen, skPtr], 'skpen', p);
+  if (a.tool === 'circle' && (a.pend || []).length === 1 && skPtr) { const c = a.pend[0], r = Math.hypot(skPtr[0] - c[0], skPtr[1] - c[1]); if (r > 0) skDrawPath(svg, p1Points({ t: 'circle', o: c, r }), 'skpen', p); }
+  if (a.tool === 'spline' && (a.spts || []).length) skDrawPath(svg, p1SplinePoints({ t: 'spline', pts: skPtr ? [...a.spts, skPtr] : a.spts }), 'skpen', p);
   if (a.tool === 'arc3' && (a.pend || []).length === 2 && skPtr) skDrawPath(svg, [...(a.pend || []), skPtr], 'skpen', p);
   if (a.tool === 'arcCenter' && (a.pend || []).length === 2 && skPtr) {
     const [c, s] = a.pend, r = Math.hypot(s[0] - c[0], s[1] - c[1]);
@@ -11153,6 +11238,30 @@ function renderBoundPanel(pr) {
 /* S21l: the Variable Fillet panel. It lists the body's edges with the ends the kernel reports; the picked edge is
  * filleted from the first radius at one end to the second at the other. A viewport click picks the edge nearest the
  * pointer (the same picker Boundary Surface uses), and the list stays for edges that overlap on screen. */
+/* Assembly test v5: Fillet / Chamfer by picking edges. Click edges in the viewport (or in the list), give the
+   radius, Build. The step records the edge numbers of the body as it stands now. */
+function renderEdgePickPanel(pr) {
+  const a = partArm, p = a.p; if (!Array.isArray(p.edges)) p.edges = []; if (p.r == null) p.r = 2;
+  const edges = (partShape && partShape.edges) || [], mm = (v) => f(v, 1), ch = p.mode === 'chamfer';
+  pr.append(h('h2', null, h('span', null, ch ? L('Chamfer (pick edges)', 'Chamfer (pilih tepi)') : L('Fillet (pick edges)', 'Fillet (pilih tepi)'))));
+  pr.append(h('p', { class: 'hint' }, L('Click each edge in the viewport (click again to drop it), give the size, then Build. A size the kernel cannot build is reported with the edges and the radius; the earlier steps stay.', 'Klik tiap tepi di viewport (klik lagi untuk melepas), isi ukurannya, lalu Bangun. Ukuran yang tidak bisa dibangun kernel dilaporkan bersama tepi dan radiusnya; step sebelumnya tetap.')));
+  pr.append(h('label', { class: 'skrow' }, h('span', null, ch ? L('Chamfer distance', 'Jarak chamfer') : L('Radius', 'Radius')),
+    h('span', { class: 'pnum' }, h('input', { type: 'number', min: 0.05, step: 'any', 'data-k': 'r', 'data-ep-r': '1', value: p.r, oninput: (e) => { partArm.p.r = e.target.value; } }), h('em', null, 'mm'))));
+  pr.append(h('p', { class: 'lphint', 'data-ep-count': String(p.edges.length) }, L(`${p.edges.length} edge(s) picked`, `${p.edges.length} tepi dipilih`) + (p.edges.length ? ': ' + p.edges.map((i) => i + 1).join(', ') : '')));
+  pr.append(edges.length ? h('ol', { class: 'sklist' }, edges.map((e, i) => {
+    const ends = s21gEdgePts(e);
+    const txt = ends.length >= 2 ? `(${mm(ends[0][0])}, ${mm(ends[0][1])}, ${mm(ends[0][2])}) → (${mm(ends[ends.length - 1][0])}, ${mm(ends[ends.length - 1][1])}, ${mm(ends[ends.length - 1][2])})` : '—';
+    return h('li', { class: p.edges.includes(i) ? 'on' : '', 'data-ep': String(i), onclick: () => { const s = partArm.p.edges; partArm.p.edges = s.includes(i) ? s.filter((x) => x !== i) : [...s, i]; renderCad(); } },
+      h('b', null, `${i + 1}. ${e.geomType}`), h('span', null, txt));
+  })) : h('p', { class: 'hint' }, L('No body yet: build one first, then its edges are listed here.', 'Belum ada body: bangun dulu, lalu tepinya didaftar di sini.')));
+  pr.append(h('div', { class: 'sktools' }, h('button', { class: 'chip primary', 'data-ep-go': '1', onclick: () => {
+    if (!partArm.p.edges.length) { a.note = L('Pick at least one edge first.', 'Pilih minimal satu tepi dulu.'); return renderCad(); }
+    if (!(+partArm.p.r > 0)) { a.note = L('The size must be above 0 mm.', 'Ukuran harus di atas 0 mm.'); return renderCad(); }
+    state.part.features.push({ id: Date.now().toString(36), type: 'edge', p: { mode: ch ? 'chamfer' : 'fillet', which: 'picked', r: +partArm.p.r, edges: [...partArm.p.edges].sort((x, y) => x - y) } });
+    partSel = state.part.features.length - 1; partArm = null; rebuildPart();
+  } }, L('Build', 'Bangun')), h('button', { class: 'chip', onclick: () => { partArm = null; renderCad(); } }, L('Cancel', 'Batal'))));
+  if (a.note) pr.append(h('div', { class: 'warnbox' }, a.note));
+}
 function renderVarPanel(pr) {
   const a = partArm, p = a.p;
   if (p.edge == null) p.edge = 0;
@@ -11204,6 +11313,14 @@ function renderVarPanel(pr) {
       partArm.p.face = i; renderCad();
       return;
     }
+    if (partArm.type === 'edgepick') {
+      const i = boundPickIndex(e.clientX, e.clientY);
+      if (i == null) return;
+      e.preventDefault(); e.stopPropagation();
+      const sel = partArm.p.edges || (partArm.p.edges = []);
+      partArm.p.edges = sel.includes(i) ? sel.filter((x) => x !== i) : [...sel, i];
+      return renderCad();
+    }
     if (partArm.type === 'vfillet') {
       const i = boundPickIndex(e.clientX, e.clientY);
       if (i == null) return;
@@ -11225,7 +11342,13 @@ function skCommit(list, note) {
   a.p.ents = p1Solve(a.p.ents, a.p.rels, a.p.dims);
   renderCad(); requestAnimationFrame(skOverlay);
 }
-function skFinishChain() { const a = skSession(); if (!a) return; a.pen = []; a.pend = []; a.tool = a.tool === 'cline' ? 'cline' : 'line'; renderCad(); requestAnimationFrame(skOverlay); }
+function skFinishChain() { const a = skSession(); if (!a) return;
+  if (a.tool === 'spline') { const sp = a.spts || []; a.spts = [];
+    if (sp.length >= 2) { a.p.ents = [...(a.p.ents || []), { id: skNextId(), t: 'spline', pts: sp.map((q) => [Math.round(q[0] * 1000) / 1000, Math.round(q[1] * 1000) / 1000]), c: 0 }];
+      a.note = L(`Spline added through ${sp.length} points${p1Same(sp[0], sp[sp.length - 1]) ? ', closed' : ''}.`, `Spline ditambahkan lewat ${sp.length} titik${p1Same(sp[0], sp[sp.length - 1]) ? ', tertutup' : ''}.`); }
+    else if (sp.length) a.note = L('A spline needs at least 2 points.', 'Spline butuh minimal 2 titik.');
+    a.pen = []; a.pend = []; renderCad(); requestAnimationFrame(skOverlay); return; }
+  a.pen = []; a.pend = []; a.tool = a.tool === 'cline' ? 'cline' : a.tool === 'circle' ? 'circle' : 'line'; renderCad(); requestAnimationFrame(skOverlay); }
 /** one click, by tool. `pt` is already snapped to the sketch plane. */
 function skClick(pt) {
   const a = skSession(); if (!a) return; const p = a.p;
@@ -11248,6 +11371,21 @@ function skClick(pt) {
     a.pen = [pt]; renderCad(); requestAnimationFrame(skOverlay); return;
   }
   if (a.tool === 'point') return add({ id: skNextId(), t: 'point', p: pt, c: 0 });
+  if (a.tool === 'circle') {
+    if (!a.pend || !a.pend.length) { a.pend = [pt]; a.note = L('Circle: now click a point on the rim (the radius).', 'Lingkaran: sekarang klik satu titik di tepinya (jari-jari).'); renderCad(); requestAnimationFrame(skOverlay); return; }
+    const c = a.pend[0], r = Math.hypot(pt[0] - c[0], pt[1] - c[1]); a.pend = [];
+    if (!(r > 1e-6)) { a.note = L('The rim point is the centre: give the circle a radius.', 'Titik tepi sama dengan pusat: beri lingkaran jari-jari.'); renderCad(); return; }
+    a.note = null; return add({ id: skNextId(), t: 'circle', o: c, r: Math.round(r * 1000) / 1000, c: 0 });
+  }
+  if (a.tool === 'spline') {
+    const sp = a.spts || (a.spts = []);
+    if (sp.length && Math.hypot(pt[0] - sp[sp.length - 1][0], pt[1] - sp[sp.length - 1][1]) < 1e-6) return;
+    sp.push(pt);
+    /* clicking the first point again closes the curve and ends it */
+    if (sp.length > 3 && p1Same(pt, sp[0])) { sp[sp.length - 1] = [...sp[0]]; return skFinishChain(); }
+    a.note = L(`Spline: ${sp.length} point(s). Keep clicking; double-click, Enter or End chain finishes it, clicking the first point closes it.`, `Spline: ${sp.length} titik. Terus klik; klik ganda, Enter, atau Akhiri rangkaian menyelesaikannya, klik titik pertama menutupnya.`);
+    renderCad(); requestAnimationFrame(skOverlay); return;
+  }
   if (a.tool === 'arc3') {
     if (!a.pend || !a.pend.length) { a.pend = [pt]; renderCad(); requestAnimationFrame(skOverlay); return; }
     if (a.pend.length === 1) { a.pend = [...a.pend, pt]; renderCad(); requestAnimationFrame(skOverlay); return; }
@@ -11294,7 +11432,8 @@ function skClick(pt) {
   if (a.tool === 'dim') {
     const hit = p1Hit(pt, ents, 2.5); if (!hit || hit.t === 'point') { a.note = L('Smart Dimension: click a line (length) or an arc (radius).', 'Smart Dimension: klik garis (panjang) atau busur (jari-jari).'); renderCad(); return; }
     const v = +a.val; if (!(v > 0)) { a.note = L('Give the dimension a value above 0.', 'Beri dimensi nilai di atas 0.'); renderCad(); return; }
-    a.p.dims = [...(p.dims || []), { id: skNextId(), t: hit.t === 'arc' ? 'radius' : 'length', e: [hit.id], value: v }];
+    if (hit.t === 'spline') { a.note = L('A spline has no single size: dimension the lines, arcs or circles around it, or fix it with Add Relation.', 'Spline tidak punya satu ukuran: beri dimensi pada garis, busur, atau lingkaran di sekitarnya, atau kunci dengan Tambah relasi.'); renderCad(); return; }
+    a.p.dims = [...(p.dims || []), { id: skNextId(), t: hit.t === 'arc' ? 'radius' : hit.t === 'circle' ? 'diameter' : 'length', e: [hit.id], value: v }];
     a.note = null; return skCommit(ents);
   }
   if (a.tool === 'rel') {
@@ -11452,7 +11591,7 @@ function skCorrectReject() { const a = skSession(); if (!a) return;
   a.note = L('Proposals rejected. Nothing moved.', 'Usulan ditolak. Tidak ada yang bergerak.'); renderCad(); requestAnimationFrame(skOverlay); }
 function renderSketchPanel(pr) {
   const a = skSession(), p = a.p, ents = p.ents || [], dof = p1DOF(ents, p.rels || [], p.dims || []), loop = p1OuterLoop(ents);
-  const tools = [['line', L('Line', 'Garis')], ['cline', L('Centerline', 'Centerline')], ['arc3', L('Arc 3-point', 'Busur 3 titik')],
+  const tools = [['line', L('Line', 'Garis')], ['circle', L('Circle', 'Lingkaran')], ['spline', L('Spline', 'Spline')], ['cline', L('Centerline', 'Centerline')], ['arc3', L('Arc 3-point', 'Busur 3 titik')],
     ['arcCenter', L('Arc centre', 'Busur pusat')], ['arcTangent', L('Tangent arc', 'Busur tangen')], ['point', L('Point', 'Titik')],
     ['fillet', L('Sketch Fillet', 'Fillet sketch')], ['offset', L('Offset', 'Offset')], ['trim', L('Trim', 'Trim')], ['extend', L('Extend', 'Extend')],
     ['dim', L('Smart Dimension', 'Smart Dimension')], ['rel', L('Add Relation', 'Tambah relasi')], ['fix', L('Sketch Correction', 'Koreksi sketch')],
@@ -11673,6 +11812,7 @@ function renderPartCad() {
   else if (partArm && partArm.type === 'delface') { renderDelPanel(pr); }
   else if (partArm && (partArm.type === 'surfbound' || partArm.type === 'boundboss')) { renderBoundPanel(pr); }
   else if (partArm && partArm.type === 'vfillet') { renderVarPanel(pr); }
+  else if (partArm && partArm.type === 'edgepick') { renderEdgePickPanel(pr); }
   else if (partArm) {
     pr.append(h('h2', null, h('span', null, partArm.n || L(`New ${FEAT[partArm.type].en}`, `${FEAT[partArm.type].id} baru`)), h('span', { class: 'phd' }, h('small', null, 'OpenCascade'))),
       h('p', { class: 'hint' }, partArm.d && partArm.d.en ? L(partArm.d.en, partArm.d.id) : (TOOL_GROUPS.find((g) => g[0] === partArm.type) || [null, null, ''])[2]),
@@ -11923,6 +12063,8 @@ const RIBBON = [
       T('Exit Sketch', 'check', 'on', 'Close the sketch form without saving anything, go back to the Features tab and extrude the sketch when you are ready.', 'Tutup formulir sketch tanpa menyimpan apa pun, kembali ke tab Fitur dan tarik sketch saat siap.', 'Finish Sketch', 'sketchExit')]],
     ['Draw', [T('Line', 'line', 'on', 'Free lines and polylines: click each point, double-click or Esc to end the chain. Snaps to 1 mm (Shift 0.1 mm) and to points already drawn.', 'Garis bebas dan polyline: klik tiap titik, dobel-klik atau Esc untuk mengakhiri. Menempel ke 1 mm (Shift 0,1 mm) dan ke titik yang sudah ada.', 'Polyline', { sk: 'line' }),
       T('Corner Rectangle', 'rect', 'on', 'Rectangle by width and height, centred where you place it.', 'Persegi panjang dengan lebar dan tinggi, berpusat di titik yang kamu tentukan.', 'Center Rectangle, 2-Point Rectangle', P('sketch', { prof: 'rect' })),
+      T('Circle (draw)', 'circle', 'on', 'Draw a circle with the mouse: click the centre, then a point on the rim. Give it a diameter with Smart Dimension, an Equal relation to another circle, and it closes a profile by itself.', 'Gambar lingkaran dengan mouse: klik pusat, lalu satu titik di tepinya. Beri diameter dengan Smart Dimension, relasi Equal ke lingkaran lain, dan ia menutup profil sendiri.', 'Circle sketch', { sk: 'circle' }),
+      T('Spline (draw)', 'spline', 'on', 'Draw a smooth curve with the mouse: click the points it passes through, double-click or Enter to finish, click the first point to close it. Built by the kernel as exact cubic Bézier segments.', 'Gambar kurva halus dengan mouse: klik titik-titik yang dilewatinya, klik ganda atau Enter untuk selesai, klik titik pertama untuk menutupnya. Dibangun kernel sebagai segmen Bézier kubik.', 'Spline sketch', { sk: 'spline' }),
       T('Circle', 'circle', 'on', 'Circle by centre and diameter.', 'Lingkaran dengan pusat dan diameter.', 'Center Diameter Circle', P('sketch', { prof: 'circle' })),
       T('Arc', 'arc', 'on', '3-point arc: click start, end, then a point the arc passes through. Centre-point and tangent arcs are in the sketch panel.', 'Busur 3 titik: klik awal, akhir, lalu satu titik yang dilewati busur. Busur titik-pusat dan tangen ada di panel sketch.', 'Centerpoint Arc, 3 Point Arc, Tangent Arc', { sk: 'arc3' }),
       T('Slot', 'slot', 'on', 'Straight slot by length and width.', 'Slot lurus dengan panjang dan lebar.', 'Straight Slot, Center Point Slot', P('sketch', { prof: 'slot' })),
@@ -11959,6 +12101,8 @@ const RIBBON = [
       T('Sphere', 'sphere', 'on', 'Sphere by diameter.', 'Bola dengan diameter.', 'Primitive Sphere', P('shape', { kind: 'sphere' }))]],
     ['Dress-up', [T('Fillet', 'fillet', 'on', 'Round vertical, top, bottom or all edges.', 'Bulatkan tepi tegak, atas, bawah, atau semua.', 'Edge Fillet, Round', P('edge', { mode: 'fillet' })),
       T('Chamfer', 'chamfer', 'on', 'Bevel vertical, top, bottom or all edges.', 'Miringkan tepi tegak, atas, bawah, atau semua.', 'Bevel', P('edge', { mode: 'chamfer' })),
+      T('Fillet (pick edges)', 'fillet', 'on', 'Click the edges to round in the viewport, give the radius, Build. A radius the kernel cannot build is reported with the edges.', 'Klik tepi yang mau dibulatkan di viewport, isi radius, Bangun. Radius yang tidak bisa dibangun kernel dilaporkan bersama tepinya.', 'Edge Fillet by selection', { part: 'edgepick', p: { mode: 'fillet' } }),
+      T('Chamfer (pick edges)', 'chamfer', 'on', 'Click the edges to bevel in the viewport, give the distance, Build.', 'Klik tepi yang mau dimiringkan di viewport, isi jarak, Bangun.', 'Chamfer by selection', { part: 'edgepick', p: { mode: 'chamfer' } }),
       T('Variable Fillet', 'fillet', 'on', 'Round one edge with a radius that changes from one end to the other: pick the edge in the list or in the viewport and give the two radii. The kernel builds the fillet with a radius law (BRepFilletAPI_MakeFillet), two equal radii give exactly the constant fillet, and the step records the material removed and the volume before and after, all measured. A radius that edge cannot carry is refused with both radii named.', 'Bulatkan satu tepi dengan radius yang berubah dari satu ujung ke ujung lain: pilih tepinya di daftar atau di viewport dan beri dua radius. Kernel membangun fillet dengan hukum radius (BRepFilletAPI_MakeFillet), dua radius yang sama persis menghasilkan fillet konstan, dan langkahnya mencatat material yang dibuang serta volume sebelum dan sesudah, semuanya hasil ukur. Radius yang tidak muat di tepi itu ditolak dengan kedua radiusnya disebut.', 'Face Fillet, Full Round', { part: 'vfillet' }),
       T('Shell', 'shell', 'on', 'Hollow the body with an open top or bottom.', 'Kosongkan body dengan sisi atas atau bawah terbuka.', 'Shell', P('wall')),
       T('Draft', 'draft', 'on', 'Taper the \u00b1X or \u00b1Y faces about a neutral plane, so the part leaves the mould.', 'Miringkan muka \u00b1X atau \u00b1Y terhadap bidang netral, supaya part bisa lepas dari cetakan.', 'Draft Angle', P('draft')),
@@ -12030,6 +12174,8 @@ const RIBBON = [
     ['Mates', [T('Mate', 'mate', 'on', 'Mate the selected component onto the part under it: the two holes line up concentric and the faces flush. The kernel checks the result by pushing a probe rod of the hole diameter through both holes (it must hit 0 mm\u00b3) and a rod 2 mm larger (it must hit material, so the hole is really drilled).', 'Mate komponen terpilih ke part di bawahnya: dua lubang menjadi konsentris dan muka rata. Kernel mengecek hasilnya dengan menusukkan batang probe seukuran lubang menembus kedua lubang (harus 0 mm\u00b3) dan batang 2 mm lebih besar (harus mengenai material, jadi lubangnya benar-benar ada).', 'Joint, Constrain, Assemble', 'asmMate'),
       T('Auto Assembly', 'auto', 'on', 'IDRIS places the parts with mates (bolt in hole, shaft in bore), finds interference and size mismatches with the kernel, fixes what is clear and asks you when a size must change, e.g. “the hole is for M5 but the bolt is M6: make the hole Ø6.6 or use M5?”', 'IDRIS memasang part dengan mate (baut ke lubang, poros ke bore), menemukan interferensi dan ukuran yang tidak cocok dengan kernel, memperbaiki yang jelas, dan bertanya saat ukuran harus berubah, mis. “lubangnya untuk M5 tapi bautnya M6: lubang jadi Ø6,6 atau pakai M5?”', 'SmartMates, As-built Joint', 'asmAuto', null, true)]],
     ['Review', [T('Interference Detection', 'intf', 'on', 'Common volume between every pair of components (OpenCascade), or the gearbox assembly review.', 'Volume irisan antar setiap pasang komponen (OpenCascade), atau review assembly gearbox.', 'Interference, Clash', 'interf', ALT_GB),
+      T('Section View (assembly)', 'section', 'on', 'Cut the assembly view across X, Y or Z at a distance from its centre to see inside without exploding it. Only the view is cut; positions and the interference check stay as they are.', 'Potong tampilan assembly tegak lurus X, Y, atau Z pada jarak dari pusatnya untuk melihat bagian dalam tanpa meledakkan. Hanya tampilan yang dipotong; posisi dan cek interferensi tetap.', 'Section, Cutaway', 'asmSection'),
+      T('Mate by clicking faces', 'mate', 'on', 'Click a face of the component to move, then a face of the target: two flat faces become coincident (touching), two round faces become concentric. A pair that cannot mate says why.', 'Klik muka komponen yang digerakkan, lalu muka tujuan: dua muka datar jadi coincident (bersentuhan), dua muka bulat jadi konsentris. Pasangan yang tidak bisa di-mate memberi tahu sebabnya.', 'Smart Mate, Click Mate', 'asmClickMate'),
       T('Exploded View', 'explode', 'on', 'Slide the assembly components apart along Z with a distance slider; their real positions do not change.', 'Geser komponen assembly terpisah sepanjang Z dengan slider jarak; posisi aslinya tidak berubah.', 'Explode', 'asmExplode'),
       T('Bill of Materials', 'bom', 'on', 'Parts list from the assembly: name, quantity, material and mass from the kernel.', 'Daftar part dari assembly: nama, jumlah, material, dan massa dari kernel.', 'BOM, Parts List', 'asmBom'),
       T('Motion Study', 'motion', 'on', 'Turn the part through the travel in the number of steps you give and let the kernel fuse those poses into the swept envelope: its volume, how much it grows over the part, and how far it reaches in X, Y and Z — the clearance the travel needs. The part itself does not move. (To find the first contact against another component, that is Collision Detection.)', 'Putar part melalui lintasan dalam jumlah langkah yang kamu beri dan biarkan kernel menyatukan pose-pose itu jadi selubung sapuan: volumenya, pertambahannya terhadap part, dan sejauh mana ia mencapai X, Y, Z — ruang bebas yang dibutuhkan lintasan. Part-nya sendiri tidak bergerak. (Untuk mencari sentuhan pertama terhadap komponen lain, itu Collision Detection.)', 'Motion Link, Kinematics', { part: 'motion' }),
@@ -12221,6 +12367,40 @@ const LIB_PARTS = [
     ['shape', { kind: 'box', L: 60, W: 40, H: 30, x: 0, y: 0, z: 0, op: 'add' }], ['edge', { mode: 'chamfer', r: 1, which: 'top' }],
     ['hole', { type: 'tap', D: 8, M: 'M6', cbD: 14, cbH: 5, depthMode: 'value', depth: 15, x: -15, y: 0 }], ['repeat', { kind: 'line', count: 2, dx: 30, dy: 0, cx: 0, cy: 0, plane: 'YZ' }]]],
 ];
+/* Assembly test v5 (24 Dec 2026): more standard parts.
+   Keys: rows of DIN 6885-1 Tabel 1 (shaft range, b, h), the same rows the solver's keyways.py checks against; the length
+   is one value of the standard length series, chosen near 1.2 × the shaft diameter: change it in the part if the hub
+   needs another. Form A = both ends rounded (r = b/2), drawn as a slot and extruded by h.
+   Seals: boundary sizes d × D × b of radial shaft seals as listed in DIN 3760 / ISO 6194 catalogues; drawn as a ring with
+   a recess on one face, so lip, spring and metal case are not modelled and the kernel mass is not the catalogue mass. */
+const STD_KEYS = [{ d0: 12, d1: 17, b: 5, h: 5, L: 16 }, { d0: 17, d1: 22, b: 6, h: 6, L: 20 }, { d0: 22, d1: 30, b: 8, h: 7, L: 28 }, { d0: 30, d1: 38, b: 10, h: 8, L: 36 }, { d0: 38, d1: 44, b: 12, h: 8, L: 45 }];
+const STD_SEALS = [[20, 35, 7], [20, 40, 7], [25, 40, 7], [25, 47, 7], [25, 52, 7], [30, 47, 7], [30, 52, 7], [35, 52, 7], [35, 62, 7], [40, 62, 7]];
+function stdKeyPart(i) {
+  const k = STD_KEYS[i], t = Date.now().toString(36) + 'k';
+  return { id: t, name: `DIN 6885-1 A ${k.b}×${k.h}×${k.L}`, material: 'steel', std: { standard: 'DIN 6885-1', form: 'A', b: k.b, h: k.h, L: k.L, shaft: [k.d0, k.d1] },
+    features: [{ id: t + 0, type: 'sketch', p: { ...defaults('sketch'), prof: 'slot', W: k.L, Hh: k.b, plane: 'XY', at: 'value', off: 0, u: 0, v: 0 } },
+      { id: t + 1, type: 'push', p: { ...defaults('push'), dist: k.h, op: 'add', both: 'one' } }] };
+}
+function stdSealPart(i) {
+  const [d, D, b] = STD_SEALS[i], t = Date.now().toString(36) + 's', rim = Math.min(3, (D - d) / 6);
+  return { id: t, name: `Radial seal ${d}×${D}×${b}`, material: 'rubber', std: { standard: 'DIN 3760 / ISO 6194', form: 'A', d, D, b, simplified: true },
+    features: [{ id: t + 0, type: 'shape', p: { ...defaults('shape'), kind: 'tube', D, Di: d, H: b, x: 0, y: 0, z: 0, op: 'add' } },
+      { id: t + 1, type: 'shape', p: { ...defaults('shape'), kind: 'tube', D: +(D - 2 * rim).toFixed(3), Di: +(d + 2 * rim).toFixed(3), H: b, x: 0, y: 0, z: +(b * 0.3).toFixed(3), op: 'cut' } }] };
+}
+async function assyInsertNutWasher(kind, M) {
+  const a = state.assy2; if (!a) return;
+  try { const dm = await catBoltDims(M);
+    if (kind === 'nut') { if (!(dm.nut.m > 0 && dm.nut.s > 0)) throw new Error(L(`the catalog has no ISO 4032 nut size for ${M}`, `katalog tidak punya ukuran mur ISO 4032 untuk ${M}`));
+      a.comps.push({ cid: assyNextId(), src: 'nut', nut: { ...dm.nut, d: dm.d }, name: `ISO 4032 ${M}`, t: [0, 0, 0], rz: 0 }); }
+    else { if (!(dm.washer.d1 > 0 && dm.washer.d2 > 0 && dm.washer.h > 0)) throw new Error(L(`the catalog has no ISO 7089 washer size for ${M}`, `katalog tidak punya ukuran ring ISO 7089 untuk ${M}`));
+      a.comps.push({ cid: assyNextId(), src: 'washer', washer: { ...dm.washer }, name: `ISO 7089 ${M}`, t: [0, 0, 0], rz: 0 }); }
+    assySel = a.comps[a.comps.length - 1].cid; await assyRebuild(false);
+    const c = a.comps[a.comps.length - 1];
+    say(para(kind === 'nut' ? L(`ISO 4032 ${M} nut inserted: m ${f(dm.nut.m, 2)} mm, s ${f(dm.nut.s, 2)} mm (solver catalog). Move it or mate it by clicking faces.`, `Mur ISO 4032 ${M} dimasukkan: m ${f(dm.nut.m, 2)} mm, s ${f(dm.nut.s, 2)} mm (katalog solver). Pindahkan atau mate dengan klik muka.`)
+      : L(`ISO 7089 ${M} washer inserted: d1 ${f(dm.washer.d1, 2)}, d2 ${f(dm.washer.d2, 2)}, h ${f(dm.washer.h, 2)} mm (solver catalog).`, `Ring ISO 7089 ${M} dimasukkan: d1 ${f(dm.washer.d1, 2)}, d2 ${f(dm.washer.d2, 2)}, h ${f(dm.washer.h, 2)} mm (katalog solver).`), 'm'));
+    void c;
+  } catch (e) { say(para(L(`${kind === 'nut' ? 'Nuts' : 'Washers'} come from the solver catalog, which did not answer (${e.message}).`, `${kind === 'nut' ? 'Mur' : 'Ring'} diambil dari katalog solver, yang tidak menjawab (${e.message}).`), 'm')); }
+}
 function libPart(i) {
   const [en, id, , mat, feats] = LIB_PARTS[i], t = Date.now().toString(36);
   return { id: t + 'lib', name: L(en, id), material: mat, features: feats.map(([type, p], k) => ({ id: t + k, type, p: { ...defaults(type), ...p } })) };
@@ -12994,6 +13174,14 @@ function assyBuildCaption(i, n, c, done) {
   box.append(h('div', { class: 'lb-step', 'data-assy-step': String(i) }, `Part ${i}/${n} \u00b7 ${c.name}`),
     h('div', { class: 'lb-btns' }, h('button', { class: 'chip', 'data-assy-skip': '1', onclick: () => { assyLiveSkip = true; assyBuildCaption(0, 0, {}, true); } }, L('Skip to the end', 'Lewati ke akhir'))));
 }
+/* Assembly test v5: every component gets its own colour, picked by its place in the assembly (golden angle on the
+   hue wheel, so neighbours never look alike); fasteners are a darker tone of theirs. The tree shows the same swatch. */
+function assyColour(i, fastener) {
+  const hh = (i * 137.508 + 205) % 360, ss = fastener ? 0.35 : 0.58, ll = fastener ? 0.42 : 0.58;
+  const fx = (n) => { const k = (n + hh / 30) % 12, a = ss * Math.min(ll, 1 - ll); return ll - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+  return [fx(0), fx(8), fx(4)];
+}
+const assyColourCss = (i, fastener) => 'rgb(' + assyColour(i, fastener).map((v) => Math.round(v * 255)).join(',') + ')';
 async function assyRebuild(fit) {
   const a = state.assy2; if (!a) return; assyBusy = true; renderCad(); const _t0 = performance.now(); setDoneWorking(0, a.comps.length);
   const parts = [], info = [], viewCids = []; let relinked = false;
@@ -13030,7 +13218,8 @@ async function assyRebuild(fit) {
         if (c.mir) sh = sh.mirror(c.mir);
         const m = sh.mesh({ tolerance: 0.05, angularTolerance: 0.2 }), bb = sh.boundingBox.bounds;
         info.push({ cid: c.cid, ok: true, shape: sh, bounds: [[...bb[0]], [...bb[1]]], vol: R.measureVolume(sh), ...(lastFailed.length ? { failed: lastFailed } : {}) });
-        parts.push({ buf: meshToSTL(zUp(m)), kind: ['bolt', 'nut', 'washer'].includes(c.src) ? 'fastener' : 'part', name: c.name }); viewCids.push(c.cid); }
+        const fast = ['bolt', 'nut', 'washer'].includes(c.src);
+        parts.push({ buf: meshToSTL(zUp(m)), kind: fast ? 'fastener' : 'part', name: c.name, colour: assyColour(i, fast) }); viewCids.push(c.cid); }
       catch (e) { info.push({ cid: c.cid, ok: false, err: String((e && e.message) || e).slice(0, 200) }); }
     }
     a.info = info; a.viewCids = viewCids;
@@ -13376,7 +13565,14 @@ function assyPicker() {
     h('h3', null, L('Your saved parts', 'Part tersimpan')), saved.length ? h('div', { class: 'lib-g' }, saved.map((x) => card(x.name, x.gen ? L('generated · parameters', 'generate · parameter') : L(`${x.features.length} steps`, `${x.features.length} langkah`), x.gen ? L('code', 'kode') : L('feature tree', 'pohon fitur'), () => assyInsertPart(x))))
       : h('p', { class: 'hint' }, L('No saved parts yet.', 'Belum ada part tersimpan.')),
     h('h3', null, L('Library parts', 'Part Library')), h('div', { class: 'lib-g' }, LIB_PARTS.map(([en, id, sub], i) => card(L(en, id), sub, 'OpenCascade', () => assyInsertPart(libPart(i))))),
-    h('h3', null, L('Standard bolt (solver catalog)', 'Baut standar (katalog solver)')), h('div', { class: 'lib-g' }, ['M3', 'M4', 'M5', 'M6', 'M8', 'M10'].map((M) => card(`ISO 4762 ${M}`, L('socket head cap screw, thread not modelled', 'baut kepala silinder, ulir tidak dimodelkan'), 'catalog', () => assyInsertBolt(M))))));
+    h('h3', null, L('Standard bolt (solver catalog)', 'Baut standar (katalog solver)')), h('div', { class: 'lib-g' }, ['M3', 'M4', 'M5', 'M6', 'M8', 'M10'].map((M) => card(`ISO 4762 ${M}`, L('socket head cap screw, thread not modelled', 'baut kepala silinder, ulir tidak dimodelkan'), 'catalog', () => assyInsertBolt(M)))),
+    h('h3', null, L('Standard nut and washer (solver catalog)', 'Mur dan ring standar (katalog solver)')), h('div', { class: 'lib-g' }, ['M3', 'M4', 'M5', 'M6', 'M8', 'M10'].flatMap((M) => [
+      card(`ISO 4032 ${M}`, L('hex nut, thread not modelled', 'mur segi enam, ulir tidak dimodelkan'), 'catalog', () => assyInsertNutWasher('nut', M)),
+      card(`ISO 7089 ${M}`, L('plain washer', 'ring datar'), 'catalog', () => assyInsertNutWasher('washer', M))])),
+    h('h3', null, L('Parallel key DIN 6885-1 form A', 'Pasak sejajar DIN 6885-1 bentuk A')), h('div', { class: 'lib-g' }, STD_KEYS.map((k, i) =>
+      card(`${k.b} × ${k.h} × ${k.L}`, L(`shaft over ${k.d0} to ${k.d1} mm · rounded ends`, `poros di atas ${k.d0} s.d. ${k.d1} mm · ujung bulat`), 'standard', () => assyInsertPart(stdKeyPart(i))))),
+    h('h3', null, L('Radial shaft seal DIN 3760 form A (simplified)', 'Seal poros radial DIN 3760 bentuk A (disederhanakan)')), h('div', { class: 'lib-g' }, STD_SEALS.map((q, i) =>
+      card(`${q[0]} × ${q[1]} × ${q[2]}`, L('d × D × b · lip and spring not modelled', 'd × D × b · bibir dan pegas tidak dimodelkan'), 'catalog', () => assyInsertPart(stdSealPart(i)))))));
   document.body.append(d);
 }
 /* ---- S19: the moves the kernel measures (pattern, mirror, mate, collision) -----------------------------------------
@@ -13481,8 +13677,8 @@ function asmCollide(R, moving, others, o) {
   return { axis: ['x', 'y', 'z'][ax], step, travel, steps: n, first, maxV };
 }
 /* ---- S19 UI: the four ribbon tools, on the assembly the engineer already has open */
-const ASM_ARGS = { pattern: { kind: 'linear', count: 3, dx: 40, dy: 0, cx: 0, cy: 0 }, mirror: { plane: 'YZ' }, collide: { axis: 'x', travel: 60, step: 5 }, mate: { moving: '', target: '', type: 'both', offset: 0 } };
-const ASM_TOOL_NAME = { pattern: ['Component pattern', 'Pola komponen'], mirror: ['Mirror components', 'Cermin komponen'], collide: ['Collision detection', 'Deteksi tabrakan'], mate: ['Mate', 'Mate'] };
+const ASM_ARGS = { pattern: { kind: 'linear', count: 3, dx: 40, dy: 0, cx: 0, cy: 0 }, mirror: { plane: 'YZ' }, collide: { axis: 'x', travel: 60, step: 5 }, mate: { moving: '', target: '', type: 'both', offset: 0 }, section: { axis: 'X', off: 0, flip: 'no' } };
+const ASM_TOOL_NAME = { pattern: ['Component pattern', 'Pola komponen'], mirror: ['Mirror components', 'Cermin komponen'], collide: ['Collision detection', 'Deteksi tabrakan'], mate: ['Mate', 'Mate'], section: ['Section view', 'Tampilan potong'] };
 let asmTool = null;
 function asmPickComp() {
   const a = state.assy2; if (!a) return { refuse: 'assembly' };
@@ -13600,6 +13796,15 @@ async function asmCollideRun() {
     : L(`No collision: ${p.c.name} travels ${f(res.travel, 2)} mm along ${res.axis} in ${f(res.step, 2)} mm steps (${res.steps} steps) and the common volume stays 0.00 mm\u00b3 (OpenCascade).`,
       `Tidak ada tabrakan: ${p.c.name} bergerak ${f(res.travel, 2)} mm sepanjang ${res.axis} dalam langkah ${f(res.step, 2)} mm (${res.steps} langkah) dan volume irisannya tetap 0,00 mm\u00b3 (OpenCascade).`)));
 }
+function asmSectionRun(o, on) {
+  if (typeof viewer === 'undefined' || !viewer) return;
+  viewer.setSectionPlane(o.axis, +o.off || 0, o.flip === 'yes');
+  if (on) { if (!viewer.section) viewer.setSection(true); }
+  else if (viewer.section) viewer.setSection(false);
+  const b = document.getElementById('bSection'); if (b) b.classList.toggle('on', !!viewer.section);
+  say(para(on ? L(`Section view on: cut across ${o.axis} at ${f(+o.off || 0, 1)} mm from the centre of the assembly, ${o.flip === 'yes' ? 'the side above' : 'the side below'} the plane shown. Only the view is cut.`, `Tampilan potong aktif: dipotong tegak lurus ${o.axis} di ${f(+o.off || 0, 1)} mm dari pusat assembly, ${o.flip === 'yes' ? 'sisi di atas' : 'sisi di bawah'} bidang yang tampil. Hanya tampilan yang dipotong.`)
+    : L('Section view off: the whole assembly is shown again.', 'Tampilan potong mati: assembly tampil utuh lagi.'), 'm'));
+}
 function asmToolPanel() {
   const kind = asmTool, o = ASM_ARGS[kind]; if (!kind || !o) return null;
   const num = (k, lab, unit) => h('label', null, h('span', null, lab), h('span', { class: 'pnum' }, h('input', { type: 'number', step: 'any', value: o[k], 'data-k': k, oninput: (e) => { o[k] = +e.target.value; } }), h('em', null, unit)));
@@ -13615,21 +13820,33 @@ function asmToolPanel() {
     ? [pick('kind', L('Kind', 'Jenis'), [['linear', L('Linear', 'Linear')], ['circular', L('Circular', 'Melingkar')]]), num('count', L('Copies', 'Salinan'), ''),
       o.kind === 'circular' ? num('cx', L('Centre X', 'Pusat X'), 'mm') : num('dx', L('Pitch X', 'Jarak X'), 'mm'),
       o.kind === 'circular' ? num('cy', L('Centre Y', 'Pusat Y'), 'mm') : num('dy', L('Pitch Y', 'Jarak Y'), 'mm')]
+    : kind === 'section' ? [pick('axis', L('Axis', 'Sumbu'), [['X', 'X'], ['Y', 'Y'], ['Z', 'Z']]), num('off', L('Offset', 'Offset'), 'mm'),
+      pick('flip', L('Side', 'Sisi'), [['no', L('Below', 'Bawah')], ['yes', L('Above', 'Atas')]])]
     : kind === 'mirror' ? [pick('plane', L('Plane through the origin', 'Bidang lewat titik nol'), [['YZ', 'YZ'], ['XZ', 'XZ'], ['XY', 'XY']])]
       : [pick('axis', L('Travel axis', 'Sumbu gerak'), [['x', 'X'], ['y', 'Y'], ['z', 'Z']]), num('travel', L('Travel', 'Jarak'), 'mm'), num('step', L('Step', 'Langkah'), 'mm')];
   const hint = { pattern: L('Each copy is a solid the kernel builds; copies are checked against each other by common volume.', 'Tiap salinan solid yang dibangun kernel; salinan dicek satu sama lain lewat volume irisan.'),
     mirror: L('The copy is the kernel\u2019s mirrored solid; it must keep the volume of its source.', 'Salinannya solid cermin kernel; volumenya harus sama dengan asalnya.'),
+    section: L('Only the view is cut: the parts, their positions and the interference check do not change. Cut faces show in orange.', 'Hanya tampilan yang dipotong: part, posisinya, dan cek interferensi tidak berubah. Muka potong tampil oranye.'),
     collide: L('The component is moved only in the check; its real position does not change.', 'Komponen hanya digerakkan di dalam pengecekan; posisi aslinya tidak berubah.'),
     mate: L('The moving component is placed by the mate and stays there when Auto Assembly runs. The kernel probes the joint and the clash check follows.', 'Komponen yang digerakkan diposisikan oleh mate dan tetap di sana saat Auto Assembly berjalan. Kernel memprobe sambungannya dan cek tabrakan menyusul.') }[kind];
-  const run = { pattern: asmPatternRun, mirror: asmMirrorRun, collide: asmCollideRun, mate: () => asmMateRun(o) }[kind];
+  const run = { pattern: asmPatternRun, mirror: asmMirrorRun, collide: asmCollideRun, mate: () => asmMateRun(o), section: () => asmSectionRun(o, true) }[kind];
+  if (kind === 'section') return h('div', { class: 'gen-src', id: 'asmTool', 'data-tool': kind }, h('b', null, L(...ASM_TOOL_NAME[kind])), h('p', { class: 'hint' }, hint),
+    h('div', { class: 'pform', style: 'grid-template-columns:1fr 1fr;gap:6px 10px' }, rows),
+    h('div', { class: 'pact' }, h('button', { class: 'chip primary', 'data-sec-on': '1', onclick: () => run() }, L('Cut the view', 'Potong tampilan')),
+      h('button', { class: 'chip', 'data-sec-off': '1', onclick: () => asmSectionRun(o, false) }, L('Whole view', 'Tampilan utuh')),
+      h('button', { class: 'chip', onclick: () => { asmTool = null; renderCad(); } }, L('Close', 'Tutup'))));
   return h('div', { class: 'gen-src', id: 'asmTool', 'data-tool': kind }, h('b', null, L(...ASM_TOOL_NAME[kind])), h('p', { class: 'hint' }, hint),
     h('div', { class: 'pform', style: 'grid-template-columns:1fr 1fr;gap:6px 10px' }, rows),
     h('div', { class: 'pact' }, h('button', { class: 'chip primary', onclick: () => run() }, L('Run', 'Jalankan')), h('button', { class: 'chip', onclick: () => { asmTool = null; renderCad(); } }, L('Close', 'Tutup'))));
 }
 { const ra3 = ribAct; ribAct = function (act) {
-    if (act === 'asmPattern' || act === 'asmMirror' || act === 'asmCollide' || act === 'asmMate') {
+    if (act === 'asmClickMate') {
       if (!state.assy2) { say(para(L('Start an assembly first: Insert Component brings saved parts, Library parts or ISO bolts into one.', 'Mulai assembly dulu: Insert Component memasukkan part tersimpan, part Library, atau baut ISO ke satu assembly.'), 'm')); return; }
-      asmTool = act === 'asmPattern' ? 'pattern' : act === 'asmMirror' ? 'mirror' : act === 'asmMate' ? 'mate' : 'collide';
+      asmClick = { step: 1 }; asmTool = null; if (viewer) viewer.setFaceSel(null, null); renderCad(); if (typeof setLpTab === 'function') setLpTab('tree');
+      say(para(L('Mate by clicking: click a face of the component to move, then a face of the target.', 'Mate dengan klik: klik muka komponen yang digerakkan, lalu muka tujuan.'), 'm')); return; }
+    if (act === 'asmPattern' || act === 'asmMirror' || act === 'asmCollide' || act === 'asmMate' || act === 'asmSection') {
+      if (!state.assy2) { say(para(L('Start an assembly first: Insert Component brings saved parts, Library parts or ISO bolts into one.', 'Mulai assembly dulu: Insert Component memasukkan part tersimpan, part Library, atau baut ISO ke satu assembly.'), 'm')); return; }
+      asmTool = act === 'asmPattern' ? 'pattern' : act === 'asmMirror' ? 'mirror' : act === 'asmMate' ? 'mate' : act === 'asmSection' ? 'section' : 'collide';
       if (asmTool === 'mate') { ASM_ARGS.mate.moving = ''; ASM_ARGS.mate.target = ''; }
       renderCad(); if (typeof setLpTab === 'function') setLpTab('tree'); const el = document.getElementById('asmTool'); if (el) el.scrollIntoView({ block: 'nearest' }); return; }
     return ra3.apply(this, arguments); };
@@ -13814,7 +14031,7 @@ function renderAssyCad() {
   lf.append(h('div', { class: 'hd' }, h('span', null, L('Assembly tree', 'Pohon assembly')), h('small', null, 'OpenCascade')),
     h('ol', { class: 'pft' }, a.comps.map((c) => { const inf = info.find((x) => x.cid === c.cid);
       return h('li', { class: (assySel === c.cid ? 'on ' : '') + (inf && !inf.ok ? 'err' : '') }, h('button', { class: 'pfn', onclick: () => { assySel = c.cid; renderCad(); } },
-        h('span', { class: 'cdot ' + (inf ? inf.ok ? (inf.failed ? 'warn' : 'ok') : 'bad' : ''), 'aria-hidden': 'true' }), h('b', null, c.name + (inf && inf.failed ? L(` · ${inf.failed.length} step(s) left out`, ` · ${inf.failed.length} step dilewati`) : '')),
+        h('span', { class: 'cdot ' + (inf ? inf.ok ? (inf.failed ? 'warn' : 'ok') : 'bad' : ''), 'aria-hidden': 'true' }), h('span', { class: 'cswatch', 'data-swatch': assyColourCss(state.assy2.comps.indexOf(c), ['bolt', 'nut', 'washer'].includes(c.src)), style: `display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;background:${assyColourCss(state.assy2.comps.indexOf(c), ['bolt', 'nut', 'washer'].includes(c.src))}`, 'aria-hidden': 'true' }), h('b', null, c.name + (inf && inf.failed ? L(` · ${inf.failed.length} step(s) left out`, ` · ${inf.failed.length} step dilewati`) : '')),
         h('span', null, ['bolt', 'nut', 'washer'].includes(c.src) ? L('standard part · catalog', 'part standar · katalog') : c.mir ? L(`mirror across ${c.mir} of ${(a.comps.find((q) => q.cid === c.mirrorOf) || {}).name || 'the component'}`, `cermin ${c.mir} dari ${(a.comps.find((q) => q.cid === c.mirrorOf) || {}).name || 'komponen'}`) : `x ${f(c.t[0], 1)} · y ${f(c.t[1], 1)} · z ${f(c.t[2], 1)} · ${f(c.rz, 0)}°`))); })),
     a.mates.length ? h('div', { class: 'gen-src' }, h('b', null, L('Mates', 'Mate')), ...a.mates.map((m) => h('p', { class: 'hint' }, L(`${m.M}×${m.L || '?'} · concentric + flush · ${a.comps.find((c) => c.cid === m.upper).name} → ${a.comps.find((c) => c.cid === m.lower).name}`, `${m.M}×${m.L || '?'} · konsentris + rata · ${a.comps.find((c) => c.cid === m.upper).name} → ${a.comps.find((c) => c.cid === m.lower).name}`)))) : '',
     h('div', { class: 'pact', style: 'padding:8px 12px;flex-wrap:wrap' }, h('button', { class: 'chip', disabled: assyBusy, onclick: assyPicker }, L('Insert component', 'Masukkan komponen')),
@@ -13826,6 +14043,7 @@ function renderAssyCad() {
     (a.joints || []).length ? h('div', { class: 'gen-src' }, h('b', null, L('Mates (kernel probe)', 'Mate (probe kernel)')), ...(a.joints).map((m) => h('p', { class: 'hint' }, L(`${(a.comps.find((c) => c.cid === m.upper) || {}).name || m.upper} \u2192 ${(a.comps.find((c) => c.cid === m.lower) || {}).name || m.lower} \u00b7 ${m.d ? `\u00d8${f(m.d, 1)} concentric, faces flush \u00b7 probe ${f(m.clear, 2)} mm\u00b3 clear, ${f(m.wall, 2)} mm\u00b3 material` : 'faces flush'} \u00b7 gap ${f(m.gap, 3)} mm`,
       `${(a.comps.find((c) => c.cid === m.upper) || {}).name || m.upper} \u2192 ${(a.comps.find((c) => c.cid === m.lower) || {}).name || m.lower} \u00b7 ${m.d ? `\u00d8${f(m.d, 1)} konsentris, muka rata \u00b7 probe ${f(m.clear, 2)} mm\u00b3 bebas, ${f(m.wall, 2)} mm\u00b3 material` : 'muka rata'} \u00b7 celah ${f(m.gap, 3)} mm`)))) : '',
     asmToolPanel() || "",   /* Element.append(null) writes the word "null" into the panel */
+    (typeof asmClickMatePanel === "function" && asmClickMatePanel()) || "",
     h('div', { class: 'pdoc' }, h('button', { class: 'linkbtn', id: 'assyRenameBtn', onclick: () => assyRenameDialog('asm') }, L('Rename', 'Ganti nama')), ' · ', h('button', { class: 'linkbtn', onclick: assyLeave }, L('Close assembly', 'Tutup assembly'))));
   const pr = propsEl(); pr.innerHTML = '';
   const c = a.comps.find((x) => x.cid === assySel);
@@ -13841,7 +14059,7 @@ function renderAssyCad() {
           h('button', { class: 'linkbtn', 'data-idris-action': 'assy.unlink', onclick: () => { delete c.link; saveAssy(); renderCad(); say(para(L(`“${c.name}” is unlinked: it keeps its current shape.`, `“${c.name}” dilepas: bentuknya tetap seperti sekarang.`), 'm')); } }, L('Unlink', 'Lepas tautan')))
         : h('p', { class: 'm' }, L('Not linked: this copy keeps its own feature tree.', 'Tidak terhubung: salinan ini memakai pohon fiturnya sendiri.'))) : null,
       h('div', { class: 'pform' }, num('x', L('Position X', 'Posisi X')), num('y', L('Position Y', 'Posisi Y')), num('z', L('Position Z', 'Posisi Z')), ...(c.src === 'part' ? [num('rx', L('Rotation about X', 'Putaran sumbu X')), num('ry', L('Rotation about Y', 'Putaran sumbu Y'))] : []), num('rz', L('Rotation about Z', 'Putaran sumbu Z')),
-        h('div', { class: 'pact' }, h('button', { class: 'chip primary', disabled: assyBusy, onclick: () => { c.t = [+ed.x || 0, +ed.y || 0, +ed.z || 0]; c.rz = +ed.rz || 0; c.rx = +ed.rx || 0; c.ry = +ed.ry || 0; c.manual = c.src === 'bolt' ? true : c.manual; if (c.src === 'part') c.placed = true; a.clashDone = false; assyRebuild(false); } }, L('Move', 'Pindahkan')),
+        h('div', { class: 'pact' }, h('button', { class: 'chip primary', 'data-assy-move': '1', onclick: () => assyMoveApply(c, ed) }, L('Move', 'Pindahkan')),
           h('button', { class: 'chip', disabled: assyBusy, onclick: () => { a.comps = a.comps.filter((x) => x.cid !== c.cid); a.mates = a.mates.filter((m) => m.upper !== c.cid && m.lower !== c.cid && m.bolt !== c.cid); assySel = null; a.clashDone = false; assyRebuild(false); } }, L('Remove', 'Hapus')))),
       h('div', { class: 'pact', style: 'flex-wrap:wrap' }, h('button', { class: 'chip', id: 'assyPlaceFace', disabled: assyBusy, title: L('Click a face of another component in the 3D view first.', 'Klik dulu muka komponen lain di tampilan 3D.'),
         onclick: () => assyPlaceOnFace(c) }, L('Place on picked face', 'Taruh di muka terpilih'))),
@@ -13959,6 +14177,132 @@ async function finishComponent() {
   await assyRebuild(true);                 /* the stack height comes from the built components */
   assyInsertPart(copy);
 }
+/* Assembly test v5 (24 Dec 2026): Move never fails silently. A busy rebuild, a field that is not a number or a
+   component that does not build after the move each get a sentence; a good move says where the component is now. */
+async function assyMoveApply(c, ed) {
+  const a = state.assy2; if (!a || !c) return;
+  if (assyBusy) return say(para(L('The assembly is still rebuilding: the move was not applied. Press Move again when the rebuild finishes.', 'Assembly masih membangun ulang: perpindahan belum diterapkan. Tekan Pindahkan lagi setelah rebuild selesai.'), 'm'));
+  const keys = ['x', 'y', 'z', 'rx', 'ry', 'rz'], bad = keys.filter((k) => ed[k] !== undefined && !Number.isFinite(+ed[k]));
+  if (bad.length) return say(para(L(`Not moved: ${bad.join(', ')} is not a number.`, `Tidak dipindah: ${bad.join(', ')} bukan angka.`), 'm'));
+  const before = { t: [...c.t], rx: c.rx, ry: c.ry, rz: c.rz };
+  c.t = [+ed.x || 0, +ed.y || 0, +ed.z || 0]; c.rz = +ed.rz || 0; c.rx = +ed.rx || 0; c.ry = +ed.ry || 0;
+  c.manual = c.src === 'bolt' ? true : c.manual; if (c.src === 'part') c.placed = true; a.clashDone = false;
+  try { await assyRebuild(false); }
+  catch (e) { Object.assign(c, before); return say(para(L(`The move could not be rebuilt and was undone: ${String((e && e.message) || e).slice(0, 160)}`, `Perpindahan tidak bisa dibangun ulang dan dibatalkan: ${String((e && e.message) || e).slice(0, 160)}`), 'm')); }
+  const inf = assyInfo(c.cid);
+  if (!inf || !inf.ok) return say(para(L(`${c.name} was moved but did not build there: ${(inf && inf.err) || 'no geometry'}.`, `${c.name} dipindah tapi tidak terbangun di sana: ${(inf && inf.err) || 'tanpa geometri'}.`), 'm'));
+  const clash = (a.clash || []).filter((x) => x.a === c.name || x.b === c.name);
+  say(para(L(`${c.name} moved to X ${f(c.t[0], 2)}, Y ${f(c.t[1], 2)}, Z ${f(c.t[2], 2)} mm, rotation X ${f(c.rx, 1)}°, Y ${f(c.ry, 1)}°, Z ${f(c.rz, 1)}°.${a.clashDone ? (clash.length ? ` It overlaps ${clash.length} component(s) (see Interference).` : ' No overlap with the other components (OpenCascade common volume).') : ''}`,
+    `${c.name} dipindah ke X ${f(c.t[0], 2)}, Y ${f(c.t[1], 2)}, Z ${f(c.t[2], 2)} mm, putaran X ${f(c.rx, 1)}°, Y ${f(c.ry, 1)}°, Z ${f(c.rz, 1)}°.${a.clashDone ? (clash.length ? ` Bertumpuk dengan ${clash.length} komponen (lihat Interference).` : ' Tidak bertumpuk dengan komponen lain (volume irisan OpenCascade).') : ''}`), 'm'));
+}
+/* Assembly test v5: Mate by clicking geometry. First click: a face of the component to move. Second click: a face of
+   the target. The picked point is matched to the nearest B-rep face of each built solid, then:
+   flat + flat (parallel, facing each other) → coincident: the moving part slides along the normal until they touch;
+   flat + flat facing the same way → aligned (coplanar), said as such;
+   round + round (parallel axes) → concentric: the moving axis is moved onto the target axis, the radii are reported;
+   anything else → a sentence that says why it cannot mate and what to do. Nothing is rotated by the mate. */
+let asmClick = null;
+function assyPickPoint() {
+  const a = state.assy2, st = viewer && viewer.selTri; if (!a || !st || !Array.isArray(a.viewCids)) return null;
+  const cid = a.viewCids[st.i], p = viewer.parts && viewer.parts[st.i]; if (!cid || !p || !p.tris) return null;
+  const o = st.tri * 9, T = p.tris, c0 = viewer.center || [0, 0, 0];
+  const v = [0, 1, 2].map((k) => [T[o + k * 3] + c0[0], -(T[o + k * 3 + 2] + c0[2]), T[o + k * 3 + 1] + c0[1]]);
+  return { cid, pt: [0, 1, 2].map((k) => (v[0][k] + v[1][k] + v[2][k]) / 3) };
+}
+/** the B-rep face of `shape` nearest to point `pt`, read as a plane or a cylinder (kernel coordinates) */
+function assyFaceAt(R, shape, pt) {
+  const OC = typeof R.getOC === 'function' ? R.getOC() : null;
+  const vx = R.makeVertex ? R.makeVertex(pt) : null; let best = null, bestD = Infinity;
+  (shape.faces || []).forEach((fc, i) => {
+    let d = Infinity;
+    try { d = vx ? R.measureDistanceBetween(vx, fc) : Infinity; } catch (e) { /* unmeasurable face */ }
+    if (!(d < Infinity)) { try { const c = fc.center; d = Math.hypot(c.x - pt[0], c.y - pt[1], c.z - pt[2]); } catch (e) { /* skip */ } }
+    if (d < bestD) { bestD = d; best = { fc, i }; }
+  });
+  if (!best) return null;
+  const fc = best.fc, type = fc.geomType, out = { i: best.i, dist: bestD, type };
+  try {
+    if (type === 'PLANE') { const n = fc.normalAt(), c = fc.center; out.n = [n.x, n.y, n.z]; out.p = [c.x, c.y, c.z]; }
+    else if (type === 'CYLINDRE' && OC) {
+      const ad = new OC.BRepAdaptor_Surface(fc.wrapped, false), cyl = ad.Cylinder(), ax = cyl.Axis(), loc = ax.Location(), dir = ax.Direction();
+      out.o = [loc.X(), loc.Y(), loc.Z()]; out.d = [dir.X(), dir.Y(), dir.Z()]; out.r = cyl.Radius();
+      const q = fc.pointOnSurface(0.5, 0.5), nn = fc.normalAt(q), rr = [q.x - out.o[0], q.y - out.o[1], q.z - out.o[2]];
+      const along = rr[0] * out.d[0] + rr[1] * out.d[1] + rr[2] * out.d[2], rad = rr.map((x, k) => x - along * out.d[k]);
+      out.hole = (nn.x * rad[0] + nn.y * rad[1] + nn.z * rad[2]) < 0;
+      for (const ob of [dir, loc, ax, cyl, ad]) try { ob.delete(); } catch (e) { /* freed */ }
+    }
+  } catch (e) { out.err = String((e && e.message) || e); }
+  return out;
+}
+const v3dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+/** the translation that mates face m (moving) onto face t (target), or a refusal with its reason */
+function assyMateDelta(m, t) {
+  const deg = (x) => Math.acos(Math.max(-1, Math.min(1, x))) * 180 / Math.PI;
+  if (m.type === 'PLANE' && t.type === 'PLANE') {
+    const c = v3dot(m.n, t.n);
+    if (Math.abs(c) < 0.9999) return { refuse: 'angle', angle: Math.min(deg(c), deg(-c)) };
+    const dist = v3dot(t.p.map((x, k) => x - m.p[k]), t.n), delta = t.n.map((x) => x * dist);
+    return { kind: c < 0 ? 'coincident' : 'aligned', delta, gap: Math.abs(dist) };
+  }
+  if (m.type === 'CYLINDRE' && t.type === 'CYLINDRE') {
+    if (!m.o || !t.o) return { refuse: 'read' };
+    const c = v3dot(m.d, t.d);
+    if (Math.abs(c) < 0.9999) return { refuse: 'axis', angle: Math.min(deg(c), deg(-c)) };
+    const w = t.o.map((x, k) => x - m.o[k]), along = v3dot(w, t.d), delta = w.map((x, k) => x - along * t.d[k]);
+    return { kind: 'concentric', delta, gap: Math.hypot(...delta), rm: m.r, rt: t.r };
+  }
+  return { refuse: 'mixed', m: m.type, t: t.type };
+}
+async function asmClickMateRun(movingPick, targetPick) {
+  const a = state.assy2; if (!a) return;
+  const mc = a.comps.find((x) => x.cid === movingPick.cid), tc = a.comps.find((x) => x.cid === targetPick.cid);
+  if (!mc || !tc) return say(para(L('One of the picked components is no longer in the assembly. Pick again.', 'Salah satu komponen yang dipilih sudah tidak ada di assembly. Pilih lagi.'), 'm'));
+  if (mc.cid === tc.cid) return say(para(L(`Both faces belong to ${mc.name}. Pick a face of the component to move, then a face of a different component.`, `Kedua muka milik ${mc.name}. Pilih muka komponen yang digerakkan, lalu muka komponen lain.`), 'm'));
+  const mi = assyInfo(mc.cid), ti = assyInfo(tc.cid);
+  if (!mi || !mi.ok || !ti || !ti.ok) return say(para(L(`${!mi || !mi.ok ? mc.name : tc.name} did not build, so it has no faces to mate.`, `${!mi || !mi.ok ? mc.name : tc.name} tidak terbangun, jadi tidak punya muka untuk di-mate.`), 'm'));
+  const R = await kernel(), fm = assyFaceAt(R, mi.shape, movingPick.pt), ft = assyFaceAt(R, ti.shape, targetPick.pt);
+  const NM = { PLANE: L('flat', 'datar'), CYLINDRE: L('round (cylinder)', 'bulat (silinder)') }, nm = (x) => NM[x] || String(x || '?').toLowerCase();
+  if (!fm || !ft) return say(para(L('The kernel found no face at the picked point. Click directly on a face.', 'Kernel tidak menemukan muka di titik yang diklik. Klik tepat di sebuah muka.'), 'm'));
+  const res = assyMateDelta(fm, ft);
+  if (res.refuse) {
+    const why = { angle: L(`the two flat faces are ${f(res.angle, 1)}° apart, not parallel. Rotate ${mc.name} first (Move / Rotate), then mate.`, `kedua muka datar berselisih ${f(res.angle, 1)}°, tidak sejajar. Putar ${mc.name} dulu (Move / Rotate), lalu mate.`),
+      axis: L(`the two cylinder axes are ${f(res.angle, 1)}° apart, not parallel. Rotate ${mc.name} first (Move / Rotate), then mate.`, `kedua sumbu silinder berselisih ${f(res.angle, 1)}°, tidak sejajar. Putar ${mc.name} dulu (Move / Rotate), lalu mate.`),
+      mixed: L(`a ${nm(res.m)} face and a ${nm(res.t)} face do not mate here. Pick two flat faces (coincident) or two round faces (concentric).`, `muka ${nm(res.m)} dan muka ${nm(res.t)} tidak bisa di-mate di sini. Pilih dua muka datar (coincident) atau dua muka bulat (konsentris).`),
+      read: L('the kernel could not read the cylinder axis of one face.', 'kernel tidak bisa membaca sumbu silinder salah satu muka.') }[res.refuse];
+    asmClick = { step: 1 }; renderCad();
+    return say(para(L(`Not mated: ${why}`, `Tidak di-mate: ${why}`), 'm'));
+  }
+  const old = [...mc.t]; mc.t = mc.t.map((x, k) => +(x + res.delta[k]).toFixed(4)); mc.manual = true; mc.placed = true; a.clashDone = false;
+  const what = res.kind === 'concentric'
+    ? L(`concentric: ${mc.name} Ø ${f(2 * res.rm, 3)} mm on the axis of ${tc.name} Ø ${f(2 * res.rt, 3)} mm (moved ${f(res.gap, 3)} mm; diameter difference ${f(Math.abs(2 * res.rt - 2 * res.rm), 3)} mm)`, `konsentris: ${mc.name} Ø ${f(2 * res.rm, 3)} mm di sumbu ${tc.name} Ø ${f(2 * res.rt, 3)} mm (digeser ${f(res.gap, 3)} mm; selisih diameter ${f(Math.abs(2 * res.rt - 2 * res.rm), 3)} mm)`)
+    : res.kind === 'coincident' ? L(`coincident: the flat face of ${mc.name} now touches the flat face of ${tc.name} (moved ${f(res.gap, 3)} mm along the normal)`, `coincident: muka datar ${mc.name} kini menempel di muka datar ${tc.name} (digeser ${f(res.gap, 3)} mm searah normal)`)
+      : L(`aligned: the two flat faces point the same way, so ${mc.name}'s face is now in the plane of ${tc.name}'s face (flush, moved ${f(res.gap, 3)} mm). For touching faces pick a face that faces the target`, `sejajar: kedua muka datar menghadap arah yang sama, jadi muka ${mc.name} kini satu bidang dengan muka ${tc.name} (rata, digeser ${f(res.gap, 3)} mm). Untuk muka yang bersentuhan pilih muka yang menghadap tujuan`);
+  a.mates = a.mates || []; a.mates.push({ kind: 'click-' + res.kind, upper: mc.cid, lower: tc.cid, faces: [fm.i, ft.i], by: 'click' });
+  a.log = [...(a.log || []), L(`Mate by click — ${what}.`, `Mate dengan klik — ${what}.`)];
+  asmClick = { step: 1, last: { kind: res.kind, moving: mc.cid, target: tc.cid, delta: res.delta, from: old } };
+  viewer.setFaceSel(null, null);
+  await assyRebuild(false);
+  const clash = (a.clash || []).filter((x) => x.a === mc.name || x.b === mc.name);
+  say(para(L(`Mated, ${what}.${a.clashDone ? (clash.length ? ` Interference: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3`).join('; ')}.` : ' Interference: none (OpenCascade common volume).') : ' Run Interference Detection to check overlaps.'}`,
+    `Ter-mate, ${what}.${a.clashDone ? (clash.length ? ` Interferensi: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3`).join('; ')}.` : ' Interferensi: tidak ada (volume irisan OpenCascade).') : ' Jalankan Interference Detection untuk cek tumpang.'}`), 'm'));
+  renderCad();
+}
+function asmClickMatePanel() {
+  if (!asmClick || !state.assy2) return null;
+  const a = state.assy2, mv = asmClick.moving ? a.comps.find((x) => x.cid === asmClick.moving.cid) : null;
+  return h('div', { class: 'gen-src', id: 'asmClickMate', 'data-step': String(asmClick.moving ? 2 : 1) }, h('b', null, L('Mate by clicking faces', 'Mate dengan klik muka')),
+    h('p', { class: 'hint' }, asmClick.moving ? L(`Step 2: click a face of the target. ${mv ? mv.name : ''} will move onto it.`, `Langkah 2: klik muka tujuan. ${mv ? mv.name : ''} akan digerakkan ke sana.`)
+      : L('Step 1: click a face of the component to move. Flat on flat = coincident, round on round = concentric.', 'Langkah 1: klik muka komponen yang digerakkan. Datar ke datar = coincident, bulat ke bulat = konsentris.')),
+    h('div', { class: 'pact' }, asmClick.last ? h('button', { class: 'chip', 'data-cm-undo': '1', onclick: () => { const l = asmClick.last, c = a.comps.find((x) => x.cid === l.moving); if (c) { c.t = [...l.from]; a.mates = (a.mates || []).filter((m) => !(m.by === 'click' && m.upper === l.moving && m.lower === l.target)); a.clashDone = false; asmClick = { step: 1 }; assyRebuild(false); say(para(L(`Mate undone: ${c.name} is back where it was.`, `Mate dibatalkan: ${c.name} kembali ke posisi semula.`), 'm')); } } }, L('Undo last mate', 'Batalkan mate terakhir')) : null,
+      h('button', { class: 'chip', onclick: () => { asmClick = null; viewer.setFaceSel(null, null); renderCad(); } }, L('Done', 'Selesai'))));
+}
+$('#cv').addEventListener('pointerup', (e) => {
+  if (!asmClick || !state.assy2 || !isCad() || assyBusy || !state._pd || Math.hypot(e.clientX - state._pd[0], e.clientY - state._pd[1]) > 5) return;
+  const pk = assyPickPoint(); if (!pk) return;
+  if (!asmClick.moving) { const c = state.assy2.comps.find((x) => x.cid === pk.cid); asmClick = { ...asmClick, moving: pk }; assySel = pk.cid;
+    say(para(L(`Moving: ${c ? c.name : pk.cid}. Now click a face of the target component.`, `Digerakkan: ${c ? c.name : pk.cid}. Sekarang klik muka komponen tujuan.`), 'm')); renderCad(); return; }
+  const mv = asmClick.moving; asmClick = { step: 1, last: asmClick.last }; asmClickMateRun(mv, pk);
+});
 /* 6: the component under a picked face, and the face's axis and position in kernel coordinates (the viewer is Y-up: zUp) */
 function assyPickedFace() {
   const a = state.assy2, st = viewer && viewer.selTri; if (!a || !st || !Array.isArray(a.viewCids)) return null;
@@ -23006,8 +23350,13 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
     .map((t) => ({ n: t.n, st: t.st, run: ribRunnable(t), grey: ribGrey(t), tab }))), genCall: (m, ms) => genCall(m, ms), asm: { setJob: (a) => { asmJob = a; renderAsm(); }, job: () => asmJob, assemble: () => asmAssemble(), render: () => renderAsm(),
     start: () => assyStart(), insert: (p) => assyInsertPart(p), rebuild: (f2) => assyRebuild(f2), auto: () => assyAuto(), interference: (q) => assyInterference(q), tryInfo: () => state.assy2 && state.assy2.info,
     review: { rung: (pt) => reviewRung(pt), numbers: (pt) => reviewNumbers(pt), assumptions: (pt) => reviewAssumptions(pt), failure: (pt) => reviewFailure(pt), unresolved: (parts) => reviewUnresolved(parts), locked: (parts) => reviewApproveLocked(parts), reason: (parts) => reviewApproveReason(parts), post: (a2, b) => asmReviewPost(a2, b), restart: () => asmRestart(), editSizes: (a2, pt) => asmEditSizes(a2, pt), redesign: (a2, pt) => asmRedesign(a2, pt), dims: (pt) => asmRedesignDims(pt), syncSkipped: (a2, d) => asmSyncSkipped(a2, d), startDesign: () => assemblyStart(), poll: (a2) => asmPoll(a2) },
-    state: () => state.assy2, select: (cid) => { assySel = cid; renderCad(); }, tool: (k) => { asmTool = k; renderCad(); },
-    run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() } }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), autoFixBox, libPart, LIB_PARTS, requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
+    state: () => state.assy2, select: (cid) => { assySel = cid; renderCad(); }, tool: (k) => { asmTool = k; renderCad(); }, leave: () => { if (state.assy2) assyLeave(); },
+    run: { pattern: () => asmPatternRun(), mirror: () => asmMirrorRun(), mate: () => asmMateRun(), collide: () => asmCollideRun() },
+    /* assembly test v5: click mate (the same path a click takes, with kernel-coordinate points), section, colours, std parts */
+    clickMate: (mv, tg) => asmClickMateRun(mv, tg), clickMateState: () => asmClick, faceAt: async (cid, pt) => { const i = assyInfo(cid); return i && i.ok ? (({ fc, ...r }) => r)(assyFaceAt(await kernel(), i.shape, pt) || {}) : null; },
+    section: (o, on) => asmSectionRun(o, on), viewSection: () => ({ on: !!viewer.section, sec: viewer.sec || null }), colours: () => (viewer.parts || []).map((p) => p.colour),
+    move: (cid, ed) => { const c = state.assy2 && state.assy2.comps.find((x) => x.cid === cid); return c ? assyMoveApply(c, ed) : null; },
+    nutWasher: (k, M) => assyInsertNutWasher(k, M), keyPart: (i) => stdKeyPart(i), sealPart: (i) => stdSealPart(i), STD_KEYS, STD_SEALS }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), autoFixBox, libPart, LIB_PARTS, requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
 /* D4: expose the API only after kernel/sanity.mjs (and its hashed catalog) has loaded, so every spec and door sees
  * the same shared judge from the first call. */
