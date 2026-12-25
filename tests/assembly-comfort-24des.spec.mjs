@@ -99,7 +99,9 @@ check('a click on the spacer\'s outside is read as a cylinder Ø30 along Z', () 
 await page.evaluate((c) => window.__idris.asm.clickMate({ cid: c[1], pt: [215, 50, 37] }, { cid: c[0], pt: [20, 0, 6] }), c2); await idle();
 const a3 = await page.evaluate(() => { const a = window.__idris.asm.state(); const b = a.info[1].bounds; return { cx: (b[0][0] + b[1][0]) / 2, cy: (b[0][1] + b[1][1]) / 2, z0: b[0][2] }; });
 const cMsg = await lastMsg();
-check('round on round = concentric: the spacer axis is on the bore axis (0, 0), height kept', () => ok(Math.abs(a3.cx) < 1e-3 && Math.abs(a3.cy) < 1e-3 && Math.abs(a3.z0 - 30) < 1e-6, JSON.stringify(a3)));
+/* 25 Dec 2026 (manual test 1–10, asked by Arya: "concentric goes in"): round on round now also slides the moving part to the
+   middle of the target face by default, so the 15 mm spacer sits centred on the 12 mm flange bore: Z −1.5 … 13.5 */
+check('round on round = concentric: the spacer axis is on the bore axis (0, 0) and centred in the bore height', () => ok(Math.abs(a3.cx) < 1e-3 && Math.abs(a3.cy) < 1e-3 && Math.abs(a3.z0 + 1.5) < 1e-6, JSON.stringify(a3)));
 check('the concentric mate reports both diameters', () => ok(/concentric/.test(cMsg) && /30/.test(cMsg) && /40/.test(cMsg), cMsg));
 await page.evaluate((c) => window.__idris.asm.clickMate({ cid: c[1], pt: [15, 0, 37] }, { cid: c[0], pt: [0, 45, 12] }), c2); await idle();
 const mixMsg = await lastMsg();
