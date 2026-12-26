@@ -1600,12 +1600,16 @@ class Viewer {
   }
   /** Nearest triangle under a CSS-pixel point: {i, tri} (part and triangle index), or null.
    *  Same glass rule as pickPart, so you can still click through a glass housing. */
-  pickTriangle(px, py) {
+  /* Manual test 1–10 v2 (25 Dec): opts.skip (a Set of part indices) lets a pick go through a component (the one
+     being moved, so the second mate click reaches the target behind it); a point cut away by the section view is
+     never picked, so in a section the click reaches what you see. */
+  pickTriangle(px, py, opts) {
     if (!this._mvp || !this.parts) return null;
+    const skip = opts && opts.skip, sec = this.section ? (this.sec || [1, 0, 0, 0]) : null;
     const W = this.host.clientWidth, H = this.host.clientHeight, multi = this.parts.length > 1;
     let best = null, bd = Infinity, inner = null, id = Infinity;
     this.parts.forEach((p, i) => {
-      if (!p.visible || !p.tris || (multi && p.kind === 'housing' && this.housingMode === 'hidden')) return;
+      if (!p.visible || !p.tris || (multi && p.kind === 'housing' && this.housingMode === 'hidden') || (skip && skip.has(i))) return;
       const M = this._mot && this._mot.get(i), m = M ? Viewer.mul(this._mvp, M) : this._mvp, t = p.tris;
       const sx = new Float32Array(3), sy = new Float32Array(3), sw = new Float32Array(3);
       for (let o = 0; o < t.length; o += 9) {
@@ -1617,6 +1621,7 @@ class Viewer {
         const d = (sy[1] - sy[2]) * (sx[0] - sx[2]) + (sx[2] - sx[1]) * (sy[0] - sy[2]); if (Math.abs(d) < 1e-9) continue;
         const a = ((sy[1] - sy[2]) * (px - sx[2]) + (sx[2] - sx[1]) * (py - sy[2])) / d, b = ((sy[2] - sy[0]) * (px - sx[2]) + (sx[0] - sx[2]) * (py - sy[2])) / d, c = 1 - a - b;
         if (a < 0 || b < 0 || c < 0) continue;
+        if (sec) { const q = [0, 1, 2].map((k) => a * t[o + k] + b * t[o + 3 + k] + c * t[o + 6 + k]); if (q[0] * sec[0] + q[1] * sec[1] + q[2] * sec[2] > sec[3]) continue; }
         const z = a * sw[0] + b * sw[1] + c * sw[2];
         if (z < bd) { bd = z; best = { i, tri: o / 9 }; }
         if (p.kind !== 'housing' && z < id) { id = z; inner = { i, tri: o / 9 }; }
@@ -7682,6 +7687,16 @@ const FEAT = {
       N('bl', 'Backlash share (thinner tooth)', 'Bagian backlash (gigi lebih tipis)', 'mm', 0.05, { min: 0 }),
       N('rot', 'Turn the teeth', 'Putar gigi', '°', 0),
       S('op', 'With the body', 'Terhadap body', OPS, 'add', { first: false })],
+    /* Manual test 1–10 v2 (25 Dec): switching a spur form to Bevel kept the spur face width (10 mm), which is over the
+       bevel rule b ≤ Re/3 for m2 z20/20, so every rebuild failed. The form now brings the width inside the rule and
+       says so; a typed width over the rule still fails with the limit in the message. */
+    adjust: (p, k) => {
+      if (k !== 'kind' && k !== 'z' && k !== 'z2' && k !== 'm') return null;
+      if (p.kind === 'bevel') { const z = Math.round(+p.z || 20), z2 = Math.round(+p.z2 || z), m = +p.m || 2, dl = Math.atan2(z, z2), Re = m * z / 2 / Math.sin(dl), bmax = Math.floor(Re / 3 * 10) / 10;
+        if (!p.z2) p.z2 = z2;
+        if (+p.b > bmax) { const was = p.b; p.b = bmax; return L(`Bevel gear: face width set from ${was} to ${bmax} mm, the most the rule b ≤ Re/3 allows here (cone distance ${f(Re, 2)} mm).`, `Bevel gear: lebar muka diubah dari ${was} ke ${bmax} mm, batas aturan b ≤ Re/3 di sini (jarak kerucut ${f(Re, 2)} mm).`); } }
+      if (p.kind === 'internal' && Math.round(+p.z) < 20) { p.z = 60; return L('Ring gear: teeth set to 60 (a ring gear needs 20 or more here).', 'Ring gear: gigi diubah ke 60 (ring gear butuh 20 atau lebih di sini).'); }
+      return null; },
     label: (p) => p.kind === 'internal' ? `${L('Ring gear', 'Ring gear')} m${p.m} z${p.z} · Ø${+(p.m * p.z).toFixed(4)} · ${L('internal involute 20°', 'involute dalam 20°')}`
       : p.kind === 'bevel' ? `${L('Bevel gear', 'Bevel gear')} m${p.m} z${p.z}/${p.z2} · ${L('straight, simplified', 'lurus, disederhanakan')}`
       : `Gear m${p.m} z${p.z} · Ø${+(p.m * p.z).toFixed(4)} / Ø${+(p.m * (p.z + 2)).toFixed(4)} · ${L('involute 20°', 'involute 20°')}` },
@@ -8565,24 +8580,41 @@ async function buildPart(pArg) {
           ft.note = L(`Ring gear m${m} z${z}, internal involute 20°: pitch Ø ${dimFmt(2 * rp)} mm, tip Ø ${dimFmt(2 * out.ra)} mm (inside), root Ø ${dimFmt(2 * out.rf)} mm, outside Ø ${dimFmt(rim)} mm, face ${dimFmt(bw)} mm; spaces ${dimFmt(bl)} mm wider at the pitch circle (backlash share, assumed). A pinion z1 meshes inside at centre distance m·(z − z1)/2; keep z − z1 ≥ 12 to stay clear of tip interference, and check it with Interference Detection.`,
             `Ring gear m${m} z${z}, involute dalam 20°: pitch Ø ${dimFmt(2 * rp)} mm, kepala Ø ${dimFmt(2 * out.ra)} mm (di dalam), akar Ø ${dimFmt(2 * out.rf)} mm, luar Ø ${dimFmt(rim)} mm, lebar ${dimFmt(bw)} mm; celah ${dimFmt(bl)} mm lebih lebar di lingkaran pitch (bagian backlash, asumsi). Pinion z1 bertemu di dalam pada jarak pusat m·(z − z1)/2; jaga z − z1 ≥ 12 agar bebas interferensi kepala, dan cek dengan Interference Detection.`);
         } else {
-          /* straight bevel, simplified: two planar sections perpendicular to the axis, lofted with straight rulings.
-             Outer section: the involute outline at the pitch radius m·z/2 with the tooth heights projected onto
-             the section (ha·cos δ, hf·cos δ); inner section: the same scaled by (Re − b)/Re, b·cos δ up the axis,
-             so every tooth runs to the cone apex. δ = atan(z / z_mate) for shafts at 90°. */
+          /* Manual test 1–10 v2 (25 Dec): straight bevel on the back cone (Tredgold). The tooth at the large end is the
+             20° involute of the virtual spur gear zv = z / cos δ, pitch radius rv = rp / cos δ, laid on the back cone
+             (radius rp + (ρ − rv)·cos δ, height (ρ − rv)·sin δ, angle φ·zv/z); the small end is the same outline
+             scaled towards the cone apex; the two are lofted with straight rulings, so every tooth line runs to the
+             apex. The earlier planar sections made unequal pairs (z40/z12) overlap by tens of mm³. */
           const z2 = Math.round(+q.z2 || z); if (!(z >= 8 && z2 >= 8)) throw new Error(L('A bevel gear and its mate need 8 teeth or more here.', 'Bevel gear dan pasangannya butuh 8 gigi atau lebih di sini.'));
-          const dl = Math.atan2(z, z2), Re = rp / Math.sin(dl), k = (Re - bw) / Re;
+          const dl = Math.atan2(z, z2), Re = rp / Math.sin(dl), k = (Re - bw) / Re, H = Re * Math.cos(dl);
           if (!(bw <= Re / 3 + 1e-9)) throw new Error(L(`Face width ${dimFmt(bw)} mm is more than a third of the cone distance ${dimFmt(Re)} mm: use at most ${dimFmt(Re / 3)} mm.`, `Lebar muka ${dimFmt(bw)} mm lebih dari sepertiga jarak kerucut ${dimFmt(Re)} mm: pakai paling besar ${dimFmt(Re / 3)} mm.`));
-          const outer = involuteOutline({ z, rp, ha: m * Math.cos(dl), hf: 1.25 * m * Math.cos(dl), bl, rot: +q.rot || 0, ni: 6 });
-          if (bore >= 2 * outer.rf * k) throw new Error(L('Bore must fit inside the root diameter at the small end.', 'Bore harus muat di dalam diameter akar di ujung kecil.'));
-          const inner = outer.pts.map(([x, y]) => [x * k, y * k]), h = bw * Math.cos(dl);
-          let t = outlineSketch(R, outer.pts, 'XY', 0).loftWith(outlineSketch(R, inner, 'XY', h), { ruled: true });
-          if (bore > 0) t = t.cut(R.makeCylinder(bore / 2, h + 2, [0, 0, -1], [0, 0, 1]));
+          const zv = z / Math.cos(dl), rv = rp / Math.cos(dl), alpha = 20 * Math.PI / 180, inv = (x) => Math.tan(x) - x, rbv = rv * Math.cos(alpha), rav = rv + m, rfv = rv - 1.25 * m;
+          const psi = (r) => Math.PI / (2 * zv) - bl / 2 / rv + inv(alpha) - inv(Math.acos(Math.min(1, rbv / Math.max(r, rbv))));
+          if (!(psi(rav) > 0)) throw new Error(L(`The bevel tooth comes to a point below its tip (z ${z}): use more teeth or less backlash.`, `Gigi bevel meruncing di bawah kepalanya (z ${z}): pakai lebih banyak gigi atau backlash lebih kecil.`));
+          const r0 = Math.max(rbv, rfv), NI = 6, flank = []; for (let i = 0; i <= NI; i++) { const r = r0 + (rav - r0) * Math.pow(i / NI, 1.4); flank.push([r, psi(r)]); }
+          const pr = psi(r0), tooth = [];                       // one tooth and the gap after it, polar on the virtual gear
+          if (rfv < r0) tooth.push([rfv, -pr]);
+          for (const [r, t] of flank) tooth.push([r, -t]);
+          tooth.push([rav, 0]);
+          for (let j = flank.length - 1; j >= 0; j--) tooth.push([flank[j][0], flank[j][1]]);
+          if (rfv < r0) tooth.push([rfv, pr]);
+          const gapV = 2 * Math.PI / zv - 2 * pr; for (let j = 1; j < 4; j++) tooth.push([rfv, pr + gapV * j / 4]);
+          const rot0 = (+q.rot || 0) * Math.PI / 180, cd = Math.cos(dl), sd = Math.sin(dl), outerPts = [];
+          for (let i = 0; i < z; i++) { const c = rot0 + i * 2 * Math.PI / z;
+            for (const [rho, ph] of tooth) { const th = c + ph * zv / z, r3 = rp + (rho - rv) * cd, z3 = (rho - rv) * sd; outerPts.push([r3 * Math.cos(th), r3 * Math.sin(th), z3]); } }
+          const innerPts = outerPts.map(([x, y, zz]) => [x * k, y * k, H + (zz - H) * k]);
+          const wireOf = (P) => R.assembleWire(P.map((pt, i) => R.makeLine(pt, P[(i + 1) % P.length])));
+          let t = R.loft([wireOf(outerPts), wireOf(innerPts)], { ruled: true });
+          if (bore > 0) { if (bore >= 2 * (rp - 1.25 * m * cd) * k) throw new Error(L('Bore must fit inside the root diameter at the small end.', 'Bore harus muat di dalam diameter akar di ujung kecil.'));
+            t = t.cut(R.makeCylinder(bore / 2, H + 4 * m, [0, 0, -2 * m], [0, 0, 1])); }
           t = t.translate(X, Y, 0); apply(t, body ? (q.op || 'add') : 'add');
           ft.gear = { kind: 'bevel', module_mm: m, teeth: z, mate_teeth: z2, shaft_angle_deg: 90, pitch_cone_deg: +(dl * 180 / Math.PI).toFixed(6), cone_distance_mm: +Re.toFixed(6),
             face_width_mm: bw, bore_mm: bore, backlash_share_mm: bl, turn_deg: +q.rot || 0, pitch_diameter_mm: +(2 * rp).toFixed(6), apex_height_mm: +(Re * Math.cos(dl)).toFixed(6),
-            profile: 'straight bevel, simplified: planar sections lofted to the apex', strength_check: false, mass_approximate: true };
-          ft.note = L(`Bevel gear m${m} z${z} (mate z${z2}, shafts 90°): pitch cone ${f(dl * 180 / Math.PI, 2)}°, pitch Ø ${dimFmt(2 * rp)} mm at the large end, cone distance ${dimFmt(Re)} mm, face ${dimFmt(bw)} mm, apex ${dimFmt(Re * Math.cos(dl))} mm above the large end. Simplified straight bevel: sections square to the axis lofted to the apex (not an octoid tooth). To mesh: turn the mate's axis 90°, put both apexes on one point, and turn the mate by 180°/z_mate if a tooth faces a tooth.`,
-            `Bevel gear m${m} z${z} (pasangan z${z2}, poros 90°): kerucut pitch ${f(dl * 180 / Math.PI, 2)}°, pitch Ø ${dimFmt(2 * rp)} mm di ujung besar, jarak kerucut ${dimFmt(Re)} mm, lebar ${dimFmt(bw)} mm, apex ${dimFmt(Re * Math.cos(dl))} mm di atas ujung besar. Bevel lurus disederhanakan: penampang tegak lurus sumbu di-loft ke apex (bukan gigi octoid). Untuk meshing: putar sumbu pasangan 90°, satukan kedua apex di satu titik, dan putar pasangan 180°/z_pasangan bila gigi berhadapan dengan gigi.`);
+            profile: 'straight bevel, Tredgold back-cone involute (virtual zv), straight rulings to the apex', strength_check: false, mass_approximate: true };
+          if (zv < 17) ft.warn = L(`Only ${f(zv, 1)} virtual teeth (fewer than 17): a real tooth this size is undercut or needs a profile shift. This model has neither, so its tip may touch the mate: expect a small interference, or use more teeth.`, `Hanya ${f(zv, 1)} gigi virtual (kurang dari 17): gigi nyata sekecil ini ter-undercut atau butuh profile shift. Model ini tidak punya keduanya, jadi kepala gigi bisa menyentuh pasangannya: harapkan interferensi kecil, atau pakai lebih banyak gigi.`);
+          ft.note = L(`Bevel gear m${m} z${z} (mate z${z2}, shafts 90°): pitch cone ${f(dl * 180 / Math.PI, 2)}°, pitch Ø ${dimFmt(2 * rp)} mm at the large end, cone distance ${dimFmt(Re)} mm, face ${dimFmt(bw)} mm, apex ${dimFmt(Re * Math.cos(dl))} mm above the large end. Straight bevel: the large-end tooth is the involute of the virtual gear on the back cone (Tredgold), lofted to the apex (not an octoid tooth). To mesh: turn the mate's axis 90°, put both apexes on one point, and turn the mate by 180°/z_mate if a tooth faces a tooth.`,
+            `Bevel gear m${m} z${z} (pasangan z${z2}, poros 90°): kerucut pitch ${f(dl * 180 / Math.PI, 2)}°, pitch Ø ${dimFmt(2 * rp)} mm di ujung besar, jarak kerucut ${dimFmt(Re)} mm, lebar ${dimFmt(bw)} mm, apex ${dimFmt(Re * Math.cos(dl))} mm di atas ujung besar. Bevel lurus: gigi ujung besar adalah involute gear virtual di back cone (Tredgold), di-loft ke apex (bukan gigi octoid). Untuk meshing: putar sumbu pasangan 90°, satukan kedua apex di satu titik, dan putar pasangan 180°/z_pasangan bila gigi berhadapan dengan gigi.`);
+          if (ft.warn) ft.note += ' ' + ft.warn;
         }
       } else if (ft.type === 'gear') {
         /* Assembly test v5 (24 Dec 2026): the teeth are involutes now. A 20° involute of an ISO 53 basic rack
@@ -9776,7 +9808,7 @@ function kernelErrText(e) {
     const [ft, i] = bad[0], step = `${i + 1}. ${featName(ft)}`, msg = String(ft.err).slice(0, 160);
     logAction('rebuild', 'fail', `${name} · ${step}: ${msg}`);
     const d = document.querySelector('#doneMark');
-    if (d) d.textContent = L('Rebuild failed', 'Rebuild gagal') + ' · ' + name + ' · ' + step + ' · ' + secs + ' s';
+    if (d) { d.textContent = L('Rebuild failed', 'Rebuild gagal') + ' · ' + name + ' · ' + step + ' — ' + msg.slice(0, 120) + ' · ' + secs + ' s'; d.title = msg; }
   }; }
 function partNameTaken(name, exceptId) { return loadParts().some((x) => x && x.name === name && (!exceptId || x.id !== exceptId)); }
 function uniquePartName(base, exceptId) {
@@ -9861,6 +9893,7 @@ function pform(type, p, onOk, okLabel, onCancel) {
       else if (x.t === 'txt') lab.append(h('span', { class: 'pnum' }, h('input', { type: 'text', value: p[x.k] ?? x.def ?? '', 'data-k': x.k, 'data-idris-field': x.k, spellcheck: 'false',
         oninput: (e) => { p[x.k] = e.target.value; const orig = (p.__origins = p.__origins || {}); orig[x.k] = { kind: 'given', why: null }; ghost(); } })));
       else lab.append(h('select', { 'data-k': x.k, 'data-idris-field': x.k, onchange: (e) => { p[x.k] = e.target.value;
+        if (FEAT[type] && typeof FEAT[type].adjust === 'function') { const note = FEAT[type].adjust(p, x.k); if (note) setTimeout(() => say(para(note, 'm')), 0); }
         const stated = e.target.getAttribute('data-idris-origin'), why = e.target.getAttribute('data-idris-origin-why');
         const orig = (p.__origins = p.__origins || {});
         if (stated) orig[x.k] = { kind: normOriginKind(stated), why: why || null };
@@ -13246,6 +13279,7 @@ function genRunStep(R, code, body) {
    built solid is kept by the steps' content (id, type, values, suppressed) and a copy is handed out. Notes and
    errors are not part of the key; a part with a failed step is never kept. */
 const PART_SHAPES = new Map();
+const ASM_MESH_CACHE = new Map();   /* geometry key → { mesh of the unplaced solid, its volume } */
 const partShapeKey = (part) => JSON.stringify([(part.features || []).map((x) => [x.id, x.type, x.p, !!x.off]), part.gen && part.gen.code, part.gen && part.gen.params, part.params, part.config]);
 async function shapeOfPart(part) {
   const R = await kernel();
@@ -13367,10 +13401,16 @@ function assyColour(i, fastener) {
   return [fx(0), fx(8), fx(4)];
 }
 const assyColourCss = (i, fastener) => 'rgb(' + assyColour(i, fastener).map((v) => Math.round(v * 255)).join(',') + ')';
-async function assyRebuild(fit) {
+/* Manual test 1–10 v2 (25 Dec): two rebuilds could run at once (an insert and a move right after it); the older one,
+   finishing last, wrote back the old positions. Rebuilds now run one after another, each with the latest state. */
+let assyRebuildChain = Promise.resolve();
+function assyRebuild(fit) { const p = assyRebuildChain.then(() => assyRebuildNow(fit)).catch((e) => { if (window.idrisReport) window.idrisReport(e, 'assyRebuild'); }); assyRebuildChain = p; return p; }
+async function assyRebuildNow(fit) {
   const a = state.assy2; if (!a) return; assyBusy = true; renderCad(); const _t0 = performance.now(); setDoneWorking(0, a.comps.length);
   const parts = [], info = [], viewCids = []; let relinked = false;
-  assyLiveSkip = liveReduced() || document.body.classList.contains('executor');
+  /* Manual test 1–10 v2 (25 Dec): the build caption is for a new or grown assembly; a move, mate or drag of the
+     same components rebuilds without the 3 s caption. */
+  assyLiveSkip = liveReduced() || document.body.classList.contains('executor') || (Array.isArray(a.info) && a.info.length === a.comps.length);
   /* E2 (13 Dec 2026): the caption used to hold every component for 350 ms, so 164 components waited 57 s for the
      animation alone (Muse's V8 test: rebuild > 60 s from ~164 components). The caption now shares a 3 s budget. */
   const t0 = performance.now(), hold = a.comps.length ? Math.min(350, 3000 / a.comps.length) : 0;
@@ -13398,11 +13438,24 @@ async function assyRebuild(fit) {
       setDoneWorking(i + 1, a.comps.length); if (!assyLiveSkip) { assyBuildCaption(i + 1, a.comps.length, c, false); await liveSleep(hold); }
       if (c.src === 'part') { srcOf(c); syncPattern(c); }
       try { let sh = await shapeFor(R, c);
+        /* Manual test 1–10 v2 (25 Dec): a 22-part engine with blade rings took minutes per rebuild, most of it meshing
+           and weighing the same solids again. The mesh and volume of each solid are kept by its geometry; a moved or
+           turned component re-uses them (the mesh points are turned and moved in the page, the volume does not
+           change in a rigid move). The solid itself is still placed by the kernel for every check that needs it. */
+        const gk = keyOf(c), base = ASM_MESH_CACHE.get(gk);
+        let baseMesh = base && base.mesh, vol0 = base && base.vol;
+        if (!baseMesh && !c.mir) { const m0 = sh.mesh({ tolerance: 0.05, angularTolerance: 0.2 }); baseMesh = { vertices: Float32Array.from(m0.vertices), triangles: Uint32Array.from(m0.triangles) }; vol0 = R.measureVolume(sh);
+          ASM_MESH_CACHE.set(gk, { mesh: baseMesh, vol: vol0 }); if (ASM_MESH_CACHE.size > 80) ASM_MESH_CACHE.delete(ASM_MESH_CACHE.keys().next().value); }
         sh = assyOrient(sh, c); sh = sh.translate(c.t);
         /* S19: a mirrored component is the mirror of its source where the source already is */
         if (c.mir) sh = sh.mirror(c.mir);
-        const m = sh.mesh({ tolerance: 0.05, angularTolerance: 0.2 }), bb = sh.boundingBox.bounds;
-        info.push({ cid: c.cid, ok: true, shape: sh, bounds: [[...bb[0]], [...bb[1]]], vol: R.measureVolume(sh), ...(lastFailed.length ? { failed: lastFailed } : {}) });
+        let m;
+        if (!c.mir && baseMesh) { const M3 = assyRotMat(+c.rx || 0, +c.ry || 0, +c.rz || 0), V = baseMesh.vertices, out = new Float32Array(V.length), tt = c.t;
+          for (let k = 0; k < V.length; k += 3) { const x = V[k], y = V[k + 1], z = V[k + 2]; out[k] = M3[0][0] * x + M3[0][1] * y + M3[0][2] * z + tt[0]; out[k + 1] = M3[1][0] * x + M3[1][1] * y + M3[1][2] * z + tt[1]; out[k + 2] = M3[2][0] * x + M3[2][1] * y + M3[2][2] * z + tt[2]; }
+          m = { vertices: out, triangles: baseMesh.triangles }; }
+        else m = sh.mesh({ tolerance: 0.05, angularTolerance: 0.2 });
+        const bb = sh.boundingBox.bounds;
+        info.push({ cid: c.cid, ok: true, shape: sh, bounds: [[...bb[0]], [...bb[1]]], vol: !c.mir && vol0 != null ? vol0 : R.measureVolume(sh), ...(lastFailed.length ? { failed: lastFailed } : {}) });
         const fast = ['bolt', 'nut', 'washer'].includes(c.src);
         parts.push({ buf: meshToSTL(zUp(m)), kind: fast ? 'fastener' : 'part', name: c.name, colour: assyColour(i, fast) }); viewCids.push(c.cid); }
       catch (e) { info.push({ cid: c.cid, ok: false, err: String((e && e.message) || e).slice(0, 200) }); }
@@ -13410,7 +13463,7 @@ async function assyRebuild(fit) {
     a.info = info; a.viewCids = viewCids;
     try { await assyMeasureHoles(a); } catch (e) { a.measuredHoles = {}; }   /* v2: the contract reads holes from the kernel */
     a.lastRebuild = { s: +((performance.now() - t0) / 1000).toFixed(2), comps: a.comps.length, unique };
-    if (parts.length) { const cam = fit ? null : [viewer.yaw, viewer.pitch, viewer.dist, viewer.target]; viewer.setParts(parts); if (cam) { [viewer.yaw, viewer.pitch, viewer.dist, viewer.target] = cam; viewer.dirty = true; } $('#vempty').classList.add('hide'); }
+    if (parts.length) { const cam = fit ? null : [viewer.yaw, viewer.pitch, viewer.dist, viewer.target]; viewer.setParts(parts); a._viewParts = viewer.parts; if (cam) { [viewer.yaw, viewer.pitch, viewer.dist, viewer.target] = cam; viewer.dirty = true; } $('#vempty').classList.add('hide'); }
     else { viewer.clear(); $('#vempty').classList.remove('hide'); }
   } catch (e) { if (window.idrisReport) window.idrisReport(e, 'assyRebuild'); say(para(L(`The CAD kernel could not build the assembly: ${e.message}`, `Kernel CAD tidak bisa membangun assembly: ${e.message}`), 'm')); }
   finally { assyBuildCaption(0, 0, {}, true); assyBusy = false; logRebuild(a.name, a.comps.length, _t0); saveAssy(); renderCad(); renderTree(); }
@@ -13424,7 +13477,7 @@ async function assyRebuild(fit) {
   if (relinked && (a.mates || []).length && state.assy2 === a) {
     say(para(L('A linked component changed since the bolts were placed: Auto Assembly runs again so the stack, the alignment and the bolt lengths follow.',
       'Komponen terhubung berubah sejak baut dipasang: Auto Assembly dijalankan lagi supaya tumpukan, kesejajaran, dan panjang baut ikut.'), 'm'));
-    await assyAuto();
+    setTimeout(() => assyAuto(), 0);   // after this rebuild leaves the queue
   }
 }
 const assyInfo = (cid) => (state.assy2.info || []).find((x) => x.cid === cid);
@@ -13453,6 +13506,82 @@ function assyAxisAngle(c) {
   return [v[0] / n, v[1] / n, v[2] / n, ang * 180 / Math.PI];
 }
 /* clash check: OpenCascade common volume between every pair (a bolt inside its own tapped hole is expected: thread not modelled) */
+const ASM_PAIR_CACHE = new Map();
+function asmCompKey(c) {
+  const g = c.src === 'part' ? JSON.stringify([c.part && c.part.features, c.part && c.part.gen && c.part.gen.code, c.part && c.part.gen && c.part.gen.params, c.part && c.part.params, c.part && c.part.config]) : c.src + JSON.stringify(c[c.src]);
+  return g + '@' + JSON.stringify([c.t, +c.rx || 0, +c.ry || 0, +c.rz || 0, !!c.mir]);
+}
+const asmPairKey = (ca, cb) => { const x = asmCompKey(ca), y = asmCompKey(cb); return x < y ? x + '|' + y : y + '|' + x; };
+/** a press fit declared by a round mate between the two components: the reason their overlap is expected */
+function asmFitOf(a, ca, cb) {
+  const m = (a.clickMates || []).find((x) => x.kind === 'concentric' && ((x.moving === ca.cid && x.target === cb.cid) || (x.moving === cb.cid && x.target === ca.cid)) && x.rm && x.rt);
+  if (!m) return null;
+  const press = (m.tHole && !m.mHole && m.rm > m.rt) || (m.mHole && !m.tHole && m.rt > m.rm);
+  return press ? L(`press fit, interference ${f(Math.abs(2 * m.rm - 2 * m.rt), 3)} mm on Ø ${f(2 * Math.min(m.rm, m.rt), 3)} mm (from the mate)`, `press fit, interferensi ${f(Math.abs(2 * m.rm - 2 * m.rt), 3)} mm di Ø ${f(2 * Math.min(m.rm, m.rt), 3)} mm (dari mate)`) : null;
+}
+/** viewer triangles of every built component (viewer frame, the same for all), by cid */
+function asmMeshIndex(a) {
+  const out = new Map(); if (!viewer || !viewer.parts || !Array.isArray(a.viewCids) || a._viewParts !== viewer.parts) return out;   // not the assembly's own meshes (exploded view, a part)
+  a.viewCids.forEach((cid, i) => { const p = viewer.parts[i]; if (!p || !p.tris || viewer.fly) return;
+    if (!p._bb) { const T = p.tris, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; for (let k = 0; k < T.length; k += 3) for (let j = 0; j < 3; j++) { const v = T[k + j]; if (v < lo[j]) lo[j] = v; if (v > hi[j]) hi[j] = v; } p._bb = [lo, hi]; }
+    out.set(cid, { T: p.tris, bb: p._bb }); });
+  return out;
+}
+/* --- small triangle geometry for the mesh test --- */
+function ptTriDist2(p, a, b, c) {   // squared distance point–triangle (Ericson, Real-Time Collision Detection 5.1.5)
+  const sub = (u, v) => [u[0] - v[0], u[1] - v[1], u[2] - v[2]], dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+  const ab = sub(b, a), ac = sub(c, a), ap = sub(p, a), d1 = dot(ab, ap), d2 = dot(ac, ap); let q;
+  if (d1 <= 0 && d2 <= 0) q = a; else { const bp = sub(p, b), d3 = dot(ab, bp), d4 = dot(ac, bp);
+    if (d3 >= 0 && d4 <= d3) q = b; else { const vc = d1 * d4 - d3 * d2;
+      if (vc <= 0 && d1 >= 0 && d3 <= 0) { const v = d1 / (d1 - d3); q = [a[0] + v * ab[0], a[1] + v * ab[1], a[2] + v * ab[2]]; }
+      else { const cp = sub(p, c), d5 = dot(ab, cp), d6 = dot(ac, cp);
+        if (d6 >= 0 && d5 <= d6) q = c; else { const vb = d5 * d2 - d1 * d6;
+          if (vb <= 0 && d2 >= 0 && d6 <= 0) { const w = d2 / (d2 - d6); q = [a[0] + w * ac[0], a[1] + w * ac[1], a[2] + w * ac[2]]; }
+          else { const va = d3 * d6 - d5 * d4;
+            if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) { const w = (d4 - d3) / ((d4 - d3) + (d5 - d6)); q = [b[0] + w * (c[0] - b[0]), b[1] + w * (c[1] - b[1]), b[2] + w * (c[2] - b[2])]; }
+            else { const den = 1 / (va + vb + vc), v = vb * den, w = vc * den; q = [a[0] + ab[0] * v + ac[0] * w, a[1] + ab[1] * v + ac[1] * w, a[2] + ab[2] * v + ac[2] * w]; } } } } } }
+  const d = sub(p, q); return dot(d, d);
+}
+function segTri(p, q, a, b, c) {   // does segment pq cross triangle abc (Möller–Trumbore, t in [0, 1])
+  const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]], d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+  const h = [d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]], det = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2];
+  if (Math.abs(det) < 1e-12) return false; const inv = 1 / det, s = [p[0] - a[0], p[1] - a[1], p[2] - a[2]], u = inv * (s[0] * h[0] + s[1] * h[1] + s[2] * h[2]); if (u < 0 || u > 1) return false;
+  const qq = [s[1] * e1[2] - s[2] * e1[1], s[2] * e1[0] - s[0] * e1[2], s[0] * e1[1] - s[1] * e1[0]], v = inv * (d[0] * qq[0] + d[1] * qq[1] + d[2] * qq[2]); if (v < 0 || u + v > 1) return false;
+  const t = inv * (e2[0] * qq[0] + e2[1] * qq[1] + e2[2] * qq[2]); return t >= 0 && t <= 1;
+}
+const triAt = (T, k) => [[T[k * 9], T[k * 9 + 1], T[k * 9 + 2]], [T[k * 9 + 3], T[k * 9 + 4], T[k * 9 + 5]], [T[k * 9 + 6], T[k * 9 + 7], T[k * 9 + 8]]];
+function triNear(A, B, eps) {
+  const e2 = eps * eps;
+  for (const p of A) if (ptTriDist2(p, B[0], B[1], B[2]) <= e2) return true;
+  for (const p of B) if (ptTriDist2(p, A[0], A[1], A[2]) <= e2) return true;
+  for (let k = 0; k < 3; k++) { if (segTri(A[k], A[(k + 1) % 3], B[0], B[1], B[2])) return true; if (segTri(B[k], B[(k + 1) % 3], A[0], A[1], A[2])) return true; }
+  return false;
+}
+function pointInMesh(p, T) {   // ray parity along a skew direction
+  const d = [0.5773, 0.5774, 0.5772].map((x, k) => x + k * 1e-4), far = [p[0] + d[0] * 1e6, p[1] + d[1] * 1e6, p[2] + d[2] * 1e6]; let n = 0;
+  for (let k = 0, m = T.length / 9; k < m; k++) { const t = triAt(T, k); if (segTri(p, far, t[0], t[1], t[2])) n++; }
+  return n % 2 === 1;
+}
+/** can the two meshes touch or overlap within eps? false only when they are apart everywhere and neither is inside the other */
+function asmMeshMayTouch(ma, mb, eps) {
+  const lo = [0, 1, 2].map((k) => Math.max(ma.bb[0][k], mb.bb[0][k]) - eps), hi = [0, 1, 2].map((k) => Math.min(ma.bb[1][k], mb.bb[1][k]) + eps);
+  if (lo.some((x, k) => x > hi[k])) return false;
+  const inBox = (T, k) => { for (let j = 0; j < 3; j++) { let mn = Infinity, mx = -Infinity; for (let v = 0; v < 3; v++) { const x = T[k * 9 + v * 3 + j]; if (x < mn) mn = x; if (x > mx) mx = x; } if (mx < lo[j] || mn > hi[j]) return false; } return true; };
+  const la = [], lb = []; for (let k = 0, n = ma.T.length / 9; k < n; k++) if (inBox(ma.T, k)) la.push(k); for (let k = 0, n = mb.T.length / 9; k < n; k++) if (inBox(mb.T, k)) lb.push(k);
+  if (la.length && lb.length) {
+    const ext = Math.max(...[0, 1, 2].map((k) => hi[k] - lo[k])), cells = Math.max(4, Math.min(64, Math.round(Math.cbrt(lb.length) * 2))), h = ext / cells || 1, grid = new Map();
+    const cellsOf = (T, k, pad, fn) => { const mn = [0, 1, 2].map((j) => Math.min(T[k * 9 + j], T[k * 9 + 3 + j], T[k * 9 + 6 + j]) - pad), mx = [0, 1, 2].map((j) => Math.max(T[k * 9 + j], T[k * 9 + 3 + j], T[k * 9 + 6 + j]) + pad);
+      const a0 = mn.map((x, j) => Math.max(0, Math.floor((x - lo[j]) / h))), a1 = mx.map((x, j) => Math.min(cells, Math.floor((x - lo[j]) / h)));
+      for (let x = a0[0]; x <= a1[0]; x++) for (let y = a0[1]; y <= a1[1]; y++) for (let z = a0[2]; z <= a1[2]; z++) if (fn(x + ',' + y + ',' + z)) return true; return false; };
+    for (const k of lb) cellsOf(mb.T, k, 0, (key) => { let c = grid.get(key); if (!c) grid.set(key, (c = [])); c.push(k); return false; });
+    const stamp = new Int32Array(mb.T.length / 9).fill(-1);
+    for (const k of la) { const A = triAt(ma.T, k);
+      if (cellsOf(ma.T, k, eps, (key) => { const c = grid.get(key); if (!c) return false; for (const kb of c) { if (stamp[kb] === k) continue; stamp[kb] = k; if (triNear(A, triAt(mb.T, kb), eps)) return true; } return false; })) return true; }
+  }
+  /* apart everywhere: one could still sit wholly inside the other */
+  const pa = [ma.T[0], ma.T[1], ma.T[2]], pb = [mb.T[0], mb.T[1], mb.T[2]];
+  return pointInMesh(pa, mb.T) || pointInMesh(pb, ma.T);
+}
 async function assyInterference(quiet) {
   const a = state.assy2; if (!a || !a.info) return [];
   const R = await kernel(), ok = a.info.filter((x) => x.ok), out = [], compByCid = new Map(a.comps.map((c) => [c.cid, c]));
@@ -13489,17 +13618,41 @@ async function assyInterference(quiet) {
     if (ts) { let v = 0; for (const t of ts) if (over(t.bounds, ok[small].bounds)) v += R.measureVolume(ok[small].shape.clone().intersect(t.shape.clone())); return v; }
     return R.measureVolume(ok[i].shape.clone().intersect(ok[j].shape.clone()));
   };
-  for (const [i, j] of pairs) {
+  /* Manual test 1–10 v2 (25 Dec): Interference on a 22-component engine with blade rings and a volute did not finish
+     in 40 min. Three changes, same exact OpenCascade common volume where it matters:
+     1. a pair whose two meshes stay more than 0.15 mm apart everywhere (and neither sits inside the other) cannot
+        overlap: the meshes follow the solids within 0.05 mm, so that pair is 0 without a boolean;
+     2. a pair already measured with the same two shapes in the same places is not measured again;
+     3. the pairs run one by one, the progress shows (pair k of n), and a newer run or rebuild stops an older one. */
+  const run = (a._clashRun = (a._clashRun || 0) + 1), infoAt = a.info, tris = asmMeshIndex(a), t0 = performance.now(), dm = document.querySelector('#doneMark');
+  a.clashDone = false;
+  let skipped = 0, cached = 0, booleans = 0;
+  for (const [n, [i, j]] of pairs.entries()) {
     const A = ok[i], B = ok[j];
     const ca = compByCid.get(A.cid), cb = compByCid.get(B.cid);
-    let v = 0; try { v = common(i, j); } catch (e) { v = 0; }
+    const key = asmPairKey(ca, cb);
+    let v = ASM_PAIR_CACHE.get(key);
+    if (v === undefined) {
+      const ta = tris.get(A.cid), tb = tris.get(B.cid);
+      if (ta && tb && !asmMeshMayTouch(ta, tb, 0.15)) { v = 0; skipped++; }
+      else { try { v = common(i, j); } catch (e) { v = 0; } booleans++; }
+      ASM_PAIR_CACHE.set(key, v); if (ASM_PAIR_CACHE.size > 20000) ASM_PAIR_CACHE.delete(ASM_PAIR_CACHE.keys().next().value);
+    } else cached++;
     if (v > 0.01) { const thread = (ca.src === 'bolt') !== (cb.src === 'bolt') && a.mates.some((m) => m.bolt === (ca.src === 'bolt' ? ca.cid : cb.cid) && m.lower === (ca.src === 'bolt' ? cb.cid : ca.cid) && m.lowerKind === 'tap');
-      out.push({ a: ca.name, b: cb.name, v, thread }); }
+      out.push({ a: ca.name, b: cb.name, v, thread, fit: asmFitOf(a, ca, cb) }); }
+    if (pairs.length > 4 && (n % 2 === 1 || n === pairs.length - 1)) {
+      if (dm) dm.textContent = L(`Interference: pair ${n + 1} of ${pairs.length} · ${out.length} overlap(s) so far · ${((performance.now() - t0) / 1000).toFixed(1)} s`, `Interferensi: pasangan ${n + 1} dari ${pairs.length} · ${out.length} tumpang sejauh ini · ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+      await new Promise((r) => setTimeout(r, 0));
+      if (a._clashRun !== run || state.assy2 !== a || a.info !== infoAt) return out;   // a newer run, a rebuild or another assembly took over
+    }
   }
-  a.clash = out; a.clashDone = true;
+  if (a._clashRun !== run || a.info !== infoAt) return out;
+  a.clash = out; a.clashDone = true; a.clashStats = { pairs: pairs.length, skipped, cached, booleans, s: +((performance.now() - t0) / 1000).toFixed(2) };
+  if (dm && pairs.length > 4) dm.textContent = L(`Interference checked: ${pairs.length} pairs (${skipped} apart by mesh, ${cached} unchanged, ${booleans} measured) in ${a.clashStats.s} s`, `Interferensi dicek: ${pairs.length} pasangan (${skipped} terpisah menurut mesh, ${cached} tidak berubah, ${booleans} diukur) dalam ${a.clashStats.s} s`);
   if (!quiet) { const real = out.filter((x) => !x.thread);
     say(para(real.length ? L(`Interference: ${real.map((x) => `${x.a} ↔ ${x.b} ${f(x.v, 1)} mm³`).join('; ')} (OpenCascade common volume).`, `Interferensi: ${real.map((x) => `${x.a} ↔ ${x.b} ${f(x.v, 1)} mm³`).join('; ')} (volume irisan OpenCascade).`)
       : L('No interference between parts (OpenCascade common volume).', 'Tidak ada interferensi antar part (volume irisan OpenCascade).')),
+      out.some((x) => x.fit) ? para(L(`Expected by a fit: ${out.filter((x) => x.fit).map((x) => `${x.a} ↔ ${x.b}: ${x.fit}`).join('; ')}.`, `Diharapkan dari fit: ${out.filter((x) => x.fit).map((x) => `${x.a} ↔ ${x.b}: ${x.fit}`).join('; ')}.`), 'm') : null,
       out.some((x) => x.thread) ? para(L('Bolts overlap their tapped holes by design: the thread is not modelled, so the shank meets the tap-drill wall. That overlap is not counted.', 'Baut tumpang tindih dengan lubang ulirnya karena ulir tidak dimodelkan, jadi batangnya mengenai dinding bor tap. Tumpang tindih itu tidak dihitung.'), 'm') : null); }
   saveAssy(); renderCad(); return out;
 }
@@ -13962,6 +14115,7 @@ async function asmMateRun(o0) {
   const a = state.assy2; if (!a) return asmRefuse({ refuse: 'assembly' });
   const o = o0 || ASM_ARGS.mate, upper = a.comps.find((x) => x.cid === (o.moving || assySel));
   if (!upper) return asmRefuse({ refuse: 'select', a });
+  if (['insert', 'axis', 'touch'].includes(o.type)) return asmAutoMateRun(upper, a.comps.find((x) => x.cid === o.target && x.cid !== upper.cid), o.type);
   if (upper.src !== 'part' || !upper.part) return say(para(L('A standard part (bolt, nut, washer) is mated by Auto Assembly; pick a designed part to move.', 'Part standar (baut, mur, ring) di-mate lewat Auto Assembly; pilih part desain untuk digerakkan.'), 'm'));
   const iu0 = assyInfo(upper.cid); if (!iu0 || !iu0.ok) return asmRefuse({ refuse: 'build', a, c: upper });
   const lowC = a.comps.find((x) => x.cid === o.target && x.cid !== upper.cid);
@@ -13999,6 +14153,103 @@ async function asmMateRun(o0) {
   a.joints = (a.joints || []).concat([jt]);
   say(para(msg)); renderCad();
 }
+/* Manual test 1–10 v2 (25 Dec): in a crowded assembly a click on the right face is hard, so the Mate form mates two
+   components chosen BY NAME and finds the faces itself, from the two face tables:
+   - axis: the pair of round faces with parallel axes, a hole on one and a shaft on the other, whose diameters are
+     closest (piston/bore, gear/shaft, pin/rod eye, bolt/hole); the moving one goes onto that axis and to the middle;
+   - insert: the same, then it slides along the axis until a flat face of the moving part square to the axis meets the
+     facing flat face of the target around the axis (bolt head on the cover, gear on a shaft shoulder); with no such
+     seat it stays in the middle and says so;
+   - touch: the facing flat faces (normals opposite) that overlap side to side and are closest; it moves along their
+     normal until they touch.
+   Every choice is reported with the faces it used, so a wrong pick is visible and Undo puts it back. */
+/** do two flat faces really cover each other once the moving one is shifted by d? (their boxes overlap side to side,
+ *  not only their centres being near: a side face beside another side face is not a seat) */
+function assyFacesOverlap(m, t, d) {
+  const tol = 1e-3;
+  for (let k = 0; k < 3; k++) { const lo = Math.max(m.bb[0][k] + d[k], t.bb[0][k]), hi = Math.min(m.bb[1][k] + d[k], t.bb[1][k]);
+    if (Math.abs(t.n[k]) < 0.9 ? hi - lo <= tol : hi - lo < -tol) return false; }
+  return true;
+}
+function assyAutoPair(mt, tt, type, R, ms, ts) {
+  const cyl = (tab) => tab.all.filter((x) => x.type === 'CYLINDRE' && x.o), pl = (tab) => tab.all.filter((x) => x.type === 'PLANE' && x.n);
+  if (type === 'touch') {
+    let best = null;
+    for (const m of pl(mt)) for (const t of pl(tt)) { if (v3dot(m.n, t.n) > -0.9999) continue;
+      const g = v3dot(t.p.map((x, k) => x - m.p[k]), t.n), lat = Math.hypot(...m.p.map((x, k) => x + g * t.n[k] - t.p[k]));
+      if (!assyFacesOverlap(m, t, t.n.map((x) => x * g))) continue;
+      const score = Math.abs(g) + lat * 0.01; if (!best || score < best.score) best = { score, m, t, g }; }
+    return best ? { kind: 'coincident', delta: best.t.n.map((x) => x * best.g), m: best.m, t: best.t, gap: Math.abs(best.g) } : { refuse: 'noflat' };
+  }
+  let best = null;
+  for (const m of cyl(mt)) for (const t of cyl(tt)) { if (Math.abs(v3dot(m.d, t.d)) < 0.9999) continue;
+    const pairKind = m.hole !== t.hole ? 0 : 1, dr = Math.abs(t.r - m.r) / Math.max(t.r, m.r), w = t.o.map((x, k) => x - m.o[k]), al = v3dot(w, t.d), ad = Math.hypot(...w.map((x, k) => x - al * t.d[k]));
+    const fits = (t.hole && !m.hole && m.r <= t.r * 1.02) || (m.hole && !t.hole && t.r <= m.r * 1.02);
+    const score = pairKind * 5 + dr * 10 + (fits ? 0 : 3) + ad / Math.max(1, t.r * 40);
+    if (!best || score < best.score) best = { score, m, t }; }
+  if (!best) return { refuse: 'noround' };
+  const base = assyMateDelta(best.m, best.t, { axial: 'centre' });
+  if (type === 'axis') return { ...base, m: best.m, t: best.t };
+  /* seat: flat faces square to the axis, facing each other, both covering a ring just outside the smaller radius */
+  const ax = best.t.d, rr = Math.min(best.m.r, best.t.r), ring = rr * 1.15 + 0.3, perp = Math.abs(ax[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+  const u = [ax[1] * perp[2] - ax[2] * perp[1], ax[2] * perp[0] - ax[0] * perp[2], ax[0] * perp[1] - ax[1] * perp[0]], ul = Math.hypot(...u), U = u.map((x) => x / ul);
+  const sideDelta = base.delta.map((x, k) => x - base.slide * ax[k]);   // concentric, no axial slide yet
+  const onFace = (shape, face, pt) => { try { return R.measureDistanceBetween(R.makeVertex(pt), shape.faces[face.i]) < 1e-3; } catch (e) { return false; } };
+  let seat = null;
+  for (const m of pl(mt)) { if (Math.abs(Math.abs(v3dot(m.n, ax)) - 1) > 1e-4) continue;
+    for (const t of pl(tt)) { if (v3dot(m.n, t.n) > -0.9999) continue;
+      const mp = m.p.map((x, k) => x + sideDelta[k]), g = v3dot(t.p.map((x, k) => x - mp[k]), t.n);
+      if (seat && Math.abs(g) >= Math.abs(seat.g)) continue;
+      /* a point of the ring on each face, at the mated position */
+      const axPt = best.t.o.map((x, k) => x + v3dot(mp.map((y, j) => y - best.t.o[j]), ax) * ax[k]), q = axPt.map((x, k) => x + ring * U[k]);
+      /* the round faces must still overlap along the axis once seated (the shank in the hole), which rules out
+         seating the wrong way round (a head top against the far side of the plate) */
+      const sh = g * v3dot(t.n, ax), cs = Math.sign(v3dot(best.m.d, ax)) || 1, mo = v3dot(best.m.o, ax) + sh, to = v3dot(best.t.o, ax);
+      const mlo = mo + Math.min(cs * best.m.lo, cs * best.m.hi), mhi = mo + Math.max(cs * best.m.lo, cs * best.m.hi), tlo = to + best.t.lo, thi = to + best.t.hi;
+      if (Math.min(mhi, thi) - Math.max(mlo, tlo) <= 1e-6) continue;
+      if (!onFace(ms, m, q.map((x, k) => x - sideDelta[k])) || !onFace(ts, t, q.map((x, k) => x + g * t.n[k]))) continue;
+      seat = { m, t, g }; } }
+  if (!seat) return { ...base, m: best.m, t: best.t, seat: null };
+  return { ...base, delta: sideDelta.map((x, k) => x + seat.g * seat.t.n[k]), slide: seat.g, m: best.m, t: best.t, seat };
+}
+async function asmAutoMateRun(mc, tc, type) {
+  const a = state.assy2;
+  if (!mc || !tc) return say(para(L('Choose the component to move and the target (by name) in the Mate form.', 'Pilih komponen yang digerakkan dan tujuannya (menurut nama) di form Mate.'), 'm'));
+  const released = asmMateRelease(mc);   // mating again replaces the old mate of this component
+  const mi = assyInfo(mc.cid), ti = assyInfo(tc.cid);
+  if (!mi || !mi.ok || !ti || !ti.ok) return say(para(L(`${!mi || !mi.ok ? mc.name : tc.name} did not build, so it has no faces to mate.`, `${!mi || !mi.ok ? mc.name : tc.name} tidak terbangun, jadi tidak punya muka untuk di-mate.`), 'm'));
+  const R = await kernel(), res = assyAutoPair(assyFaceTable(R, mi), assyFaceTable(R, ti), type, R, mi.shape, ti.shape);
+  if (res.refuse) return say(para({ noflat: L(`Not mated: ${mc.name} and ${tc.name} have no flat faces that face each other and overlap side to side. Turn ${mc.name} first, or pick the faces with Mate by clicking faces.`, `Tidak di-mate: ${mc.name} dan ${tc.name} tidak punya muka datar yang saling berhadapan dan bertumpuk ke samping. Putar ${mc.name} dulu, atau pilih mukanya dengan Mate dengan klik muka.`),
+    noround: L(`Not mated: ${mc.name} and ${tc.name} have no round faces with parallel axes. Turn ${mc.name} so the axes are parallel (Move / Rotate), then mate.`, `Tidak di-mate: ${mc.name} dan ${tc.name} tidak punya muka bulat dengan sumbu sejajar. Putar ${mc.name} agar sumbunya sejajar (Move / Rotate), lalu mate.`) }[res.refuse], 'm'));
+  const old = [...mc.t]; mc.t = mc.t.map((x, k) => +(x + res.delta[k]).toFixed(4)); mc.manual = true; mc.placed = true; a.clashDone = false;
+  const dia = (r) => `Ø ${f(2 * r, 3)} mm`;
+  const fit = res.kind === 'concentric' ? assyFitText(res.m, res.t) : '';
+  const what = res.kind === 'coincident' ? L(`touch: a flat face of ${mc.name} now lies on a facing flat face of ${tc.name} (moved ${f(res.gap, 3)} mm)`, `tempel: muka datar ${mc.name} kini menempel di muka datar ${tc.name} (digeser ${f(res.gap, 3)} mm)`)
+    : L(`${type === 'insert' ? 'insert' : 'concentric'}: ${mc.name} ${res.m.hole ? 'hole' : 'shaft'} ${dia(res.m.r)} on the axis of ${tc.name} ${res.t.hole ? 'hole' : 'shaft'} ${dia(res.t.r)}, ${fit}; ${type === 'insert' ? (res.seat ? `seated on the facing flat face (slid ${f(Math.abs(res.slide), 3)} mm along the axis)` : 'no facing seat around the axis, so it sits in the middle of the round face') : 'slid to the middle of the round face'}`,
+      `${type === 'insert' ? 'masukkan' : 'konsentris'}: ${res.m.hole ? 'lubang' : 'poros'} ${mc.name} ${dia(res.m.r)} di sumbu ${res.t.hole ? 'lubang' : 'poros'} ${tc.name} ${dia(res.t.r)}, ${fit}; ${type === 'insert' ? (res.seat ? `duduk di muka datar yang berhadapan (digeser ${f(Math.abs(res.slide), 3)} mm searah sumbu)` : 'tidak ada dudukan berhadapan di sekitar sumbu, jadi berada di tengah muka bulat') : 'digeser ke tengah muka bulat'}`);
+  a.clickMates = a.clickMates || []; a.clickMates.push({ kind: res.kind, moving: mc.cid, target: tc.cid, faces: [res.m.i, res.t.i], by: 'form', rm: res.m.r, rt: res.t.r, mHole: !!res.m.hole, tHole: !!res.t.hole });
+  a.log = [...(a.log || []), L(`Mate by name — ${what}.`, `Mate menurut nama — ${what}.`)];
+  asmClick = asmClick ? { step: 1, last: { kind: res.kind, moving: mc.cid, target: tc.cid, delta: res.delta, from: old } } : null;
+  a.lastMate = { moving: mc.cid, target: tc.cid, from: old };
+  await assyRebuild(false);
+  const clash = (a.clash || []).filter((x) => x.a === mc.name || x.b === mc.name);
+  say(para(L(`Mated, ${what}.${a.clashDone ? (clash.length ? ` Interference: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3${x.fit ? ' (' + x.fit + ')' : ''}`).join('; ')}.` : ' Interference: none (OpenCascade common volume).') : ''}`,
+    `Ter-mate, ${what}.${a.clashDone ? (clash.length ? ` Interferensi: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3${x.fit ? ' (' + x.fit + ')' : ''}`).join('; ')}.` : ' Interferensi: tidak ada (volume irisan OpenCascade).') : ''}`), 'm'),
+    chips([{ label: L('Undo this mate', 'Batalkan mate ini'), fn: () => { const c = a.comps.find((x) => x.cid === mc.cid); if (!c) return; c.t = old; a.clickMates = (a.clickMates || []).filter((m) => !(m.moving === mc.cid && m.target === tc.cid)); a.clashDone = false; assyRebuild(false); say(para(L(`Mate undone: ${c.name} is back where it was.`, `Mate dibatalkan: ${c.name} kembali ke posisi semula.`), 'm')); } }]));
+  renderCad();
+}
+/** the fit of a round pair, from the two diameters: clearance or interference on the diameter */
+function assyFitText(m, t) {
+  const dD = 2 * t.r - 2 * m.r;
+  if (t.hole && !m.hole) return dD >= 0 ? L(`clearance ${f(dD, 3)} mm on diameter`, `celah ${f(dD, 3)} mm di diameter`) : L(`interference ${f(-dD, 3)} mm on diameter (press fit)`, `interferensi ${f(-dD, 3)} mm di diameter (press fit)`);
+  if (m.hole && !t.hole) return dD <= 0 ? L(`clearance ${f(-dD, 3)} mm on diameter`, `celah ${f(-dD, 3)} mm di diameter`) : L(`interference ${f(dD, 3)} mm on diameter (press fit)`, `interferensi ${f(dD, 3)} mm di diameter (press fit)`);
+  return L(`diameter difference ${f(Math.abs(dD), 3)} mm`, `selisih diameter ${f(Math.abs(dD), 3)} mm`);
+}
+/* Manual test 1–10 v2 (25 Dec): a component placed by a mate stays where the mate put it. Dragging it is refused
+   (with the mate named); moving it on purpose through the fields, or mating it again, asks once. */
+function asmMateLock(c) { const a = state.assy2; return !!(a && c && (a.clickMates || []).some((m) => m.moving === c.cid)); }
+function asmMateTargets(c) { const a = state.assy2; return (a.clickMates || []).filter((x) => x.moving === c.cid).map((x) => (a.comps.find((q) => q.cid === x.target) || {}).name || '?'); }
+function asmMateRelease(c) { const a = state.assy2, names = asmMateTargets(c); a.clickMates = (a.clickMates || []).filter((x) => x.moving !== c.cid); return names; }
 async function asmCollideRun() {
   const p = asmPickComp(); if (p.refuse) return asmRefuse(p);
   const a = p.a, o = ASM_ARGS.collide;
@@ -14042,8 +14293,9 @@ function asmToolPanel() {
     if (!o.target || o.target === o.moving || !comps.some((x) => x.cid === o.target)) o.target = (comps.find((x) => x.cid !== o.moving) || {}).cid || ''; }
   const rows = kind === 'mate'
     ? [pick('moving', L('Component to move', 'Komponen yang digerakkan'), comps.map((x) => [x.cid, x.name])), pick('target', L('Target', 'Tujuan'), comps.filter((x) => x.cid !== o.moving).map((x) => [x.cid, x.name])),
-      pick('type', L('Mate', 'Mate'), [['both', L('Concentric + coincident', 'Konsentris + coincident')], ['flush', L('Coincident (bottom face on top face)', 'Coincident (muka bawah di muka atas)')], ['concentric', L('Concentric (axes in X, Y)', 'Konsentris (sumbu di X, Y)')]]),
-      num('offset', L('Offset Z', 'Offset Z'), 'mm')]
+      pick('type', L('Mate', 'Mate'), [['insert', L('Insert (round in round, then seat on the facing face)', 'Masukkan (bulat ke bulat, lalu duduk di muka yang berhadapan)')], ['axis', L('Concentric on round faces (slide to the middle)', 'Konsentris di muka bulat (geser ke tengah)')], ['touch', L('Touch the nearest facing flat faces', 'Tempelkan muka datar berhadapan terdekat')],
+        ['both', L('Concentric + coincident (vertical holes, Z)', 'Konsentris + coincident (lubang tegak, Z)')], ['flush', L('Coincident (bottom face on top face)', 'Coincident (muka bawah di muka atas)')], ['concentric', L('Concentric (axes in X, Y)', 'Konsentris (sumbu di X, Y)')]]),
+      ...(['insert', 'axis', 'touch'].includes(o.type) ? [] : [num('offset', L('Offset Z', 'Offset Z'), 'mm')])]
     : kind === 'pattern'
     ? [pick('kind', L('Kind', 'Jenis'), [['linear', L('Linear', 'Linear')], ['circular', L('Circular', 'Melingkar')]]), num('count', L('Copies', 'Salinan'), ''),
       ...(o.kind === 'circular' ? [pick('axis', L('Axis', 'Sumbu'), [['Z', 'Z'], ['X', 'X'], ['Y', 'Y'], ...(o.pd ? [['P', L('Picked cylinder axis', 'Sumbu silinder terpilih')]] : [])]),
@@ -14286,7 +14538,9 @@ function renderAssyCad() {
   if (c) { const inf = info.find((x) => x.cid === c.cid), ed = { x: c.t[0], y: c.t[1], z: c.t[2], rx: +c.rx || 0, ry: +c.ry || 0, rz: +c.rz || 0 };
     const num = (k, lab) => h('label', null, h('span', null, lab), h('span', { class: 'pnum' }, h('input', { type: 'text', inputmode: 'decimal', value: +(+ed[k]).toFixed(3), 'data-assy-pos': k, oninput: (e) => { ed[k] = e.target.value; }, onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); assyMoveApply(c, ed); } } }), h('em', null, /^r[xyz]$/.test(k) ? '°' : 'mm')));
     pr.append(...[h('h2', null, h('span', null, c.name), h('span', { class: 'phd' }, h('small', null, c.src === 'bolt' ? 'ISO 4762' : c.src === 'nut' ? 'ISO 4032' : c.src === 'washer' ? 'ISO 7089' : L('Component', 'Komponen')))),
-      h('div', { class: 'pdoc' }, h('button', { class: 'linkbtn', id: 'assyCompRename', onclick: () => assyRenameDialog('comp') }, L('Rename component', 'Ganti nama komponen'))),
+      h('div', { class: 'pdoc' }, h('button', { class: 'linkbtn', id: 'assyCompRename', onclick: () => assyRenameDialog('comp') }, L('Rename component', 'Ganti nama komponen')), ' · ',
+        h('button', { class: 'linkbtn', 'data-assy-mate-this': c.cid, onclick: () => { ASM_ARGS.mate.moving = c.cid; if (ASM_ARGS.mate.target === c.cid) ASM_ARGS.mate.target = ''; asmTool = 'mate'; asmClick = null; renderCad(); if (typeof setLpTab === 'function') setLpTab('tree'); } }, L('Mate this component…', 'Mate komponen ini…')),
+        asmMateLock(c) ? h('span', { class: 'hint', 'data-assy-locked': c.cid }, ' · ' + L(`placed by a mate onto ${asmMateTargets(c).join(', ')}`, `ditempatkan mate ke ${asmMateTargets(c).join(', ')}`)) : null),
       inf && !inf.ok ? h('div', { class: 'warnbox bad' }, inf.err) : null,
       inf && inf.ok && inf.failed ? h('div', { class: 'warnbox', 'data-assy-failed': inf.failed.length }, L(`${inf.failed.length} step(s) of “${c.name}” did not build and are left out: `, `${inf.failed.length} step “${c.name}” tidak terbangun dan dilewati: `)
         + inf.failed.map((x) => `${x.label} — ${x.err}`).join('; ') + L('. The component is shown and weighed without them; fix the step in the part to put it back.', '. Komponen ditampilkan dan ditimbang tanpa step itu; perbaiki step-nya di part untuk mengembalikannya.')) : null,
@@ -14403,7 +14657,8 @@ async function newComponent() {
 async function finishComponent() {
   const p = state.part; if (!p || !p.forAssy) return;
   if (!p.features.length && !p.gen) return say(para(L('This component is still empty: build it first (Box, Cylinder, Sketch…).', 'Komponen ini masih kosong: bangun dulu (Box, Cylinder, Sketch…).'), 'm'));
-  if (p.features.some((f) => f.err)) return say(para(L('A feature of this component failed (see the tree): fix it before it goes into the assembly.', 'Ada fitur komponen ini yang gagal (lihat pohon): perbaiki dulu sebelum masuk assembly.'), 'm'));
+  if (p.features.some((f) => f.err)) { const why = p.features.map((f, i) => f.err ? `${i + 1}. ${FEAT[f.type] ? L(FEAT[f.type].en, FEAT[f.type].id) : f.type}: ${String(f.err).slice(0, 220)}` : null).filter(Boolean).join(' · ');
+    return say(para(L(`A feature of this component failed, fix it before it goes into the assembly — ${why}`, `Ada fitur komponen ini yang gagal, perbaiki dulu sebelum masuk assembly — ${why}`), 'm')); }
   const id = p.forAssy; delete p.forAssy; savePart();
   const copy = JSON.parse(JSON.stringify(state.part));
   state.part = null; partShape = null; partInfo = null; partSel = null; partArm = null;
@@ -14426,6 +14681,9 @@ async function assyMoveApply(c, ed) {
   if (empty.length || bad.length) return say(para(L(`Not moved: ${[...bad.map((k) => `${NAMES[k]} “${read[k].bad}” is not a number`), ...empty.map((k) => `${NAMES[k]} is empty`)].join('; ')}. Type a number (mm or degrees) and press Move again.`,
     `Tidak dipindah: ${[...bad.map((k) => `${NAMES[k]} “${read[k].bad}” bukan angka`), ...empty.map((k) => `${NAMES[k]} kosong`)].join('; ')}. Ketik angka (mm atau derajat) lalu tekan Pindahkan lagi.`), 'm'));
   keys.forEach((k) => { ed[k] = read[k].v; });
+  if (asmMateLock(c) && !ed.__release) { const names = asmMateTargets(c);
+    return say(para(L(`Not moved: ${c.name} is placed by a mate onto ${names.join(', ')}. Release the mate to move it by hand, or Undo the mate.`, `Tidak dipindah: ${c.name} ditempatkan oleh mate ke ${names.join(', ')}. Lepaskan mate untuk memindahkannya manual, atau batalkan mate.`), 'm'),
+      chips([{ label: L('Release the mate and move', 'Lepaskan mate dan pindahkan'), fn: () => { asmMateRelease(c); assyMoveApply(c, { ...ed, __release: true }); } }])); }
   const before = { t: [...c.t], rx: c.rx, ry: c.ry, rz: c.rz };
   c.t = [+ed.x || 0, +ed.y || 0, +ed.z || 0]; c.rz = +ed.rz || 0; c.rx = +ed.rx || 0; c.ry = +ed.ry || 0;
   c.manual = c.src === 'bolt' ? true : c.manual; if (c.src === 'part') c.placed = true; a.clashDone = false;
@@ -14468,9 +14726,33 @@ function assyFaceTable(R, inf) {
         rec.hole = (nn.x * rad[0] + nn.y * rad[1] + nn.z * rad[2]) < 0;
       }
     } catch (e) { rec.err = String((e && e.message) || e); }
+    /* Manual test 1–10 v2 (25 Dec): a face made by extruding a sketch is often stored as a "surface of extrusion"
+       (or a B-spline) even when it is flat or round. Such a face is sampled: if its normals all agree and its points
+       lie in one plane it is a flat face; if every normal is square to one direction and the points sit at one
+       distance from one axis it is a round face. Then it mates like any flat or round face. */
+    if (rec.type !== 'PLANE' && rec.type !== 'CYLINDRE') { try { const k = assyClassifyFace(fc, rec.size || Math.hypot(bb[1][0] - bb[0][0], bb[1][1] - bb[0][1], bb[1][2] - bb[0][2])); if (k) Object.assign(rec, k, { from: rec.type }); } catch (e) { /* stays as it is */ } }
     out.all.push(rec);
   });
   inf._faces = out; return out;
+}
+function assyClassifyFace(fc, size) {
+  const S = [], uv = [0.12, 0.5, 0.88];
+  for (const u of uv) for (const v of uv) { const q = fc.pointOnSurface(u, v), n = fc.normalAt(q), l = Math.hypot(n.x, n.y, n.z) || 1; S.push({ p: [q.x, q.y, q.z], n: [n.x / l, n.y / l, n.z / l] }); }
+  const tol = 1e-4 * Math.max(1, size), n0 = S[4].n, p0 = S[4].p;
+  if (S.every((x) => v3dot(x.n, n0) > 0.99999 && Math.abs(v3dot(x.p.map((c, k) => c - p0[k]), n0)) < tol)) {
+    return { type: 'PLANE', n: n0.slice(), p: p0.slice(), size: size };
+  }
+  /* round: an axis direction square to every normal */
+  let d = null; for (let i = 0; i < S.length && !d; i++) for (let j = i + 1; j < S.length && !d; j++) { const a = S[i].n, b = S[j].n, c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], l = Math.hypot(...c); if (l > 0.05) d = c.map((x) => x / l); }
+  if (!d || !S.every((x) => Math.abs(v3dot(x.n, d)) < 1e-4)) return null;
+  const proj = (p) => p.map((c, k) => c - v3dot(p, d) * d[k]);
+  let A = null, B = null; for (let i = 0; i < S.length && !B; i++) for (let j = i + 1; j < S.length; j++) if (v3dot(S[i].n, S[j].n) < 0.9) { A = S[i]; B = S[j]; break; }
+  if (!A) return null;
+  const pa = proj(A.p), pb = proj(B.p), dn = B.n.map((x, k) => x - A.n[k]), r = v3dot(pb.map((x, k) => x - pa[k]), dn) / v3dot(dn, dn);
+  const c = pa.map((x, k) => x - r * A.n[k]);
+  if (!(Math.abs(r) > 1e-6) || !S.every((x) => Math.hypot(...proj(x.p).map((y, k) => y - r * x.n[k] - c[k])) < tol * 10)) return null;
+  let lo = Infinity, hi = -Infinity; for (const u of [0, 0.5, 1]) for (const v of [0, 1]) { const q = fc.pointOnSurface(u, v), t = v3dot([q.x - c[0], q.y - c[1], q.z - c[2]], d); lo = Math.min(lo, t); hi = Math.max(hi, t); }
+  return { type: 'CYLINDRE', o: c, d, r: Math.abs(r), hole: r < 0, lo, hi };
 }
 const v3dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const boxDist = (bb, p) => Math.hypot(...[0, 1, 2].map((k) => Math.max(bb[0][k] - p[k], 0, p[k] - bb[1][k])));
@@ -14541,7 +14823,9 @@ function assyFaceTris(i, tri, rec) {
 /** the face under a screen point: { cid, i, tri, pt, rec, name } or null */
 async function assyHoverAt(clientX, clientY) {
   const a = state.assy2; if (!a || !viewer || !viewer.parts) return null;
-  const r = viewer.canvas.getBoundingClientRect(), hit = viewer.pickTriangle(clientX - r.left, clientY - r.top); if (!hit) return null;
+  const r = viewer.canvas.getBoundingClientRect(), skip = new Set();
+  if (asmClick && asmClick.moving && Array.isArray(a.viewCids)) { const mi = a.viewCids.indexOf(asmClick.moving.cid); if (mi >= 0) skip.add(mi); }
+  const hit = viewer.pickTriangle(clientX - r.left, clientY - r.top, { skip }); if (!hit) return null;
   const pk = assyPickPoint(hit); if (!pk) return null;
   const inf = assyInfo(pk.cid); if (!inf || !inf.ok) return null;
   const rec = assyFaceAt(await kernel(), inf.shape, pk.pt, inf), c = a.comps.find((x) => x.cid === pk.cid);
@@ -14585,6 +14869,7 @@ async function asmClickMateRun(movingPick, targetPick) {
     asmClick = { step: 1, last: asmClick && asmClick.last }; renderCad();
     return say(para(L(`Not mated: ${why}`, `Tidak di-mate: ${why}`), 'm'));
   }
+  asmMateRelease(mc);   // a new mate of this component replaces its old one
   const old = [...mc.t]; mc.t = mc.t.map((x, k) => +(x + res.delta[k]).toFixed(4)); mc.manual = true; mc.placed = true; a.clashDone = false;
   const fit = res.kind === 'concentric' ? (() => { const dD = 2 * res.rt - 2 * res.rm;
     return res.tHole && !res.mHole ? (dD >= 0 ? L(`clearance ${f(dD, 3)} mm on diameter`, `celah ${f(dD, 3)} mm di diameter`) : L(`interference ${f(-dD, 3)} mm on diameter (press fit)`, `interferensi ${f(-dD, 3)} mm di diameter (press fit)`))
@@ -14594,7 +14879,7 @@ async function asmClickMateRun(movingPick, targetPick) {
     ? L(`concentric: ${mc.name} Ø ${f(2 * res.rm, 3)} mm on the axis of ${tc.name} Ø ${f(2 * res.rt, 3)} mm (moved ${f(res.gap, 3)} mm sideways${res.slide ? `, ${f(Math.abs(res.slide), 3)} mm along the axis to sit in the middle` : ''}; ${fit})`, `konsentris: ${mc.name} Ø ${f(2 * res.rm, 3)} mm di sumbu ${tc.name} Ø ${f(2 * res.rt, 3)} mm (digeser ${f(res.gap, 3)} mm ke samping${res.slide ? `, ${f(Math.abs(res.slide), 3)} mm searah sumbu ke tengah` : ''}; ${fit})`)
     : res.kind === 'coincident' ? L(`coincident: the flat face of ${mc.name} now touches the flat face of ${tc.name} (moved ${f(res.gap, 3)} mm along the normal)`, `coincident: muka datar ${mc.name} kini menempel di muka datar ${tc.name} (digeser ${f(res.gap, 3)} mm searah normal)`)
       : L(`aligned: the two flat faces point the same way, so ${mc.name}'s face is now in the plane of ${tc.name}'s face (flush, moved ${f(res.gap, 3)} mm). For touching faces pick a face that faces the target`, `sejajar: kedua muka datar menghadap arah yang sama, jadi muka ${mc.name} kini satu bidang dengan muka ${tc.name} (rata, digeser ${f(res.gap, 3)} mm). Untuk muka yang bersentuhan pilih muka yang menghadap tujuan`);
-  a.clickMates = a.clickMates || []; a.clickMates.push({ kind: res.kind, moving: mc.cid, target: tc.cid, faces: [fm.i, ft.i], delta: res.delta.map((x) => +x.toFixed(4)) });
+  a.clickMates = a.clickMates || []; a.clickMates.push({ kind: res.kind, moving: mc.cid, target: tc.cid, faces: [fm.i, ft.i], delta: res.delta.map((x) => +x.toFixed(4)), rm: fm.r, rt: ft.r, mHole: !!fm.hole, tHole: !!ft.hole });
   a.log = [...(a.log || []), L(`Mate by click — ${what}.`, `Mate dengan klik — ${what}.`)];
   asmClick = { step: 1, last: { kind: res.kind, moving: mc.cid, target: tc.cid, delta: res.delta, from: old } };
   viewer.setFaceSel(null, null); viewer.setHoverFace(null);
@@ -14678,7 +14963,7 @@ function asmSnap(mt, others, d, reach) {
     if (m.type === 'PLANE' && m.n) { const mp = m.p.map((x, k) => x + d[k]);
       for (const o of others) for (const t of o.tab.all) { if (t.type !== 'PLANE' || !t.n || v3dot(m.n, t.n) > -0.9999) continue;
         const g = v3dot(t.p.map((x, k) => x - mp[k]), t.n); if (Math.abs(g) > reach) continue;
-        const lat = mp.map((x, k) => x + g * t.n[k] - t.p[k]), latD = Math.hypot(...lat); if (latD > (m.size + t.size) / 2) continue;
+        if (!assyFacesOverlap(m, t, d.map((x, k) => x + g * t.n[k]))) continue;
         if (!bestP || Math.abs(g) < Math.abs(bestP.g)) bestP = { g, n: t.n, name: o.name, rec: t }; } }
     if (m.type === 'CYLINDRE' && m.o) { const mo = m.o.map((x, k) => x + d[k]);
       for (const o of others) for (const t of o.tab.all) { if (t.type !== 'CYLINDRE' || !t.o || Math.abs(v3dot(m.d, t.d)) < 0.9999) continue;
@@ -14694,19 +14979,30 @@ $('#viewport').addEventListener('pointerdown', async (e) => {
   if (!asmDrag || !state.assy2 || !isCad() || assyBusy || e.button !== 0 || e.target !== viewer.canvas) return;
   const r = viewer.canvas.getBoundingClientRect(), hit = viewer.pickTriangle(e.clientX - r.left, e.clientY - r.top), pk = hit && assyPickPoint(hit);
   if (!pk) return;                                   // empty space: orbit as usual
-  e.stopPropagation(); e.preventDefault(); viewer.drawMode = true;
-  const a = state.assy2, c = a.comps.find((x) => x.cid === pk.cid), inf = assyInfo(pk.cid); if (!c || !inf || !inf.ok) { viewer.drawMode = false; return; }
+  e.stopPropagation(); e.preventDefault();
+  const a = state.assy2;
+  /* Manual test 1–10 v2 (25 Dec): dragging grabbed whatever lay on top (a cover, a nacelle) and moved parts that were
+     already in place. Now a press on a component that is not selected only selects it; a drag moves the selected
+     component and nothing else, starts after 6 px, and a component placed by a mate is not dragged. */
+  if (pk.cid !== assySel) { assySel = pk.cid; renderCad(); if (typeof setLpTab === 'function') setLpTab('edit');
+    const c0 = a.comps.find((x) => x.cid === pk.cid); return say(para(L(`Selected ${c0 ? c0.name : ''}: drag it now to move it (snaps to facing flat faces and parallel axes).`, `Terpilih ${c0 ? c0.name : ''}: seret sekarang untuk memindahkannya (snap ke muka datar berhadapan dan sumbu sejajar).`), 'm')); }
+  const c = a.comps.find((x) => x.cid === pk.cid), inf = assyInfo(pk.cid); if (!c || !inf || !inf.ok) return;
+  if (asmMateLock(c)) return say(para(L(`${c.name} is placed by a mate onto ${asmMateTargets(c).join(', ')}, so it is not dragged. Undo the mate, or release it with Move.`, `${c.name} ditempatkan oleh mate ke ${asmMateTargets(c).join(', ')}, jadi tidak digeser. Batalkan mate, atau lepaskan lewat Move.`), 'm'));
+  viewer.drawMode = true;
   const c0 = viewer.center || [0, 0, 0], g = [pk.pt[0] - c0[0], pk.pt[2] - c0[1], -pk.pt[1] - c0[2]], m = viewer._mvp;
   const clip = [0, 1, 2, 3].map((k) => m[k] * g[0] + m[4 + k] * g[1] + m[8 + k] * g[2] + m[12 + k]);
-  asmDrag = { ...asmDrag, on: true, cid: c.cid, i: pk.i, grab: g, ndcZ: clip[2] / clip[3], d: [0, 0, 0], snap: null, x0: e.clientX, y0: e.clientY, tabs: null };
+  asmDrag = { ...asmDrag, on: true, moved: false, cid: c.cid, i: pk.i, grab: g, ndcZ: clip[2] / clip[3], d: [0, 0, 0], snap: null, x0: e.clientX, y0: e.clientY, tabs: null };
   assySel = c.cid; try { viewer.canvas.setPointerCapture(e.pointerId); } catch (x) { /* capture is optional */ }
   /* the face tables of the moving component and the others (once per drag) */
   const R = await kernel(), diag = Math.max(1, ...((a.info || []).filter((x) => x.ok).map((x) => Math.hypot(...[0, 1, 2].map((k) => x.bounds[1][k] - x.bounds[0][k])))));
-  asmDrag.reach = Math.max(1.5, diag * 0.04);
+  { const w0 = asmUnproject(asmDrag.x0 - r.left, asmDrag.y0 - r.top, asmDrag.ndcZ), w1 = asmUnproject(asmDrag.x0 - r.left + 14, asmDrag.y0 - r.top, asmDrag.ndcZ);
+    asmDrag.reach = w0 && w1 ? Math.max(0.2, Math.min(diag * 0.05, Math.hypot(...w1.map((x, k) => x - w0[k])))) : Math.max(1, diag * 0.01); }   // 14 px on screen
   if (asmDrag && asmDrag.cid === c.cid) asmDrag.tabs = { me: assyFaceTable(R, inf), others: (a.info || []).filter((x) => x.ok && x.cid !== c.cid).map((x) => ({ cid: x.cid, name: (a.comps.find((q) => q.cid === x.cid) || {}).name, tab: assyFaceTable(R, x) })) };
 }, true);
 $('#viewport').addEventListener('pointermove', (e) => {
   if (!asmDrag || !asmDrag.on) return;
+  if (!asmDrag.moved && Math.hypot(e.clientX - asmDrag.x0, e.clientY - asmDrag.y0) < 6) return;   // a click, not a drag
+  asmDrag.moved = true;
   const r = viewer.canvas.getBoundingClientRect(), q = asmUnproject(e.clientX - r.left, e.clientY - r.top, asmDrag.ndcZ); if (!q) return;
   let d = toCadDelta(q.map((x, k) => x - asmDrag.grab[k])), sn = { corr: [0, 0, 0], text: '' };
   if (asmDrag.tabs && !e.altKey) { sn = asmSnap(asmDrag.tabs.me, asmDrag.tabs.others, d, asmDrag.reach); d = d.map((x, k) => x + sn.corr[k]); }
@@ -14716,7 +15012,7 @@ $('#viewport').addEventListener('pointermove', (e) => {
 }, true);
 const asmDragEnd = async (e) => {
   if (!asmDrag || !asmDrag.on) return;
-  const dd = asmDrag.d, cid = asmDrag.cid, sn = asmDrag.snap; asmDrag = { ...asmDrag, on: false }; viewer.drawMode = false; viewer.fly = null; viewer.dirty = true; assyHoverTip(0, 0, null);
+  const dd = asmDrag.moved ? asmDrag.d : [0, 0, 0], cid = asmDrag.cid, sn = asmDrag.snap; asmDrag = { ...asmDrag, on: false, moved: false }; viewer.drawMode = false; viewer.fly = null; viewer.dirty = true; assyHoverTip(0, 0, null);
   try { viewer.canvas.releasePointerCapture(e.pointerId); } catch (x) { /* released */ }
   const a = state.assy2, c = a && a.comps.find((x) => x.cid === cid); if (!c) return;
   if (Math.hypot(...dd) < 1e-6) return renderCad();
@@ -21894,12 +22190,15 @@ async function asmExplode() {
       out.append(para(L(`Exploded by ${f(dist, 0)} mm between components along the assembly Z axis. The stored positions did not change; Close puts them back.`, `Diurai ${f(dist, 0)} mm antar komponen sepanjang sumbu Z assembly. Posisi tersimpan tidak berubah; Tutup mengembalikannya.`), 'm'));
     } catch (e) { out.append(h('div', { class: 'warnbox bad' }, L('The kernel could not rebuild the exploded view: ', 'Kernel tidak bisa membangun ulang exploded view: ') + String(e.message || e))); } };
   const range = h('input', { type: 'range', min: 0, max: 200, step: 5, value: 0, 'aria-label': L('Explode distance', 'Jarak urai') });
+  /* Manual test 1–10 v2 (25 Dec): the slider alone could not take a typed distance; a number field sits next to it */
+  const numIn = h('input', { type: 'number', min: 0, max: 2000, step: 'any', value: 0, 'data-explode-mm': '1', style: 'width:6em', 'aria-label': L('Explode distance in mm', 'Jarak urai dalam mm'),
+    oninput: (e) => { const v = +String(e.target.value).replace(',', '.'); if (Number.isFinite(v) && v >= 0) { range.value = Math.min(200, v); apply(v); } } });
   const close = () => { const d = $('#expoDlg'); if (d) d.remove(); assyRebuild(false); };
   const dlg = h('div', { class: 'libdlg', id: 'expoDlg', role: 'dialog', 'aria-modal': 'true', 'aria-label': L('Exploded View', 'Exploded View'), onclick: (e) => { if (e.target === dlg) close(); } },
     h('div', { class: 'lib-in tool-in' }, h('div', { class: 'lib-h' }, h('b', null, L('Exploded View', 'Exploded View')), h('button', { class: 'x', 'aria-label': L('Close', 'Tutup'), onclick: close }, '✕')),
       h('p', { class: 'hint' }, L('Slide the components apart along Z. It is a view only: the assembly tree, mates and saved positions stay as they are.', 'Geser komponen terpisah sepanjang Z. Ini hanya tampilan: pohon assembly, mate, dan posisi tersimpan tetap.')),
-      h('div', { class: 'pform' }, h('label', null, h('span', null, L('Distance between components', 'Jarak antar komponen')), range)), h('div', { class: 'pact' }, h('button', { class: 'chip primary', onclick: close }, L('Done', 'Selesai'))), out));
-  range.addEventListener('input', () => apply(+range.value));
+      h('div', { class: 'pform' }, h('label', null, h('span', null, L('Distance between components', 'Jarak antar komponen')), range, numIn, ' mm')), h('div', { class: 'pact' }, h('button', { class: 'chip primary', onclick: close }, L('Done', 'Selesai'))), out));
+  range.addEventListener('input', () => { numIn.value = range.value; apply(+range.value); });
   document.body.append(dlg); apply(0);
 }
 
@@ -23786,7 +24085,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
     snap: async (cid, d) => { const a = state.assy2, inf = assyInfo(cid), R = await kernel(); const diag = Math.max(1, ...a.info.filter((x) => x.ok).map((x) => Math.hypot(...[0, 1, 2].map((k) => x.bounds[1][k] - x.bounds[0][k]))));
       return asmSnap(assyFaceTable(R, inf), a.info.filter((x) => x.ok && x.cid !== cid).map((x) => ({ cid: x.cid, name: (a.comps.find((q) => q.cid === x.cid) || {}).name, tab: assyFaceTable(R, x) })), d, Math.max(1.5, diag * 0.04)); },
     dragMode: (on) => { asmDrag = on ? { on: false } : null; asmClick = null; renderCad(); }, hoverAt: async (x, y) => { const hv = await assyHoverAt(x, y); return hv ? { cid: hv.cid, name: hv.name, type: hv.rec && hv.rec.type, r: hv.rec && hv.rec.r } : null; },
-    viewer: () => viewer, patternArgs: () => ASM_ARGS.pattern, turnAbout: (c, o, d, deg) => assyTurnAbout(c, o, d, deg), clickOpt: asmClickOpt,
+    viewer: () => viewer, patternArgs: () => ASM_ARGS.pattern, insertBolt: (M, len) => assyInsertBolt(M, len), autoMate: (m, t, type) => asmMateRun({ moving: m, target: t, type }), clashStats: () => state.assy2 && state.assy2.clashStats, pairCacheClear: () => ASM_PAIR_CACHE.clear(), turnAbout: (c, o, d, deg) => assyTurnAbout(c, o, d, deg), clickOpt: asmClickOpt,
     nutWasher: (k, M) => assyInsertNutWasher(k, M), keyPart: (i) => stdKeyPart(i), sealPart: (i) => stdSealPart(i), STD_KEYS, STD_SEALS }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), autoFixBox, libPart, LIB_PARTS, requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
 /* D4: expose the API only after kernel/sanity.mjs (and its hashed catalog) has loaded, so every spec and door sees

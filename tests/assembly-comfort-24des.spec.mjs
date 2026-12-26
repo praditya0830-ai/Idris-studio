@@ -111,7 +111,9 @@ check('a round face and a flat face are refused with the reason', () => ok(/Not 
 await page.evaluate((c) => window.__idris.asm.move(c, { x: 'abc', y: 0, z: 0, rx: 0, ry: 0, rz: 0 }), c2[1]);
 const badMove = await lastMsg();
 check('Move with a field that is not a number says so', () => ok(/not a number|bukan angka/.test(badMove), badMove));
-await page.evaluate((c) => window.__idris.asm.move(c, { x: 150, y: 0, z: 0, rx: 0, ry: 0, rz: 0 }), c2[1]); await idle();
+/* 26 Dec 2026 (manual test v2, asked by Arya): the spacer was placed by a mate; a mated component now asks before Move
+   releases its mate, so the release is made first, as the "Release the mate and move" button does */
+await page.evaluate((c) => { window.__idris.asm.state().clickMates = []; return window.__idris.asm.move(c, { x: 150, y: 0, z: 0, rx: 0, ry: 0, rz: 0 }); }, c2[1]); await idle();
 const goodMove = await lastMsg();
 check('a good Move says where the component is now', () => ok(/moved to X 150|dipindah ke X 150/.test(goodMove), goodMove));
 
