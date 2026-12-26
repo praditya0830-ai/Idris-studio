@@ -73,7 +73,9 @@ check('the mate reports the clearance on diameter and no interference', () => ok
 await page.screenshot({ path: '/tmp/trust-piston.png' });
 
 /* ---------- 2. drag with snap ---------- */
-await page.evaluate(() => { const a = window.__idris.asm.state(); a.comps[1].t = [140, 0, 102]; return window.__idris.asm.rebuild(false); }); await idle();
+/* 26 Dec 2026 (manual test v2, asked by Arya): a component placed by a mate is no longer dragged, so the piston's mate is
+   released first (as the Release button does) before it is put back up and dragged */
+await page.evaluate(() => { const a = window.__idris.asm.state(); a.clickMates = []; a.comps[1].t = [140, 0, 102]; return window.__idris.asm.rebuild(false); }); await idle();
 /* the piston's bottom is 2 mm above the block's top: with no motion the snap closes the gap */
 const sn = await page.evaluate((cid) => window.__idris.asm.snap(cid, [-140, 0, 0]), ids[1]);
 check('a drag that brings the piston over the block snaps it down onto the top face and onto the bore axis', () => ok(Math.abs(sn.corr[2] + 2) < 1e-6 && /axis/.test(sn.text) && /touching/.test(sn.text), JSON.stringify(sn)));
