@@ -7437,6 +7437,36 @@ function sketchEnts(s) {
   const c = [[u - hw, v - hh], [u + hw, v - hh], [u + hw, v + hh], [u - hw, v + hh]];
   return c.map((a, i) => ({ t: 'line', a, b: c[(i + 1) % 4] }));
 }
+/* 100-design test (28 Dec): weldments only ran on XY, so a vertical frame needed workarounds. A sketch's plane is now a
+   frame (origin, x, y, normal) from the kernel's own plane, members are straight segments in 3D, and a solid built in
+   the sketch's own frame is placed on its plane by one rigid rotation + translation. */
+function sk3Pts(txt) {
+  return String(txt == null ? '' : txt).split(/[;\n]+/).map((x) => x.trim()).filter(Boolean).map((x) => x.split(/[\s,]+/).filter(Boolean).map(Number))
+    .filter((q) => q.length >= 3 && q.slice(0, 3).every(Number.isFinite)).map((q) => [q[0], q[1], q[2]]);
+}
+const v3sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], v3dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const v3cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const v3len = (a) => Math.hypot(a[0], a[1], a[2]), v3unit = (a) => { const l = v3len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+/** place a solid built in a local frame (x = ex, y = ey, z = ez, all unit, right-handed) at origin O, by the kernel */
+function placeInFrame(sh, ex, ey, ez, O) {
+  const m = [[ex[0], ey[0], ez[0]], [ex[1], ey[1], ez[1]], [ex[2], ey[2], ez[2]]], tr = m[0][0] + m[1][1] + m[2][2];
+  const c = Math.max(-1, Math.min(1, (tr - 1) / 2)), ang = Math.acos(c);
+  if (ang > 1e-9) {
+    let ax;
+    if (Math.PI - ang > 1e-6) ax = [m[2][1] - m[1][2], m[0][2] - m[2][0], m[1][0] - m[0][1]];
+    else { const xx = Math.sqrt(Math.max(0, (m[0][0] + 1) / 2)), yy = Math.sqrt(Math.max(0, (m[1][1] + 1) / 2)), zz = Math.sqrt(Math.max(0, (m[2][2] + 1) / 2));
+      ax = xx >= yy && xx >= zz ? [xx, m[0][1] / (2 * xx), m[0][2] / (2 * xx)] : yy >= zz ? [m[0][1] / (2 * yy), yy, m[1][2] / (2 * yy)] : [m[0][2] / (2 * zz), m[1][2] / (2 * zz), zz]; }
+    sh = sh.rotate(ang * 180 / Math.PI, [0, 0, 0], v3unit(ax));
+  }
+  return sh.translate(O);
+}
+/** the member frame: x along the segment, z = the "up" of the section (the sketch normal, or world Z for a 3D path) */
+function memberFrame(d, up) {
+  const ex = v3unit(d); let u = up || [0, 0, 1];
+  if (Math.abs(v3dot(u, ex)) > 1 - 1e-9) u = Math.abs(ex[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+  const ez = v3unit(v3sub(u, ex.map((x) => x * v3dot(u, ex)))), ey = v3cross(ez, ex);
+  return { ex, ey, ez };
+}
 const WELD_PROFILES = {
   'SHS 40x40x3': { kind: 'shs', w: 40, t: 3, src: 'EN 10219-2 SHS 40×40×3', A: 421, mpm: 3.30, tbl: 'EN 10219-2:2019, A 4.21 cm², 3.30 kg/m' },
   'SHS 50x50x3': { kind: 'shs', w: 50, t: 3, src: 'EN 10219-2 SHS 50×50×3', A: 541, mpm: 4.25, tbl: 'EN 10219-2:2019, A 5.41 cm², 4.25 kg/m' },
@@ -7476,8 +7506,9 @@ function weldCutList(features) {
     if (!f || f.type !== 'member' || f.off || !Array.isArray(f.cut)) continue;
     for (const c of f.cut) {
       const pr = WELD_PROFILES[c.profile]; if (!pr) continue;
-      const len = Math.round(c.len * 10) / 10, key = c.profile + '|' + len;
-      const r = rows.get(key) || { profile: c.profile, len, qty: 0, src: pr.src, tbl: pr.tbl, A: pr.A, kernel: weldArea(pr) };
+      /* 100-design test (28 Dec): the cut list says which pieces stand vertical or lean, so a vertical frame reads right */
+      const len = Math.round(c.len * 10) / 10, ori = c.incl == null ? 'flat' : c.incl > 89.99 ? 'vertical' : c.incl > 0.01 ? 'inclined' : 'flat', key = c.profile + '|' + len + '|' + ori;
+      const r = rows.get(key) || { profile: c.profile, len, qty: 0, src: pr.src, tbl: pr.tbl, A: pr.A, kernel: weldArea(pr), ori, incl: c.incl || 0 };
       r.qty++; rows.set(key, r);
     }
   }
@@ -7505,7 +7536,7 @@ function weldCutListShow() {
   if (!p) return say(para(L('Build a part with structural members first.', 'Bangun part dengan structural member dulu.'), 'm'));
   const rows = weldCutList(p.features);
   if (!rows.length) return say(para(L('No structural members yet: pick Weldments → Structural Member and run it along a sketch.', 'Belum ada structural member: pilih Weldments → Structural Member dan jalankan sepanjang sketch.'), 'm'));
-  const txt = rows.map((r) => `${r.qty}× ${r.profile} ${f(r.len, 1)} mm — ${f(r.mass, 2)} g  (${r.src} · ${r.tbl})`).join('\n');
+  const txt = rows.map((r) => `${r.qty}× ${r.profile} ${f(r.len, 1)} mm${r.ori === 'vertical' ? L(' vertical', ' vertikal') : r.ori === 'inclined' ? L(` inclined ${f(r.incl, 1)}°`, ` miring ${f(r.incl, 1)}°`) : ''} — ${f(r.mass, 2)} g  (${r.src} · ${r.tbl})`).join('\n');
   say(para(L(`Cut list (mass from table A × length × 7.85 kg/dm³):\n${txt}`, `Daftar potong (massa dari A tabel × panjang × 7,85 kg/dm³):\n${txt}`), 'm'));
 }
 /* ISO 261 coarse pitch per size, used by the cosmetic thread (the tap drill is the ISO 2306 value in TAP) */
@@ -7710,7 +7741,10 @@ const FEAT = {
       S('op', 'With the body', 'Terhadap body', OPS, 'add', { first: false })],
     label: (p) => ({ box: `${L('Box', 'Balok')} ${p.L}×${p.W}×${p.H}`, cyl: `${L('Cylinder', 'Silinder')} Ø${p.D}×${p.H}`, tube: `${L('Tube', 'Tabung')} Ø${p.D}/Ø${p.Di}×${p.H}`, sphere: `${L('Sphere', 'Bola')} Ø${p.D}` }[p.kind]) + ((+p.tx || +p.ty) ? ` · ${L('tilted', 'miring')} ${+p.tx ? 'X ' + p.tx + '°' : ''}${+p.tx && +p.ty ? ' ' : ''}${+p.ty ? 'Y ' + p.ty + '°' : ''}` : '') },
   sketch: { en: 'Sketch', id: 'Sketch', get fields() {
-      const base = [S('prof', 'Profile', 'Profil', [['rect', ['Rectangle', 'Persegi panjang']], ['circle', ['Circle', 'Lingkaran']], ['slot', ['Slot', 'Slot']], ['poly', ['Polygon', 'Poligon']], ['ellipse', ['Ellipse', 'Elips']], ['spline', ['Closed spline through points', 'Spline tertutup melalui titik']], ['ents', ['Lines & arcs (interactive)', 'Garis & busur (interaktif)']]], 'rect'),
+      const base = [S('prof', 'Profile', 'Profil', [['rect', ['Rectangle', 'Persegi panjang']], ['circle', ['Circle', 'Lingkaran']], ['slot', ['Slot', 'Slot']], ['poly', ['Polygon', 'Poligon']], ['ellipse', ['Ellipse', 'Elips']], ['spline', ['Closed spline through points', 'Spline tertutup melalui titik']], ['ents', ['Lines & arcs (interactive)', 'Garis & busur (interaktif)']], ['3d', ['3D sketch: a path through x,y,z points', 'Sketch 3D: lintasan lewat titik x,y,z']]], 'rect'),
+      /* 100-design test (28 Dec): a frame, a pipe run or a handrail is a path in space, not on one plane. A 3D sketch is
+         the polyline through the points typed here (world X, Y, Z); members, sweeps and pipe routes follow it. */
+      TX('pts3', 'Points (x,y,z; x,y,z; …)', 'Titik (x,y,z; x,y,z; …)', '0,0,0; 400,0,0; 400,0,300; 400,300,300', { show: (p) => p.prof === '3d' }),
       N('W', 'Width', 'Lebar', 'mm', 30, { show: (p) => p.prof === 'rect' || p.prof === 'slot' }), N('Hh', 'Height', 'Tinggi', 'mm', 20, { show: (p) => p.prof === 'rect' || p.prof === 'slot' }),
       N('D', 'Diameter', 'Diameter', 'mm', 20, { show: (p) => p.prof === 'circle' || p.prof === 'poly' || p.prof === 'ellipse' }), N('n', 'Sides', 'Jumlah sisi', '', 6, { show: (p) => p.prof === 'poly', step: 1, min: 3 }),
       /* S21: the ellipse is the major (D) and minor (d) diameter the kernel draws; the spline is the closed curve
@@ -7722,7 +7756,7 @@ const FEAT = {
          sketch went nowhere. It is always shown now; on XY with Place on = Top it is added to the top of the body. */
       N('off', 'Offset along the normal', 'Offset searah normal', 'mm', 0), N('u', 'Centre (1st axis)', 'Pusat (sumbu 1)', 'mm', 0), N('v', 'Centre (2nd axis)', 'Pusat (sumbu 2)', 'mm', 0)];
       return base; },
-    label: (p) => p.prof === 'ents' ? `${(p.ents || []).length} ${L('entities', 'entitas')} · ${p.plane}` : p.prof === 'spline' ? `${L('Spline', 'Spline')} ${s21SplinePts(p.pts).length} ${L('points', 'titik')} · ${p.plane}` : `${{ rect: `${L('Rectangle', 'Persegi')} ${p.W}×${p.Hh}`, circle: `${L('Circle', 'Lingkaran')} Ø${p.D}`, slot: `Slot ${p.W}×${p.Hh}`, poly: `${p.n}-${L('gon', 'gon')} Ø${p.D}`, ellipse: `${L('Ellipse', 'Elips')} Ø${p.D}×${p.d}` }[p.prof]} · ${p.plane}` },
+    label: (p) => p.prof === '3d' ? `${L('3D sketch', 'Sketch 3D')} · ${sk3Pts(p.pts3).length} ${L('points', 'titik')}` : p.prof === 'ents' ? `${(p.ents || []).length} ${L('entities', 'entitas')} · ${p.plane}` : p.prof === 'spline' ? `${L('Spline', 'Spline')} ${s21SplinePts(p.pts).length} ${L('points', 'titik')} · ${p.plane}` : `${{ rect: `${L('Rectangle', 'Persegi')} ${p.W}×${p.Hh}`, circle: `${L('Circle', 'Lingkaran')} Ø${p.D}`, slot: `Slot ${p.W}×${p.Hh}`, poly: `${p.n}-${L('gon', 'gon')} Ø${p.D}`, ellipse: `${L('Ellipse', 'Elips')} Ø${p.D}×${p.d}` }[p.prof]} · ${p.plane}` },
   push: { en: 'Push/Pull', id: 'Push/Pull', fields: [N('dist', 'Distance (negative = other side)', 'Jarak (negatif = arah sebaliknya)', 'mm', 10, { min: -2000 }), S('op', 'Result', 'Hasil', OPS, 'add'), S('both', 'Direction', 'Arah', [['one', ['One side', 'Satu sisi']], ['both', ['Both sides (symmetric)', 'Dua sisi (simetris)']]], 'one')],
     label: (p) => `${p.op === 'cut' ? L('Cut', 'Potong') : L('Extrude', 'Tarik')} ${p.dist} mm${p.both === 'both' ? ' ⇅' : ''}` },
   hole: { en: 'Hole', id: 'Hole', fields: [S('type', 'Type', 'Jenis', [['simple', ['Simple', 'Biasa']], ['clear', ['Clearance for a bolt (ISO 273)', 'Lubang baut (ISO 273)']], ['cbore', ['Counterbore', 'Counterbore']], ['tap', ['Tapped ISO M', 'Ulir ISO M']]], 'simple'),
@@ -8033,10 +8067,13 @@ const FEAT = {
       N('d', 'Jog line from -X', 'Garis jog dari -X', 'mm', 50, { min: 0.5 }),
       N('h', 'Rise', 'Naik', 'mm', 12, { min: 1 })],
     label: (p) => `${L('Jog', 'Jog')} ${p.d} mm · +${p.h} mm` },
-  form: { en: 'Forming Tool', id: 'Forming Tool', fields: [
-      S('kind', 'Form', 'Bentuk', [['emboss', ['Emboss', 'Emboss']], ['lance', ['Lance (half)', 'Lance (setengah)']]]),
+  /* 100-design test (28 Dec): the position started at 0, 0 = the corner of the base flange, so a Forming Tool
+     with its defaults always failed. It now starts at the centre of the sheet's base flange. */
+  form: { en: 'Forming Tool', id: 'Forming Tool', get fields() {
+      const bf = ((state.part && state.part.features) || []).find((x) => x.type === 'smbase'), c = bf ? [(+bf.p.x || 0) + (+bf.p.L || 0) / 2, (+bf.p.y || 0) + (+bf.p.W || 0) / 2] : [0, 0];
+      return [S('kind', 'Form', 'Bentuk', [['emboss', ['Emboss', 'Emboss']], ['lance', ['Lance (half)', 'Lance (setengah)']]]),
       N('D', 'Forming diameter', 'Diameter bentuk', 'mm', 16, { min: 0.5 }), N('depth', 'Depth', 'Kedalaman', 'mm', 3, { min: 0.05 }),
-      N('x', 'Position X', 'Posisi X', 'mm', 0), N('y', 'Position Y', 'Posisi Y', 'mm', 0)],
+      N('x', 'Position X', 'Posisi X', 'mm', c[0]), N('y', 'Position Y', 'Posisi Y', 'mm', c[1])]; },
     label: (p) => `${p.kind === 'lance' ? L('Lance', 'Lance') : L('Emboss', 'Emboss')} Ø${p.D} × ${p.depth} mm` },
   weldtrim: { en: 'Trim/Extend', id: 'Trim/Extend', get fields() {
       const o = weldSketchOptions();
@@ -8373,9 +8410,18 @@ async function buildPart(pArg) {
       const v0 = R.measureVolume(body), out = body.cut(tool.clone());
       if (curFt && !curFt._cutMiss && !(v0 - R.measureVolume(out) > Math.max(1e-6, v0 * 1e-9))) { const tb = tool.boundingBox.bounds, bb0 = body.boundingBox.bounds; curFt._cutMiss = { v0, tb: [[...tb[0]], [...tb[1]]], bb: [[...bb0[0]], [...bb0[1]]] }; }
       body = out;
-    } else body = body.fuse(tool.clone());
+    } else {
+      /* 100-design test (28 Dec): an extrude whose sketch sat inside the body added nothing, and one whose sketch was
+         offset off the body made a second, floating solid, both without a word. Noted here, said after the step. */
+      const v0 = R.measureVolume(body), out = body.fuse(tool.clone());
+      if (curFt && !curFt._addMiss) { const v1 = R.measureVolume(out), tb = tool.boundingBox.bounds, bb0 = body.boundingBox.bounds, gap = Math.max(0, ...[0, 1, 2].map((i) => Math.max(tb[0][i] - bb0[1][i], bb0[0][i] - tb[1][i])));
+        if (!(v1 - v0 > Math.max(1e-6, v0 * 1e-9))) curFt._addMiss = { kind: 'inside', v0, tb: [[...tb[0]], [...tb[1]]], bb: [[...bb0[0]], [...bb0[1]]] };
+        else if (gap > 1e-6 && curFt.type !== 'bodies') curFt._addMiss = { kind: 'apart', v0, gap, tb: [[...tb[0]], [...tb[1]]], bb: [[...bb0[0]], [...bb0[1]]] }; }
+      body = out;
+    }
     lastTool = tool; lastOp = op; };
   const profile = (s) => {
+    if (s.prof === '3d') throw new Error(L('A 3D sketch is a path, not a closed profile: use it for a Structural Member, a Sweep path or a pipe route.', 'Sketch 3D adalah lintasan, bukan profil tertutup: pakai untuk Structural Member, lintasan Sweep, atau jalur pipa.'));
     /* S21: an ellipse or a closed spline. Both are kernel curves (ellipse arcs, exact cubic Béziers through the
        points), and both go through the same plane/extrude/revolve path as every other sketch. */
     if (s.prof === 'ellipse' || s.prof === 'spline') return s21Sketch(R, s).translate(+s.u || 0, +s.v || 0);
@@ -8411,6 +8457,15 @@ async function buildPart(pArg) {
     const pl = new (R.Plane)(d.origin, d.xDir, d.normal); if (+at) pl.translateZ(+at); return [pl]; };
   const OC3 = typeof R.getOC === 'function' ? R.getOC() : null;
   const v3 = (v) => [v.x, v.y, v.z];
+  /* the sketch's plane as a frame, from the kernel's own plane (named or reference) */
+  const frameOf = (s, at) => { const d = planes[s.plane];
+    const pl = d ? (() => { const q = new (R.Plane)(d.origin, d.xDir, d.normal); if (+at) q.translateZ(+at); return q; })() : R.createNamedPlane(s.plane || 'XY', +at || 0);
+    const w = (pt) => { const v = pl.toWorldCoords([pt[0], pt[1], pt[2] || 0]); const o = [v.x, v.y, v.z]; if (v.delete) v.delete(); return o; };
+    const O = w([0, 0, 0]), X = v3sub(w([1, 0, 0]), O), Y = v3sub(w([0, 1, 0]), O), N = v3sub(w([0, 0, 1]), O);
+    return { O, X, Y, N, map: (u, v) => w([u, v, 0]) }; };
+  /* every straight segment of a sketch in 3D: a 3D sketch's polyline, or the lines of a planar sketch on its plane */
+  const segs3 = (s, at) => { if (s.prof === '3d') { const P = sk3Pts(s.pts3); return { up: null, segs: P.slice(1).map((b, i) => ({ a: P[i], b })) }; }
+    const fr = frameOf(s, at); return { up: fr.N, fr, segs: sketchEnts(s).filter((e) => e.t === 'line' && !e.c).map((e) => ({ a: fr.map(e.a[0], e.a[1]), b: fr.map(e.b[0], e.b[1]) })) }; };
   const srfOn = (sk) => { const s2 = profile(sk.s).sketchOnPlane(...plArg(sk.s.plane, sk.at)); return { sk: s2, face: s2.face(), wire: s2.wire, dir: v3(s2.defaultDirection) }; };
   const srfInset = (sk, t) => profile(sk.s).offset(-Math.abs(t), { lineJoinType: 'intersection' }).sketchOnPlane(sk.s.plane, sk.at);
   const srfPrism = (wire, dir, len) => { const m = new OC3.BRepPrimAPI_MakePrism(wire.wrapped, new OC3.gp_Vec(dir[0] * len, dir[1] * len, dir[2] * len)); m.Build(); return R.cast(m.Shape()); };
@@ -8468,6 +8523,10 @@ async function buildPart(pArg) {
     return out;
   };
   const smFrame = (edge) => (edge[0] === 'y' ? [sm.W, sm.L] : [sm.L, sm.W]);
+  /* 100-design test (28 Dec): a hem on an edge that already carried a flange (or a second hem on the same edge) was
+     fused on top of it and damaged the part. An edge takes one fold: a second one is refused, naming the first. */
+  const smEdgeFree = (edge, what) => { const u = sm.folds.find((x) => x.edge === edge || (x.edge === 'x+y+' && (edge === 'x+' || edge === 'y+')));
+    if (u) throw new Error(L(`${what} on ${edge}: that edge already carries a ${u.kind === 'hem' ? 'hem' : u.kind === 'edge' ? 'edge flange' : 'miter flange'} (${f(u.th, 0)}°), so the sheet there is not a free edge. Pick another edge, or delete the first fold.`, `${what} di ${edge}: tepi itu sudah punya ${u.kind === 'hem' ? 'hem' : u.kind === 'edge' ? 'edge flange' : 'miter flange'} (${f(u.th, 0)}°), jadi di sana bukan tepi bebas. Pilih tepi lain, atau hapus lipatan pertama.`)); };
   const smFlatBox = () => R.makeBox([0, 0, 0], [sm.flat, sm.W, sm.t]);
   /* Edit Sizes on the Model: an override step rewrites one size of another step and the whole part is rebuilt from
      the kernel with that value. It is a real parametric edit, so the size must exist on that step; the note names the
@@ -8498,13 +8557,19 @@ async function buildPart(pArg) {
     if (needs && !needs.includes(tgt.p.prof)) { dimErr[d.id] = L(`That sketch is a ${tgt.p.prof === 'poly' ? 'polygon' : tgt.p.prof === 'slot' ? 'slot' : tgt.p.prof === 'circle' ? 'circle' : tgt.p.prof === 'ellipse' ? 'ellipse' : tgt.p.prof === 'spline' ? 'spline' : 'rectangle'}, which has no ${d.p.param === 'n' ? 'side count' : d.p.param === 'D' ? 'diameter' : d.p.param === 'W' ? 'width' : 'height'} to drive.`, `Sketch itu ${tgt.p.prof === 'poly' ? 'poligon' : tgt.p.prof === 'slot' ? 'slot' : tgt.p.prof === 'circle' ? 'lingkaran' : tgt.p.prof === 'ellipse' ? 'elips' : tgt.p.prof === 'spline' ? 'spline' : 'persegi'}, tidak punya dimensi itu untuk diatur.`); continue; }
     (dims[tgt.id] = dims[tgt.id] || {})[d.p.param] = v;
   }
-  const finishMiss = (pf) => { if (!pf || !pf._cutMiss) return; const m = pf._cutMiss; delete pf._cutMiss;
+  const finishMiss = (pf) => { if (pf && pf._addMiss) { const m = pf._addMiss; delete pf._addMiss;
+      const box = (b) => `X ${dimFmt(b[0][0])}…${dimFmt(b[1][0])}, Y ${dimFmt(b[0][1])}…${dimFmt(b[1][1])}, Z ${dimFmt(b[0][2])}…${dimFmt(b[1][2])}`;
+      if (!pf.err && !pf.miss && body && m.kind === 'inside' && Math.abs(R.measureVolume(body) - m.v0) <= Math.max(1e-6, m.v0 * 1e-9)) {
+        pf.miss = true; pf.note = L(`The step added no material: the new solid (${box(m.tb)}) lies wholly inside the body (${box(m.bb)}). Check the sketch's plane, Place on and offset, or the direction. `, `Langkah ini tidak menambah material: solid baru (${box(m.tb)}) seluruhnya di dalam body (${box(m.bb)}). Cek bidang sketch, Letakkan di dan offset, atau arahnya. `) + (pf.note || ''); }
+      else if (!pf.err && !pf.miss && m.kind === 'apart') {
+        pf.miss = true; pf.note = L(`The new solid does not touch the body: it floats ${dimFmt(m.gap)} mm away (${box(m.tb)} vs ${box(m.bb)}), so the part is now two separate pieces. Check the sketch's Place on and offset. `, `Solid baru tidak menyentuh body: melayang ${dimFmt(m.gap)} mm (${box(m.tb)} vs ${box(m.bb)}), jadi part sekarang dua potongan terpisah. Cek Letakkan di dan offset sketch. `) + (pf.note || ''); } }
+    if (!pf || !pf._cutMiss) return; const m = pf._cutMiss; delete pf._cutMiss;
     if (pf.err || pf.miss || !body || Math.abs(R.measureVolume(body) - m.v0) > Math.max(1e-6, m.v0 * 1e-9)) return;
     const box = (b) => `X ${dimFmt(b[0][0])}…${dimFmt(b[1][0])}, Y ${dimFmt(b[0][1])}…${dimFmt(b[1][1])}, Z ${dimFmt(b[0][2])}…${dimFmt(b[1][2])}`;
     pf.miss = true; pf.note = L(`The cut removed no material: the cutting tool (${box(m.tb)}) does not reach the body (${box(m.bb)}). Check its position, height or direction. `, `Potongan tidak membuang material: alat potong (${box(m.tb)}) tidak mengenai body (${box(m.bb)}). Cek posisi, tinggi, atau arahnya. `) + (pf.note || ''); };
   for (const ft of p.features) {
     finishMiss(curFt); curFt = ft;
-    ft.err = null; ft.note = null; ft.miss = false; if (ft.off) continue;
+    ft.err = null; ft.note = null; ft.miss = false; ft.warn = null; if (ft.off) continue;
     let q;
     /* the AI code step's snippet is not a parameter set: it reaches the kernel exactly as the solver wrote it */
     if (ft.type === 'ai_code_step') q = { ...ft.p };
@@ -8684,6 +8749,9 @@ async function buildPart(pArg) {
         /* S21: an ellipse or spline profile is checked here, so the tree marks the sketch step that is wrong, not
            only the extrude that would have used it. */
         if (driven.prof === 'ellipse' || driven.prof === 'spline') s21Check(driven);
+        /* 100-design test (28 Dec): a drawn sketch whose dimensions or relations contradict each other is named here */
+        if (driven.prof === 'ents' && ((driven.dims || []).length || (driven.rels || []).length)) { const con = p1Conflicts(driven.ents || [], driven.rels || [], driven.dims || []);
+          if (con.length) { ft.warn = true; ft.note = L(`Sketch over-defined: ${con.map((c) => p1ConflictText(c, driven.ents)).join('; ')}. The profile is built as drawn; remove or change one of the conflicting items.`, `Sketch terlalu didefinisikan: ${con.map((c) => p1ConflictText(c, driven.ents)).join('; ')}. Profil dibangun seperti digambar; hapus atau ubah salah satu yang bertentangan.`); } }
         sketch = { s: driven, at: sketchAt(driven), id: ft.id }; sketches.push(sketch);
         /* v67: for the SolidWorks macro. Guarded so buildPart also runs where SW_AT does not exist (the tests
            lift this function out of the page), instead of failing the sketch step with "SW_AT is not defined". */
@@ -8826,34 +8894,28 @@ async function buildPart(pArg) {
         const prof = WELD_PROFILES[q.profile];
         if (!prof) throw new Error(L('Pick a profile from the table.', 'Pilih profil dari tabel.'));
         if (!sketch) throw new Error(L('A structural member needs a sketch with straight lines before it.', 'Structural member butuh sketch dengan garis lurus sebelumnya.'));
-        if (sketch.s.plane !== 'XY') throw new Error(L('Members run along sketch lines on XY in this build; the cut list carries the length.', 'Member mengikuti garis sketch di XY pada build ini; daftar potong membawa panjangnya.'));
-        const lines = sketchEnts(sketch.s).filter((e) => e.t === 'line' && !e.c);
-        if (!lines.length) throw new Error(L('This sketch has no straight line to run a member along (draw Lines or a Corner Rectangle).', 'Sketch ini tidak punya garis lurus untuk member (gambar Line atau Corner Rectangle).'));
-        const allEnds = lines.flatMap((e) => [e.a, e.b]);
-        const sharedEnd = (pt) => allEnds.filter((o) => Math.hypot(o[0] - pt[0], o[1] - pt[1]) < 1e-6).length > 1;
-        const at = sketch.at, cut = [];
+        const G = segs3(sketch.s, sketch.at), lines = G.segs.filter((e) => v3len(v3sub(e.b, e.a)) > 1e-6);
+        if (!lines.length) throw new Error(L(sketch.s.prof === '3d' ? 'This 3D sketch needs at least two different points to run a member along.' : 'This sketch has no straight line to run a member along (draw Lines or a Corner Rectangle).', sketch.s.prof === '3d' ? 'Sketch 3D ini butuh minimal dua titik berbeda untuk member.' : 'Sketch ini tidak punya garis lurus untuk member (gambar Line atau Corner Rectangle).'));
+        const same = (p0, p1) => v3len(v3sub(p0, p1)) < 1e-6, cut = [];
         let made = 0;
         for (const e0 of lines) {
-          const dx = e0.b[0] - e0.a[0], dy = e0.b[1] - e0.a[1], len0 = Math.hypot(dx, dy);
-          if (!(len0 > 1e-6)) continue;
-          const ux = dx / len0, uy = dy / len0, w = weldWidth(prof);
-          /* Manual test 21 Dec 2026: "Trimmed at shared corners" shortened BOTH members by w/2 at a corner, which left
-             a w x w hole at every outer corner of a rectangular frame (and "no trim" overlapped them and still left
-             the corner open). A shared corner is now a butt joint: the member that comes first in the sketch runs
+          const dv = v3sub(e0.b, e0.a), len0 = v3len(dv), u = v3unit(dv), w = weldWidth(prof);
+          /* Manual test 21 Dec 2026: a shared corner is a butt joint: the member that comes first in the sketch runs
              w/2 past the corner and the other stops w/2 short, so the corner is closed and nothing overlaps. */
           const endAdj = (pt) => { if (q.trim !== 'miter') return 0; const idx = lines.indexOf(e0);
-            const others = lines.map((o, j) => [o, j]).filter(([o, j]) => j !== idx && [o.a, o.b].some((c) => Math.hypot(c[0] - pt[0], c[1] - pt[1]) < 1e-6));
+            const others = lines.map((o, j) => [o, j]).filter(([o, j]) => j !== idx && [o.a, o.b].some((c) => same(c, pt)));
             if (!others.length) return 0; return others.every(([, j]) => idx < j) ? -w / 2 : w / 2; };
           const ca = endAdj(e0.a), cb = endAdj(e0.b);
           const len = len0 - ca - cb;
           if (!(len > 0.5)) throw new Error(L(`A ${f(len0, 1)} mm member is shorter than its trims (${f(ca + cb, 1)} mm): use a smaller profile or no trim.`, `Member ${f(len0, 1)} mm lebih pendek dari potongannya (${f(ca + cb, 1)} mm): pakai profil lebih kecil atau tanpa potong.`));
-          const t = weldMemberSolid(R, prof, len)
-            .rotate(Math.atan2(dy, dx) * 180 / Math.PI, [0, 0, 0], [0, 0, 1])
-            .translate([e0.a[0] + ux * ca, e0.a[1] + uy * ca, at]);
-          apply(t, q.op || 'add'); made++; cut.push({ profile: q.profile, len });
+          const F = memberFrame(dv, G.up), start = [e0.a[0] + u[0] * ca, e0.a[1] + u[1] * ca, e0.a[2] + u[2] * ca];
+          const t = placeInFrame(weldMemberSolid(R, prof, len), F.ex, F.ey, F.ez, start);
+          const el = Math.asin(Math.max(-1, Math.min(1, u[2]))) * 180 / Math.PI;
+          apply(t, q.op || 'add'); made++; cut.push({ profile: q.profile, len, dir: u.map((x) => +x.toFixed(6)), incl: +Math.abs(el).toFixed(2), a: start, b: [start[0] + u[0] * len, start[1] + u[1] * len, start[2] + u[2] * len] });
         }
+        const nv = cut.filter((c) => c.incl > 89.99).length, ni = cut.filter((c) => c.incl > 0.01 && c.incl <= 89.99).length;
         if (!made) throw new Error(L('No member was built from this sketch.', 'Tidak ada member yang terbangun dari sketch ini.'));
-        ft.cut = cut; ft.note = L(`${made} member(s) from ${q.profile} (${prof.src}; table A ${prof.A} mm², ${prof.mpm} kg/m).`, `${made} member dari ${q.profile} (${prof.src}; A tabel ${prof.A} mm², ${prof.mpm} kg/m).`);
+        ft.cut = cut; ft.note = L(`${made} member(s) from ${q.profile} (${prof.src}; table A ${prof.A} mm², ${prof.mpm} kg/m)${sketch.s.prof === '3d' ? ' along the 3D sketch' : sketch.s.plane !== 'XY' ? ' on ' + sketch.s.plane : ''}${nv ? `, ${nv} vertical` : ''}${ni ? `, ${ni} inclined` : ''}.`, `${made} member dari ${q.profile} (${prof.src}; A tabel ${prof.A} mm², ${prof.mpm} kg/m)${sketch.s.prof === '3d' ? ' sepanjang sketch 3D' : sketch.s.plane !== 'XY' ? ' di ' + sketch.s.plane : ''}${nv ? `, ${nv} vertikal` : ''}${ni ? `, ${ni} miring` : ''}.`);
         sketch.used = true; sketch = null;
       } else if (ft.type === 'endcap') {
         /* P1d: a plate of the profile's own size at both ends of every member in the named sketch */
@@ -8863,16 +8925,21 @@ async function buildPart(pArg) {
         if (!f2 || f2.type !== 'sketch') throw new Error(L('Pick the sketch the members run along.', 'Pilih sketch tempat member berjalan.'));
         const s2 = { ...f2.p, ...(dims[f2.id] || {}) };
         const at2 = sketchAt(s2), tMm = pos(q.t), w = weldWidth(prof);
-        const lines = sketchEnts(s2).filter((e) => e.t === 'line' && !e.c);
+        const G = segs3(s2, at2), lines = G.segs.filter((e) => v3len(v3sub(e.b, e.a)) > 1e-6);
         if (!lines.length) throw new Error(L('That sketch has no straight line to cap.', 'Sketch itu tidak punya garis lurus untuk ditutup.'));
-        if (s2.plane !== 'XY') throw new Error(L('End caps follow members on XY in this build.', 'Tutup ujung mengikuti member di XY pada build ini.'));
-        let n = 0;
+        /* 100-design test (28 Dec): a cap is square to its own member (it was always square to X), on any plane or a
+           3D path. Only an open end gets a cap: an end two members share is a joint, not an end. */
+        const same = (p0, p1) => v3len(v3sub(p0, p1)) < 1e-6, ends = lines.flatMap((e) => [e.a, e.b]);
+        let n = 0, joints = 0;
         for (const e0 of lines) {
+          const F = memberFrame(v3sub(e0.b, e0.a), G.up);
           for (const end of [e0.a, e0.b]) {
+            if (ends.filter((o) => same(o, end)).length > 1) { joints++; continue; }
             const plate = prof.kind === 'chs' ? R.makeCylinder(prof.d / 2, tMm, [-tMm / 2, 0, 0], [1, 0, 0]) : R.makeBox([-tMm / 2, -w / 2, -w / 2], [tMm / 2, w / 2, w / 2]);
-            apply(plate.translate([end[0], end[1], at2]), q.op || 'add'); n++;
+            apply(placeInFrame(plate, F.ex, F.ey, F.ez, end), q.op || 'add'); n++;
           }
         }
+        if (!n) throw new Error(L(`Every end of that sketch is shared by two members (${joints / 2} joints): there is no open end to cap.`, `Setiap ujung sketch itu dipakai dua member (${joints / 2} sambungan): tidak ada ujung terbuka untuk ditutup.`));
         ft.note = L(`${n} end cap(s), ${q.t} mm plate, ${q.profile}.`, `${n} tutup ujung, pelat ${q.t} mm, ${q.profile}.`);
       } else if (ft.type === 'shrink') {
         /* S18: the cavity is cut from an oversized part: the kernel scales the body by (1 + s) about a point, so the
@@ -8919,7 +8986,7 @@ async function buildPart(pArg) {
         if (bead && prof.kind !== 'shs') throw new Error(L('A fillet bead needs two flat faces that meet at a right angle: this table builds it on square hollow sections only. Pick an SHS profile.', 'Bead fillet butuh dua muka datar yang bertemu siku: tabel ini membangunnya hanya pada square hollow section. Pilih profil SHS.'));
         if (!bead && prof.kind === 'chs') throw new Error(L('A gusset plate sits on a flat face, and a round tube (CHS) has none. Pick SHS, L, UPN or IPE.', 'Pelat gusset duduk di muka datar, dan tabung bundar (CHS) tidak punya. Pilih SHS, L, UPN, atau IPE.'));
         const A = pickSketch(q.sketch);
-        if (A.s.plane !== 'XY') throw new Error(L('Gussets and beads are placed from a sketch on XY in this build.', 'Gusset dan bead ditempatkan dari sketch di XY pada build ini.'));
+        if (A.s.prof === '3d') throw new Error(L('Gussets and beads sit in the plane of a corner: pick a planar sketch (XY, XZ, YZ or a reference plane), not a 3D sketch.', 'Gusset dan bead duduk di bidang sudut: pilih sketch bidang (XY, XZ, YZ, atau reference plane), bukan sketch 3D.'));
         let cx = +q.cx || 0, cy = +q.cy || 0, k = weldCorner(sketchEnts(A.s), cx, cy), autoCorner = false;
         /* Manual test 21 Dec 2026: the corner fields start at 0, 0, which is rarely a corner (the frame was 800 x 600
            centred), so the bead failed until the engineer typed 400, 300. Left at 0, 0 and not a corner, the first
@@ -8928,7 +8995,9 @@ async function buildPart(pArg) {
           for (const pt of ends) { const k2 = weldCorner(sketchEnts(A.s), pt[0], pt[1]); if (k2) { k = k2; cx = pt[0]; cy = pt[1]; autoCorner = true; break; } } }
         if (!k) throw new Error(L(`No two straight lines meet at (${f(cx, 1)}, ${f(cy, 1)}) in that sketch. Type a corner: an end two lines share.`, `Tidak ada dua garis lurus yang bertemu di (${f(cx, 1)}, ${f(cy, 1)}) pada sketch itu. Ketik sebuah sudut: ujung yang dipakai dua garis.`));
         const before = body ? R.measureVolume(body) : 0;
-        const solid = bead ? weldBeadSolid(R, k, prof, pos(q.leg), A.at) : weldGussetSolid(R, k, prof, pos(q.lg), pos(q.lh), pos(q.t), A.at);
+        /* 100-design test (28 Dec): built in the sketch's own frame and placed on its plane, so a gusset or bead on a
+           vertical (XZ / YZ) frame sits in that frame's corner, not flat on XY */
+        const fr = frameOf(A.s, A.at), solid = placeInFrame(bead ? weldBeadSolid(R, k, prof, pos(q.leg), 0) : weldGussetSolid(R, k, prof, pos(q.lg), pos(q.lh), pos(q.t), 0), fr.X, fr.Y, fr.N, fr.O);
         const prism = R.measureVolume(solid), ang = k.angle * 180 / Math.PI;
         apply(solid, q.op || 'add');
         const grew = body ? R.measureVolume(body) - before : 0;
@@ -8941,11 +9010,11 @@ async function buildPart(pArg) {
            sweeps the profile wire along that wire and refuses a path that leaves no solid. */
         const A = pickSketch(q.profile), B2 = pickSketch(q.path);
         if (A.f.id === B2.f.id) throw new Error(L('Sweep needs two sketches: one for the profile, one for the path.', 'Sweep butuh dua sketch: satu profil, satu lintasan.'));
-        const pathDraw = p1PathDrawing(R, B2.s.ents || []);
+        const P3 = B2.s.prof === '3d' ? sk3Pts(B2.s.pts3) : null; if (P3 && P3.length < 2) throw new Error(L('The 3D path sketch needs at least two points.', 'Sketch lintasan 3D butuh minimal dua titik.')); const pathDraw = P3 ? true : p1PathDrawing(R, B2.s.ents || []);
         if (!pathDraw) throw new Error(L('The path sketch needs one open chain of lines or arcs (no rectangle or circle): draw the path as lines.', 'Sketch lintasan butuh satu rangkaian terbuka dari garis atau busur (bukan persegi atau lingkaran): gambar lintasannya sebagai garis.'));
         let t;
         try {
-          const pathWire = pathDraw.sketchOnPlane(B2.s.plane, B2.at).wire;
+          const pathWire = P3 ? R.assembleWire(P3.slice(1).map((b, i) => R.makeLine(P3[i], b))) : pathDraw.sketchOnPlane(B2.s.plane, B2.at).wire;
           t = R.genericSweep(profile(A.s).sketchOnPlane(A.s.plane, A.at).wire, pathWire, { withContact: false, transitionMode: 'right' });
         } catch (e) { throw new Error(L('The kernel could not sweep this profile along that path. The path must be one open chain (lines or arcs) that does not double back, and the profile must stand square to the path where it starts.', 'Kernel tidak bisa menyapu profil ini sepanjang lintasan itu. Lintasan harus satu rangkaian terbuka (garis atau busur) yang tidak berbalik, dan profil harus tegak lurus lintasan di titik awalnya.')); }
         if (!(R.measureVolume(t) > 0)) throw new Error(L('The sweep left no solid: the profile and the path do not meet.', 'Sapuan tidak menghasilkan solid: profil dan lintasan tidak bertemu.'));
@@ -9288,9 +9357,9 @@ async function buildPart(pArg) {
       } else if (ft.type === 'surfsweep') {
         const A = pickSketch(q.profile), B2 = pickSketch(q.path);
         if (A.f.id === B2.f.id) throw new Error(L('Sweep needs two sketches: one profile, one path.', 'Sweep butuh dua sketch: satu profil, satu lintasan.'));
-        const pathDraw = p1PathDrawing(R, B2.s.ents || []);
+        const P3 = B2.s.prof === '3d' ? sk3Pts(B2.s.pts3) : null; const pathDraw = P3 && P3.length > 1 ? true : p1PathDrawing(R, B2.s.ents || []);
         if (!pathDraw) throw new Error(L('The path sketch needs one open chain of lines or arcs.', 'Sketch lintasan butuh satu rangkaian terbuka dari garis atau busur.'));
-        const pathSk = pathDraw.sketchOnPlane(B2.s.plane, B2.at), P = srfOn(A);
+        const pathSk = P3 ? { wire: R.assembleWire(P3.slice(1).map((b, i) => R.makeLine(P3[i], b))) } : pathDraw.sketchOnPlane(B2.s.plane, B2.at), P = srfOn(A);
         let sh; try { const m = new OC3.BRepOffsetAPI_MakePipe(pathSk.wire.wrapped, P.wire.wrapped); m.Build(); sh = R.cast(m.Shape()); }
         catch (e) { throw new Error(L('The kernel could not sweep this profile along that path.', 'Kernel tidak bisa menyapu profil ini sepanjang lintasan itu.')); }
         surfs.push({ sh, wall: (t) => R.genericSweep(P.wire, pathSk.wire, { withContact: false, transitionMode: 'right' })
@@ -9362,7 +9431,9 @@ async function buildPart(pArg) {
            itself. The fold is the half ring on the inner side of the edge, and the leg is the return strip. */
         smReady();
         const edge = q.edge || 'x+', F = pos(q.F), t = sm.t, r = Math.max(0.05, +sm.R || 0);
+        smEdgeFree(edge, L('Hem', 'Hem'));
         const [Lx, Wy] = smFrame(edge), ax = Lx, az = t + r;
+        if (!(F < Lx - (r + t))) throw new Error(L(`A ${f(F, 1)} mm hem leg is longer than the sheet behind the ${edge} edge (${f(Lx, 1)} mm less the ${f(r + t, 2)} mm fold): it would stick out past the far edge. Use a leg under ${f(Lx - r - t, 1)} mm.`, `Kaki hem ${f(F, 1)} mm lebih panjang dari lembaran di belakang tepi ${edge} (${f(Lx, 1)} mm dikurangi lipatan ${f(r + t, 2)} mm): akan mencuat lewat tepi seberang. Pakai kaki di bawah ${f(Lx - r - t, 1)} mm.`));
         let ring = R.makeCylinder(r + t, Wy, [ax, 0, az], [0, 1, 0]).cut(R.makeCylinder(r, Wy + 2, [ax, -1, az], [0, 1, 0]));
         ring = ring.cut(R.makeBox([ax, -1, az - SMBIG], [ax + SMBIG, Wy + 1, az + SMBIG]));
         const leg = R.makeBox([ax - F, 0, az + r], [ax, Wy, az + r + t]);
@@ -9555,6 +9626,7 @@ async function buildPart(pArg) {
       } else if (ft.type === 'smedge') {
         smReady();
         const edge = q.edge || 'x+', th = +q.angle || 90, F = pos(q.F);
+        smEdgeFree(edge, L('Edge flange', 'Edge flange'));
         const [Lx, Wy] = smFrame(edge);
         const legHoles = smLegHoles(q, Wy, F);
         const piece = smPlace(smFlangePiece(Lx, Wy, sm.t, sm.R, th, F, legHoles), edge);
@@ -9573,6 +9645,7 @@ async function buildPart(pArg) {
         smReady();
         const th = +q.angle || 90, F = pos(q.F);
         const t = sm.t, r = sm.R;
+        smEdgeFree('x+', L('Miter flange', 'Miter flange')); smEdgeFree('y+', L('Miter flange', 'Miter flange'));
         const a = smPlace(smFlangePiece(sm.L, sm.W, t, r, th, F), 'x+');
         const b = smPlace(smFlangePiece(sm.W, sm.L, t, r, th, F), 'y+');
         const wedge = R.makeBox([0, -SMBIG, -SMBIG], [SMBIG, SMBIG, SMBIG]).rotate(45, [0, 0, 0], [0, 0, 1]).translate([sm.L, sm.W, 0]);
@@ -9829,7 +9902,7 @@ function kernelErrText(e) {
     const missed = feats.map((f, i) => [f, i]).filter(([f]) => !!(f && f.miss && !f.err));
     const msig = missed.map(([f, k]) => k + ':' + String(f.note || '').slice(0, 60)).join('|');
     if (p && p.__lastMissSig !== msig) { p.__lastMissSig = msig;
-      if (missed.length) try { say(para(L(`Step removed nothing — ${missed.map(([f, k]) => `${k + 1}. ${featName(f)}: ${String(f.note || '').slice(0, 220)}`).join(' · ')}`, `Step tidak membuang apa pun — ${missed.map(([f, k]) => `${k + 1}. ${featName(f)}: ${String(f.note || '').slice(0, 220)}`).join(' · ')}`), 'm')); } catch (e) { /* no chat yet */ } }
+      if (missed.length) try { say(para(L(`${missed.every(([f]) => /removed no material|misses the body/.test(String(f.note || ''))) ? 'Step removed nothing' : 'Step did not do what it should'} — ${missed.map(([f, k]) => `${k + 1}. ${featName(f)}: ${String(f.note || '').slice(0, 220)}`).join(' · ')}`, `${missed.every(([f]) => /removed no material|misses the body/.test(String(f.note || ''))) ? 'Step tidak membuang apa pun' : 'Step tidak melakukan yang seharusnya'} — ${missed.map(([f, k]) => `${k + 1}. ${featName(f)}: ${String(f.note || '').slice(0, 220)}`).join(' · ')}`), 'm')); } catch (e) { /* no chat yet */ } }
     if (!bad.length) { if (p) p.__lastFailSig = ''; return lr.apply(this, arguments); }
     const secs = ((performance.now() - t0) / 1000).toFixed(1);
     const [ft, i] = bad[0], step = `${i + 1}. ${featName(ft)}`, msg = String(ft.err).slice(0, 160);
@@ -9989,9 +10062,15 @@ function p1SplineSegs(e) {
   const closed = n > 2 && p1Same(P[0], P[n - 1]), Q = closed ? P.slice(0, -1) : P, m = Q.length, out = [];
   const at = (i) => closed ? Q[(i % m + m) % m] : Q[Math.max(0, Math.min(m - 1, i))];
   const segs = closed ? m : m - 1;
+  /* 100-design test (28 Dec): the uniform tangents overshot between unevenly spaced points. Centripetal
+     Catmull-Rom (α = ½, Barry–Goldman) passes exactly through every point and never loops or cusps between them. */
+  const td = (u, v) => Math.sqrt(Math.max(1e-12, Math.hypot(v[0] - u[0], v[1] - u[1])));
   for (let i = 0; i < segs; i++) {
     const p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2);
-    out.push({ a: p1, c1: [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6], c2: [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6], b: closed && i === m - 1 ? P[n - 1] : p2 });
+    const d0 = p0 === p1 ? 0 : td(p0, p1), d1 = td(p1, p2), d2 = p2 === p3 ? 0 : td(p2, p3);
+    const m1 = [0, 1].map((k) => d0 > 0 ? d1 * ((p1[k] - p0[k]) / d0 - (p2[k] - p0[k]) / (d0 + d1) + (p2[k] - p1[k]) / d1) : (p2[k] - p1[k]));
+    const m2 = [0, 1].map((k) => d2 > 0 ? d1 * ((p2[k] - p1[k]) / d1 - (p3[k] - p1[k]) / (d1 + d2) + (p3[k] - p2[k]) / d2) : (p2[k] - p1[k]));
+    out.push({ a: p1, c1: [p1[0] + m1[0] / 3, p1[1] + m1[1] / 3], c2: [p2[0] - m2[0] / 3, p2[1] - m2[1] / 3], b: closed && i === m - 1 ? P[n - 1] : p2 });
   }
   return out;
 }
@@ -10291,7 +10370,47 @@ function p1DOF(ents, rels = [], dims = []) {
   return { dof, status: n === 0 ? 'under' : dof > 0 ? 'under' : dof === 0 ? 'fully' : 'over' };
 }
 /** Apply the stored relations as rules, then the dimensions. Never invents a number: a dimension is the engineer's. */
+/* 100-design test (28 Dec): a dimension that contradicts another one (two lengths on one line, a length fighting an
+   Equal) was silently overwritten by whichever came last. The solver now runs its passes until nothing moves, and
+   p1Conflicts lists every relation or dimension the result does not meet, so a new one that cannot hold is refused. */
 function p1Solve(ents, rels = [], dims = []) {
+  let cur = ents;
+  for (let pass = 0; pass < 12; pass++) { const next = p1SolveOnce(cur, rels, dims);
+    const moved = next.some((e, i) => JSON.stringify(e) !== JSON.stringify(cur[i])); cur = next; if (!moved) break; }
+  return cur;
+}
+const P1_TOL = 1e-6;
+function p1Conflicts(ents, rels = [], dims = []) {
+  const byId = Object.fromEntries((ents || []).map((e) => [e.id, e])), out = [], dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+  for (const r of rels || []) { const a = byId[(r.e || [])[0]], b = byId[(r.e || [])[1]]; if (!a) continue; let bad = 0;
+    if (r.t === 'horizontal' && a.t === 'line') bad = Math.abs(a.b[1] - a.a[1]);
+    else if (r.t === 'vertical' && a.t === 'line') bad = Math.abs(a.b[0] - a.a[0]);
+    else if (b && r.t === 'coincident') { const pa = r.which === 1 ? p1End(a) : p1Start(a), pb = r.other === 1 ? p1End(b) : p1Start(b); if (pa && pb) bad = dist(pa, pb); }
+    else if (b && r.t === 'equal' && a.t === 'line' && b.t === 'line') bad = Math.abs(p1Length(a) - p1Length(b));
+    else if (b && r.t === 'equal' && (a.t === 'circle' || a.t === 'arc') && (b.t === 'circle' || b.t === 'arc')) bad = Math.abs(p1Radius(a) - p1Radius(b));
+    else if (b && r.t === 'parallel' && a.t === 'line' && b.t === 'line') { const u = p1Unit(p1Sub(a.b, a.a)), v = p1Unit(p1Sub(b.b, b.a)); bad = Math.abs(u[0] * v[1] - u[1] * v[0]) * Math.max(1, p1Length(b)); }
+    else if (b && r.t === 'perpendicular' && a.t === 'line' && b.t === 'line') { const u = p1Unit(p1Sub(a.b, a.a)), v = p1Unit(p1Sub(b.b, b.a)); bad = Math.abs(u[0] * v[0] + u[1] * v[1]) * Math.max(1, p1Length(b)); }
+    if (bad > P1_TOL * 1000) out.push({ kind: 'rel', t: r.t, e: r.e, off: bad }); }
+  for (const d of dims || []) { const e = byId[(d.e || [])[0]]; if (!e || !(d.value > 0)) continue; let now = null;
+    if (d.t === 'length' && e.t === 'line') now = p1Length(e);
+    else if (d.t === 'radius' && (e.t === 'arc' || e.t === 'circle')) now = p1Radius(e);
+    else if (d.t === 'diameter' && (e.t === 'arc' || e.t === 'circle')) now = 2 * p1Radius(e);
+    if (now != null && Math.abs(now - d.value) > P1_TOL * 1000) out.push({ kind: 'dim', t: d.t, e: d.e, want: d.value, now }); }
+  return out;
+}
+const p1ConflictText = (c, ents) => { const idx = (id) => (ents || []).findIndex((e) => e.id === id) + 1;
+  return c.kind === 'dim' ? L(`${c.t} ${f(c.want, 3)} mm on entity ${idx(c.e[0])} (it ends up ${f(c.now, 3)})`, `${c.t} ${f(c.want, 3)} mm pada entitas ${idx(c.e[0])} (hasilnya ${f(c.now, 3)})`)
+    : L(`${c.t} between entity ${c.e.map(idx).join(' and ')} (off by ${f(c.off, 3)} mm)`, `${c.t} antara entitas ${c.e.map(idx).join(' dan ')} (meleset ${f(c.off, 3)} mm)`); };
+/** solve with one more relation or dimension; if it leaves anything unmet that was met before, refuse and say what */
+function p1TryAdd(a, extra) {
+  const rels = extra.rel ? [...(a.p.rels || []), extra.rel] : (a.p.rels || []), dims = extra.dim ? [...(a.p.dims || []), extra.dim] : (a.p.dims || []);
+  const before = p1Conflicts(p1Solve(a.p.ents || [], a.p.rels || [], a.p.dims || []), a.p.rels || [], a.p.dims || []).length;
+  const ents = p1Solve(a.p.ents || [], rels, dims), con = p1Conflicts(ents, rels, dims);
+  if (con.length > before) { a.note = L(`Not added: it conflicts with the sketch. Unmet: ${con.map((c) => p1ConflictText(c, ents)).join('; ')}. Remove or change one of them first.`, `Tidak ditambahkan: bertentangan dengan sketch. Tidak terpenuhi: ${con.map((c) => p1ConflictText(c, ents)).join('; ')}. Hapus atau ubah salah satunya dulu.`);
+    a.conflict = true; return false; }
+  a.p.rels = rels; a.p.dims = dims; a.p.ents = ents; a.conflict = false; return true;
+}
+function p1SolveOnce(ents, rels = [], dims = []) {
   const out = (ents || []).map((e) => ({ ...e, a: e.a && [...e.a], b: e.b && [...e.b], s: e.s && [...e.s], e: e.e && [...e.e], m: e.m && [...e.m], p: e.p && [...e.p], o: e.o && [...e.o], pts: e.pts && e.pts.map((q) => [...q]) }));
   const byId = Object.fromEntries(out.map((e) => [e.id, e]));
   for (const r of rels || []) {
@@ -10833,12 +10952,9 @@ function s21Ellipse(R, s) { s21Check(s); return R.drawEllipse(+s.D / 2, +s.d / 2
 function s21Spline(R, s) {
   const pts = s21Check(s), n = pts.length;
   let pen = R.draw().movePointerTo([pts[0][0], pts[0][1]]);
-  for (let i = 0; i < n; i++) {
-    const p0 = pts[(i - 1 + n) % n], p1 = pts[i], p2 = pts[(i + 1) % n], p3 = pts[(i + 2) % n];
-    const c1 = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6];
-    const c2 = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6];
-    pen = pen.cubicBezierCurveTo([p2[0], p2[1]], [c1[0], c1[1]], [c2[0], c2[1]]);
-  }
+  /* 100-design test (28 Dec): the same centripetal segments as a drawn spline, so the curve goes exactly through every
+     typed point without the overshoot uniform tangents gave between uneven spacings. */
+  for (const sg of p1SplineSegs({ pts: [...pts, [...pts[0]]] })) pen = pen.cubicBezierCurveTo([sg.b[0], sg.b[1]], [sg.c1[0], sg.c1[1]], [sg.c2[0], sg.c2[1]]);
   return pen.close();
 }
 const s21Sketch = (R, s) => (s.prof === 'ellipse' ? s21Ellipse(R, s) : s21Spline(R, s));
@@ -11672,8 +11788,8 @@ function skClick(pt) {
     const hit = p1Hit(pt, ents, 2.5); if (!hit || hit.t === 'point') { a.note = L('Smart Dimension: click a line (length) or an arc (radius).', 'Smart Dimension: klik garis (panjang) atau busur (jari-jari).'); renderCad(); return; }
     const v = +a.val; if (!(v > 0)) { a.note = L('Give the dimension a value above 0.', 'Beri dimensi nilai di atas 0.'); renderCad(); return; }
     if (hit.t === 'spline') { a.note = L('A spline has no single size: dimension the lines, arcs or circles around it, or fix it with Add Relation.', 'Spline tidak punya satu ukuran: beri dimensi pada garis, busur, atau lingkaran di sekitarnya, atau kunci dengan Tambah relasi.'); renderCad(); return; }
-    a.p.dims = [...(p.dims || []), { id: skNextId(), t: hit.t === 'arc' ? 'radius' : hit.t === 'circle' ? 'diameter' : 'length', e: [hit.id], value: v }];
-    a.note = null; return skCommit(ents);
+    if (!p1TryAdd(a, { dim: { id: skNextId(), t: hit.t === 'arc' ? 'radius' : hit.t === 'circle' ? 'diameter' : 'length', e: [hit.id], value: v } })) { renderCad(); requestAnimationFrame(skOverlay); return; }
+    a.note = null; return skCommit(a.p.ents);
   }
   if (a.tool === 'rel') {
     const hit = p1Hit(pt, ents, 2.5); if (!hit) { a.note = L('Add Relation: click one or two lines/arcs, then pick the relation.', 'Add Relation: klik satu atau dua garis/busur, lalu pilih relasinya.'); renderCad(); return; }
@@ -11687,7 +11803,8 @@ function skRelation(kind) {
   const rel = { t: kind, e: [...skSel] };
   if (kind === 'coincident' && skSel.length === 2) { rel.which = 1; rel.other = 0; }
   if (['equal', 'parallel', 'perpendicular', 'tangent', 'coincident'].includes(kind) && skSel.length < 2) { a.note = L('That relation needs two entities: select both (click one, then the other).', 'Relasi itu butuh dua entitas: pilih keduanya (klik satu, lalu yang lain).'); return renderCad(); }
-  a.p.rels = [...(a.p.rels || []), rel]; a.p.ents = p1Solve(ents, a.p.rels, a.p.dims); a.note = null;
+  if (!p1TryAdd(a, { rel })) { skSel = []; renderCad(); requestAnimationFrame(skOverlay); return; }
+  a.note = null;
   skSel = []; renderCad(); requestAnimationFrame(skOverlay);
 }
 function skSave() {
@@ -11970,8 +12087,9 @@ function renderPartCad() {
     h('li', null, h('span', { class: 'cdot ' + (partBusy ? 'run' : bad.length ? 'bad' : I ? 'ok' : ''), 'aria-hidden': 'true' }), h('b', null, L('Model', 'Model')),
       h('span', null, partBusy ? L('rebuilding…', 'membangun ulang…') : bad.length ? L(`${bad.length} feature(s) failed — see the tree`, `${bad.length} fitur gagal — lihat pohon`) : I ? (I.surface ? L(`surface · ${p.features.filter((f) => !f.off).length} features · no volume yet`, `surface · ${p.features.filter((f) => !f.off).length} fitur · belum ada volume`) : L(`solid · ${p.features.filter((f) => !f.off).length} features`, `solid · ${p.features.filter((f) => !f.off).length} fitur`)) : L('empty', 'kosong'))),
     I ? h('li', null, h('span', { class: 'cdot ok', 'aria-hidden': 'true' }), h('b', null, L('Size', 'Ukuran')), h('span', null, I.size.map((x) => dimFmt(x)).join(' × ') + ' mm')) : null,
-    (() => { const miss = p.features.filter((f) => !f.off && f.miss); return miss.length ? h('li', { id: 'chkHoleMiss' }, h('span', { class: 'cdot warn', 'aria-hidden': 'true' }), h('b', null, L('Holes', 'Lubang')),
-      h('span', null, L(`${miss.length} hole(s) miss the body: steps ${miss.map((f) => p.features.indexOf(f) + 1).join(', ')}`, `${miss.length} lubang tidak mengenai body: langkah ${miss.map((f) => p.features.indexOf(f) + 1).join(', ')}`))) : null; })(),
+    (() => { const miss = p.features.filter((f) => !f.off && f.miss); return miss.length ? h('li', { id: 'chkHoleMiss' }, h('span', { class: 'cdot warn', 'aria-hidden': 'true' }), h('b', null, miss.every((f) => f.type === 'hole') ? L('Holes', 'Lubang') : L('Steps', 'Langkah')),
+      h('span', null, miss.every((f) => f.type === 'hole') ? L(`${miss.length} hole(s) miss the body: steps ${miss.map((f) => p.features.indexOf(f) + 1).join(', ')}`, `${miss.length} lubang tidak mengenai body: langkah ${miss.map((f) => p.features.indexOf(f) + 1).join(', ')}`)
+        : L(`${miss.length} step(s) changed nothing or left a floating piece: ${miss.map((f) => p.features.indexOf(f) + 1).join(', ')}`, `${miss.length} langkah tidak mengubah apa pun atau meninggalkan potongan melayang: ${miss.map((f) => p.features.indexOf(f) + 1).join(', ')}`))) : null; })(),
     (() => { const ms = matStatus(p); const mg = I && !I.surface && I.vol != null && ms.rho != null ? I.vol * ms.rho / 1e6 : null;
       return h('li', { 'data-mass-check': mg != null ? 'ok' : 'not_checked', title: ms.source || ms.notChecked || '' },
         h('span', { class: 'cdot ' + (mg != null ? 'ok' : 'warn'), 'aria-hidden': 'true' }), h('b', null, L('Mass', 'Massa')),
@@ -12033,7 +12151,7 @@ function renderPartCad() {
     if (cut.length) {
       lf.append(h('div', { class: 'lphdrow' }, h('span', null, L('Cut list', 'Daftar potong')), h('small', null, `${cut.reduce((n, r) => n + r.qty, 0)} ${L('pieces', 'potong')}`)));
       lf.append(h('table', { class: 'cutlist' }, h('tr', null, h('th', null, L('Profile', 'Profil')), h('th', null, L('Length', 'Panjang')), h('th', null, 'Qty'), h('th', { title: L('Mass each = the standard table area A × length × 7.85 kg/dm³', 'Massa/potong = luas A tabel standar × panjang × 7,85 kg/dm³') }, L('Mass (EN table A)', 'Massa (A tabel EN'))),
-        ...cut.map((r) => h('tr', null, h('td', { title: `${r.src} · ${r.tbl}` }, r.profile), h('td', null, `${f(r.len, 1)} mm`), h('td', null, String(r.qty)), h('td', null, `${f(r.mass, 2)} g`)))));
+        ...cut.map((r) => h('tr', null, h('td', { title: `${r.src} · ${r.tbl}` }, r.profile), h('td', null, `${f(r.len, 1)} mm${r.ori === 'vertical' ? ' ↕' : r.ori === 'inclined' ? ` ∠${f(r.incl, 0)}°` : ''}`), h('td', null, String(r.qty)), h('td', null, `${f(r.mass, 2)} g`)))));
       lf.append(h('p', { class: 'hint' }, L('Mass each = table area A from the standard named on the row × length × 7.85 kg/dm³. The kernel builds a simplified section (sharp corners, no root radius), so the part mass in Checks is a kernel volume and carries its own Δ label.', 'Massa/potong = luas A tabel dari standar pada baris itu × panjang × 7,85 kg/dm³. Kernel membangun penampang sederhana (sudut tajam, tanpa jari-jari root), jadi massa part di Checks adalah volume kernel dan membawa label Δ sendiri.')));
     } }
   /* manual path (20 Dec): undo, and the way to a second, separate component */
@@ -13624,6 +13742,44 @@ function asmMeshMayTouch(ma, mb, eps) {
   const pa = [ma.T[0], ma.T[1], ma.T[2]], pb = [mb.T[0], mb.T[1], mb.T[2]];
   return pointInMesh(pa, mb.T) || pointInMesh(pb, ma.T);
 }
+/* 100-design test (28 Dec): a clash said only "Part A ↔ Part B 120 mm³"; the engineer had to guess which hole, boss
+   or extrude to change. For a clashing pair each part is rebuilt step by step, placed where it stands, and the
+   OpenCascade common volume with the other part is measured after every step: the steps that make it grow are the
+   features that cause the clash, each with its share in mm³. A standard part (bolt, nut, washer) is one piece. */
+async function asmClashFeatures(a, nameA, nameB) {
+  a = a || state.assy2; if (!a || !a.info) return null;
+  const R = await kernel(), byName = (n) => a.comps.find((c) => c.name === n);
+  const ca = byName(nameA), cb = byName(nameB); if (!ca || !cb) return null;
+  const infoOf = (c) => a.info.find((x) => x.cid === c.cid && x.ok);
+  const ia = infoOf(ca), ib = infoOf(cb); if (!ia || !ib) return null;
+  const place = (sh, c) => { sh = assyOrient(sh, c).translate(c.t); return c.mir ? sh.mirror(c.mir) : sh; };
+  const side = async (c, other) => {
+    const total = R.measureVolume(infoOf(c).shape.clone().intersect(other.shape.clone()));
+    if (c.src !== 'part' || !c.part || !Array.isArray(c.part.features) || c.part.gen) return { name: c.name, total, whole: true, steps: [] };
+    const feats = c.part.features, steps = []; let prev = 0;
+    for (let k = 1; k <= feats.length; k++) {
+      if (feats[k - 1].off) continue;
+      let v = prev;
+      try { const sub = { ...JSON.parse(JSON.stringify(c.part)), features: JSON.parse(JSON.stringify(feats.slice(0, k))) };
+        const got = await shapeOfPartLenient(sub); v = got && got.body ? R.measureVolume(place(got.body, c).intersect(other.shape.clone())) : prev; }
+      catch (e) { v = prev; }
+      const dv = v - prev;
+      if (Math.abs(dv) > 0.01) steps.push({ k, type: feats[k - 1].type, label: featName(feats[k - 1]), dv: +dv.toFixed(3), after: +v.toFixed(3) });
+      prev = v; await new Promise((r) => setTimeout(r, 0));
+    }
+    return { name: c.name, total, steps, causes: steps.filter((x) => x.dv > 0).sort((x, y) => y.dv - x.dv) };
+  };
+  const A = await side(ca, ib), B = await side(cb, ia);
+  const cl = (a.clash || []).find((x) => (x.a === nameA && x.b === nameB) || (x.a === nameB && x.b === nameA));
+  const res = { a: A, b: B, v: A.total };
+  if (cl) cl.feat = res;
+  const txt = (S) => S.whole ? L(`${S.name}: the whole standard part`, `${S.name}: seluruh part standar`)
+    : S.causes.length ? `${S.name}: ` + S.causes.map((x) => L(`step ${x.k} ${x.label} +${f(x.dv, 1)} mm³`, `langkah ${x.k} ${x.label} +${f(x.dv, 1)} mm³`)).join(', ')
+    : L(`${S.name}: no single step (the overlap comes from its base shape)`, `${S.name}: tidak ada satu langkah (tumpang tindih dari bentuk dasarnya)`);
+  say(para(L(`Interference ${nameA} ↔ ${nameB} ${f(res.v, 1)} mm³, by feature: ${txt(A)} · ${txt(B)}. Change one of these steps (or the placement) to clear it.`, `Interferensi ${nameA} ↔ ${nameB} ${f(res.v, 1)} mm³, per fitur: ${txt(A)} · ${txt(B)}. Ubah salah satu langkah ini (atau posisinya) untuk menghilangkannya.`), 'm'));
+  try { if (state.assy2 === a) renderAssyCad(); } catch (e) { /* panel not open */ }
+  return res;
+}
 async function assyInterference(quiet) {
   const a = state.assy2; if (!a || !a.info) return [];
   const R = await kernel(), ok = a.info.filter((x) => x.ok), out = [], compByCid = new Map(a.comps.map((c) => [c.cid, c]));
@@ -14551,6 +14707,9 @@ function renderAssyCad() {
   ck.append(h('b', null, L('Checks', 'Cek')), h('ul', null,
     h('li', null, h('span', { class: 'cdot ' + (assyBusy ? 'run' : bad.length ? 'bad' : info.length ? 'ok' : ''), 'aria-hidden': 'true' }), h('b', null, L('Components', 'Komponen')), h('span', null, assyBusy ? L('working…', 'bekerja…') : `${a.comps.length}${bad.length ? L(` · ${bad.length} failed`, ` · ${bad.length} gagal`) : ''}`)),
     h('li', null, h('span', { class: 'cdot ' + (!a.clashDone ? '' : clash.length ? 'bad' : 'ok'), 'aria-hidden': 'true' }), h('b', null, L('Interference', 'Interferensi')), h('span', null, !a.clashDone ? L('not checked', 'belum dicek') : clash.length ? `${clash.length}` : L('none', 'tidak ada'))),
+    ...(a.clashDone ? clash.slice(0, 12).map((x) => h('li', { class: 'clash-row', 'data-clash': `${x.a}|${x.b}` }, h('span', { class: 'cdot bad', 'aria-hidden': 'true' }), h('b', null, `${x.a} ↔ ${x.b}`),
+      h('span', null, `${f(x.v, 1)} mm³${x.fit ? ' · ' + x.fit : ''}${x.feat ? ' · ' + [x.feat.a, x.feat.b].map((S) => S.whole ? S.name : S.causes.length ? `${S.name} ${L('step', 'langkah')} ${S.causes.map((c) => c.k).join('+')}` : S.name).join(' / ') : ''} `,
+        h('button', { class: 'chip', 'data-idris-action': 'clash-features', onclick: () => asmClashFeatures(a, x.a, x.b) }, L('Which feature?', 'Fitur mana?'))))) : []),
     h('li', null, h('span', { class: 'cdot ' + (!a.mates.length ? '' : errs.length ? 'bad' : 'ok'), 'aria-hidden': 'true' }), h('b', null, L('Bolts', 'Baut')), h('span', null, a.mates.length ? L(`${a.mates.length} · ${errs.length} to answer`, `${a.mates.length} · ${errs.length} perlu dijawab`) : '—')),
     /* manual path (20 Dec): verdicts measured by the kernel (alignment, bolts placed, total mass) */
     ...(() => { const all = assyAllChecks(a);
@@ -14825,7 +14984,7 @@ function assyClassifyFace(fc, size) {
   let lo = Infinity, hi = -Infinity; for (const u of [0, 0.5, 1]) for (const v of [0, 1]) { const q = fc.pointOnSurface(u, v), t = v3dot([q.x - c[0], q.y - c[1], q.z - c[2]], d); lo = Math.min(lo, t); hi = Math.max(hi, t); }
   return { type: 'CYLINDRE', o: c, d, r: Math.abs(r), hole: r < 0, lo, hi };
 }
-const v3dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+/* v3dot: shared with the weldment frames above */
 const boxDist = (bb, p) => Math.hypot(...[0, 1, 2].map((k) => Math.max(bb[0][k] - p[k], 0, p[k] - bb[1][k])));
 /** distance from point p to the face record (analytic for flat and round faces, box distance otherwise) */
 function assyFaceDist(rec, p) {
@@ -24158,7 +24317,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
       return asmSnap(assyFaceTable(R, inf), a.info.filter((x) => x.ok && x.cid !== cid).map((x) => ({ cid: x.cid, name: (a.comps.find((q) => q.cid === x.cid) || {}).name, tab: assyFaceTable(R, x) })), d, Math.max(1.5, diag * 0.04)); },
     dragMode: (on) => { asmDrag = on ? { on: false } : null; asmClick = null; renderCad(); }, hoverAt: async (x, y) => { const hv = await assyHoverAt(x, y); return hv ? { cid: hv.cid, name: hv.name, type: hv.rec && hv.rec.type, r: hv.rec && hv.rec.r } : null; },
     viewer: () => viewer, undo: () => asmUndoPlacement(), undoDepth: () => ((state.assy2 && state.assy2._undo) || []).length, patternArgs: () => ASM_ARGS.pattern, insertBolt: (M, len) => assyInsertBolt(M, len), autoMate: (m, t, type) => asmMateRun({ moving: m, target: t, type }), clashStats: () => state.assy2 && state.assy2.clashStats, pairCacheClear: () => ASM_PAIR_CACHE.clear(), turnAbout: (c, o, d, deg) => assyTurnAbout(c, o, d, deg), clickOpt: asmClickOpt,
-    nutWasher: (k, M) => assyInsertNutWasher(k, M), keyPart: (i) => stdKeyPart(i), sealPart: (i) => stdSealPart(i), STD_KEYS, STD_SEALS }, vis: { VIS, visModal, visShapeMatch }, tools: { openPartFea: () => ribAct('partFea'), autoFixBox, libPart, LIB_PARTS, requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
+    nutWasher: (k, M) => assyInsertNutWasher(k, M), keyPart: (i) => stdKeyPart(i), sealPart: (i) => stdSealPart(i), clashFeatures: (x, y) => asmClashFeatures(state.assy2, x, y), STD_KEYS, STD_SEALS }, vis: { VIS, visModal, visShapeMatch }, tools: { partBusy: () => partBusy, partSeq: () => partSeq, p1Solve: (e, r, d) => p1Solve(e, r, d), p1Conflicts: (e, r, d) => p1Conflicts(e, r, d), p1TryAdd: (a, x) => p1TryAdd(a, x), splineSegs: (pts) => p1SplineSegs({ pts }), formFields: () => FEAT.form.fields, openPartFea: () => ribAct('partFea'), autoFixBox, libPart, LIB_PARTS, requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
 /* D4: expose the API only after kernel/sanity.mjs (and its hashed catalog) has loaded, so every spec and door sees
  * the same shared judge from the first call. */
