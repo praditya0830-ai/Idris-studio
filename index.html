@@ -13060,7 +13060,7 @@ function ribGrey(t) { return !ribRunnable(t); }
 /* 100-design test (28 Dec): simulations without a passed benchmark say so, by name, and give no number */
 const SIM_NOT_BENCHMARKED = { 'Thermal (3D)': ['3D thermal', 'Termal 3D'], 'CFD': ['CFD', 'CFD'], 'CFD (3D)': ['3D CFD', 'CFD 3D'], 'Drop Test': ['Drop test', 'Drop test'], 'Topology Optimisation': ['Topology optimisation', 'Optimasi topologi'] };
 function ribWhy(t) {
-  if (t && t.st === 'no' && SIM_NOT_BENCHMARKED[t.n]) { const nm = SIM_NOT_BENCHMARKED[t.n]; return L(`${nm[0]}: not benchmarked yet, so IDRIS gives no number for it. Use Thermal (lumped 1D) or Pipe Flow, which say what they are.`, `${nm[1]}: belum lolos benchmark, jadi IDRIS tidak memberi angka. Pakai Thermal (lumped 1D) atau Pipe Flow, yang menyebut apa adanya.`); }
+  if (t && t.st === 'no' && typeof SIM_NOT_BENCHMARKED !== 'undefined' && SIM_NOT_BENCHMARKED[t.n]) { const nm = SIM_NOT_BENCHMARKED[t.n]; return L(`${nm[0]}: not benchmarked yet, so IDRIS gives no number for it. Use Thermal (lumped 1D) or Pipe Flow, which say what they are.`, `${nm[1]}: belum lolos benchmark, jadi IDRIS tidak memberi angka. Pakai Thermal (lumped 1D) atau Pipe Flow, yang menyebut apa adanya.`); }
   /* the capability gate is optional: when GET /capabilities is wired in, its sentence wins; otherwise the tool keeps
      its own reason. Both helpers are absent on a build without the gate, so neither is assumed. */
   const m = (typeof capReason === 'function' ? capReason(t) : '') || (typeof ribCapNote === 'function' ? ribCapNote(t) : '');
