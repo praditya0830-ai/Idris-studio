@@ -98,7 +98,9 @@ const legs = { hn: 2, hd: 6.6, hs: 15, hp: 30 };
   near(f2 ? f2.area : NaN, 6000 + (BA90 + 30) * 60 + (BA180 + 10) * 100, 1e-6, 'blank area = 9976.212 mm²');
   const p2 = { features: [base(), feat('smedge', { edge: 'y-', angle: '90', F: 30 }, 'e1'), feat('hem', { edge: 'y-', F: 10 }, 'h1')] };
   const r2 = await buildPart(p2).catch(() => null);
-  t('a flange and a hem on the same edge: no 2D layout claimed', !r2 || smFlat2D(r2.sheet) === null, 'laid out');
+  /* intentional change (28 Dec 2026, Arya's 100-design test: "hem damages the part"): a hem on an edge that already
+     carries a flange is now refused with an error that names the flange, so no layout can claim that hem. */
+  t('a flange and a hem on the same edge: the hem is refused and no layout claims it', /already carries/.test((p2.features[2] && p2.features[2].err) || '') && (!r2 || smFlat2D(r2.sheet) === null || !r2.sheet.folds.some((x) => x.kind === 'hem')), (p2.features[2] && p2.features[2].err) || 'no error');
 }
 {
   /* 22 Dec 2026: a Sketched Bend across the base unfolds in place. Plate 100 x 60 x 2, x+ flange 30 first, then a

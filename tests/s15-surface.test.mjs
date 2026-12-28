@@ -156,7 +156,9 @@ const areaOf = (res) => res.surfs.reduce((a, sh) => a + R.measureArea(sh), 0);
   near(areaOf(res), 3120, 1, 'body area = the surface 1800 plus its offset copy 1320');
   const th = feat('surfthick', { t: 2 }, 'th');
   await buildPart({ features: [sk, se, of, th] });
-  t('Thicken refuses an offset copy with a reason', /has no profile of its own/.test(th.err || ''), th.err);
+  /* intentional change (28 Dec 2026, Arya's 100-design test: "thicken offset/filled"): an offset copy is now
+     thickened by the kernel (offset + walls, or face by face along each normal) instead of refused */
+  t('Thicken now walls an offset copy too (no error, a solid with volume)', !th.err && th.thick && th.thick.vol > 0, th.err);
 }
 
 /* 9. knit: one piece comes back sewn, with its profile kept for Thicken */

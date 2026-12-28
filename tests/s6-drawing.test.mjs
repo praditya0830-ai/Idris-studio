@@ -132,5 +132,14 @@ check('a section drawing is not claimed for generated code', () => {
   ok(sh.section === null, 'a section appeared without a kernel cut');
 });
 
+/* added 28 Dec 2026 (100-design test): a tolerance frame the engineer types (with Ø, modifier, datums) is marked E,
+   and a datum letter is flagged on its face */
+check('engineer GD&T frame with datums is drawn and marked E; datum A is flagged', () => {
+  const sh = S6.drawingSheet({ ...part, drawing: { gdt: [{ kind: 'tol', sym: '⌖', val: 0.1, dia: true, mod: 'Ⓜ', datums: 'A B', by: 'engineer' }], datums: [{ letter: 'A', face: '-Z' }, { letter: 'B', face: '-X' }] } }, vw, circles, false, [], geo, null);
+  const txt = sh.texts.map((t) => t.t);
+  ok(txt.includes('⌀0.100Ⓜ') && txt.includes('E') && txt.filter((t) => t === 'A').length >= 2 && txt.filter((t) => t === 'B').length >= 2, 'frame or datum missing: ' + txt.filter((t) => t.length < 12).join('|'));
+  ok(/E = engineer input/.test(txt.join(' ')), 'no engineer-input header');
+});
+
 console.log(`\n${pass} passed, ${fails.length} failed`);
 if (fails.length) { for (const [n, e] of fails) console.log(`${n}\n  ${e && e.stack}`); process.exit(1); }
