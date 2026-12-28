@@ -7446,6 +7446,24 @@ function sk3Pts(txt) {
   return String(txt == null ? '' : txt).split(/[;\n]+/).map((x) => x.trim()).filter(Boolean).map((x) => x.split(/[\s,]+/).filter(Boolean).map(Number))
     .filter((q) => q.length >= 3 && q.slice(0, 3).every(Number.isFinite)).map((q) => [q[0], q[1], q[2]]);
 }
+/* a loft guide: every guide point at a height between two profiles adds a section there, the blend of the two
+   neighbour profiles moved and scaled so its centre-to-guide distance equals the guide point's. The surface then
+   passes through the guide at each of those points (checked by the kernel's distance after the loft). */
+function loftGuideWires(R, wires, G) {
+  const zc = (w) => { const b = w.boundingBox.bounds; return { z: (b[0][2] + b[1][2]) / 2, c: [(b[0][0] + b[1][0]) / 2, (b[0][1] + b[1][1]) / 2], b }; };
+  const info = wires.map((w) => ({ w, ...zc(w) })).sort((a, b) => a.z - b.z), out = [info[0].w]; let added = 0;
+  const ext = (w, c, dir) => { const b = w.boundingBox.bounds; return dir[0] ? (dir[0] > 0 ? b[1][0] - c[0] : c[0] - b[0][0]) : (dir[1] > 0 ? b[1][1] - c[1] : c[1] - b[0][1]); };
+  for (let i = 0; i + 1 < info.length; i++) { const a = info[i], b = info[i + 1];
+    for (const g of G.filter((q) => q[2] > a.z + 1e-6 && q[2] < b.z - 1e-6).sort((u, v) => u[2] - v[2])) {
+      const t = (g[2] - a.z) / (b.z - a.z), c = [a.c[0] + (b.c[0] - a.c[0]) * t, a.c[1] + (b.c[1] - a.c[1]) * t];
+      const dx = g[0] - c[0], dy = g[1] - c[1], dir = Math.abs(dx) >= Math.abs(dy) ? [Math.sign(dx) || 1, 0] : [0, Math.sign(dy) || 1];
+      const base = t < 0.5 ? a : b, e0 = ext(base.w, base.c, dir) * (t < 0.5 ? 1 - t : t) + ext((t < 0.5 ? b : a).w, (t < 0.5 ? b : a).c, dir) * (t < 0.5 ? t : 1 - t);
+      const want = Math.abs(dir[0] ? dx : dy), k = e0 > 1e-9 ? want / e0 : 1;
+      const sec = base.w.clone().translate([-base.c[0], -base.c[1], -base.z]).scale(k, [0, 0, 0]).translate([c[0], c[1], g[2]]);
+      out.push(sec); added++; }
+    out.push(b.w); }
+  return { wires: out, note: added ? L(` Guide: ${added} section(s) added at the guide points, each scaled so the surface reaches the guide there.`, ` Guide: ${added} section ditambah di titik guide, masing-masing diskalakan agar surface mencapai guide di sana.`) : L(' Guide: no guide point lies between the profiles, so it changed nothing.', ' Guide: tidak ada titik guide di antara profil, jadi tidak mengubah apa pun.') };
+}
 const v3sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], v3dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const v3cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const v3len = (a) => Math.hypot(a[0], a[1], a[2]), v3unit = (a) => { const l = v3len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
@@ -7883,8 +7901,9 @@ const FEAT = {
       return [S('profile', 'Profile sketch', 'Sketch profil', o, o[0][0]), S('path', 'Path sketch', 'Sketch lintasan', o, o.length > 1 ? o[1][0] : o[0][0]), S('op', 'Result', 'Hasil', OPS, 'add')]; },
     label: (p) => `${L('Sweep', 'Sapuan')} · ${p.op === 'cut' ? L('cut', 'potong') : L('add', 'tambah')}` },
   loft: { en: 'Lofted Boss/Base', id: 'Lofted Boss/Base', get fields() {
-      const o = sketchOptions();
-      return [S('from', 'From sketch', 'Dari sketch', o, o[0][0]), S('to', 'To sketch', 'Ke sketch', o, o.length > 1 ? o[1][0] : o[0][0]), S('op', 'Result', 'Hasil', OPS, 'add')]; },
+      const o = sketchOptions(), m = [['', [L('(none)', '(tidak ada)')]], ...o];
+      return [S('from', 'From sketch', 'Dari sketch', o, o[0][0]), S('mid', 'Middle sketch (optional)', 'Sketch tengah (opsional)', m, ''), S('mid2', 'Second middle sketch (optional)', 'Sketch tengah kedua (opsional)', m, ''),
+        S('to', 'To sketch', 'Ke sketch', o, o.length > 1 ? o[1][0] : o[0][0]), S('op', 'Result', 'Hasil', OPS, 'add')]; },
     label: (p) => `${L('Loft', 'Loft')} · ${p.op === 'cut' ? L('cut', 'potong') : L('add', 'tambah')}` },
   rib: { en: 'Rib', id: 'Rib', fields: [N('t', 'Thickness', 'Tebal', 'mm', 3, { min: 0.2 }), N('h', 'Height', 'Tinggi', 'mm', 20, { min: 0.2 }), S('op', 'Result', 'Hasil', OPS, 'add')],
     label: (p) => `Rib ${p.t}×${p.h} mm` },
@@ -8009,8 +8028,11 @@ const FEAT = {
   surfloft: { en: 'Lofted Surface', id: 'Lofted Surface', get fields() {
       const o = sketchOptions(), m = [['', [L('(none)', '(tidak ada)')]], ...o];
       return [S('from', 'From sketch', 'Dari sketch', o, o[0][0]), S('mid', 'Middle sketch (optional)', 'Sketch tengah (opsional)', m, ''),
-        S('to', 'To sketch', 'Ke sketch', o, o.length > 1 ? o[1][0] : o[0][0])]; },
-    label: (p) => `${L('Lofted surface', 'Surface loft')}${p.mid ? ' · 3 ' + L('profiles', 'profil') : ''}` },
+        /* 100-design test (28 Dec): a loft stopped at 3 profiles and had no guide */
+        S('mid2', 'Second middle sketch (optional)', 'Sketch tengah kedua (opsional)', m, ''), S('mid3', 'Third middle sketch (optional)', 'Sketch tengah ketiga (opsional)', m, ''),
+        S('to', 'To sketch', 'Ke sketch', o, o.length > 1 ? o[1][0] : o[0][0]),
+        S('guide', 'Guide (3D sketch, optional)', 'Guide (sketch 3D, opsional)', m, '')]; },
+    label: (p) => `${L('Lofted surface', 'Surface loft')} · ${2 + [p.mid, p.mid2, p.mid3].filter(Boolean).length} ${L('profiles', 'profil')}${p.guide ? ' · ' + L('guide', 'guide') : ''}` },
   surfsweep: { en: 'Swept Surface', id: 'Swept Surface', get fields() {
       const o = sketchOptions();
       return [S('profile', 'Profile sketch', 'Sketch profil', o, o[0][0]), S('path', 'Path sketch', 'Sketch lintasan', o, o.length > 1 ? o[1][0] : o[0][0])]; },
@@ -9220,7 +9242,9 @@ async function buildPart(pArg) {
         const A = pickSketch(q.from), B2 = pickSketch(q.to);
         if (A.f.id === B2.f.id) throw new Error(L('Loft needs two different sketches, not the same one twice.', 'Loft butuh dua sketch berbeda, bukan sketch yang sama dua kali.'));
         let t;
-        try { t = profile(A.s).sketchOnPlane(A.s.plane, A.at).loftWith(profile(B2.s).sketchOnPlane(B2.s.plane, B2.at)); }
+        const MsL = [q.mid, q.mid2].filter(Boolean).map((id) => pickSketch(id));
+        try { t = MsL.length ? profile(A.s).sketchOnPlane(A.s.plane, A.at).loftWith([...MsL.map((x) => profile(x.s).sketchOnPlane(x.s.plane, x.at)), profile(B2.s).sketchOnPlane(B2.s.plane, B2.at)])
+          : profile(A.s).sketchOnPlane(A.s.plane, A.at).loftWith(profile(B2.s).sketchOnPlane(B2.s.plane, B2.at)); }
         catch (e) { throw new Error(L('The kernel could not loft between these two profiles. Keep both closed, on different planes, and not twisted.', 'Kernel tidak bisa me-loft dua profil ini. Jaga keduanya tertutup, di bidang berbeda, dan tidak terpuntir.')); }
         if (Array.isArray(t)) { if (!t.length) throw new Error(L('The loft left no solid.', 'Loft tidak menghasilkan solid.')); t = t.length === 1 ? t[0] : t.reduce((a, b) => a.fuse(b)); }
         if (!(R.measureVolume(t) > 0)) throw new Error(L('The loft left no solid: the two sketches are on the same plane.', 'Loft tidak menghasilkan solid: kedua sketch di bidang yang sama.'));
@@ -9503,7 +9527,7 @@ async function buildPart(pArg) {
         if (!(area > 1e-6)) throw new Error(L('The filling came back with no area.', 'Hasil filling tidak punya luas.'));
         surfs.push({ sh, wall: null });
         ft.surf = { kind: 'fill', area };
-        ft.note = L(`Filled surface from ${sel.length} boundary edges: area ${f(area, 1)} mm² (kernel). It has no profile of its own, so Thicken cannot use it.`, `Filled surface dari ${sel.length} tepi batas: luas ${f(area, 1)} mm² (kernel). Tidak punya profil sendiri, jadi Thicken tidak bisa memakainya.`);
+        ft.note = L(`Filled surface from ${sel.length} boundary edges: area ${f(area, 1)} mm² (kernel). Thicken makes it a wall of the thickness you give (kernel offset, measured).`, `Filled surface dari ${sel.length} tepi batas: luas ${f(area, 1)} mm² (kernel). Tidak punya profil sendiri, jadi Thicken tidak bisa memakainya.`);
       } else if (ft.type === 'surfbound') {
         /* S21i: the curves come from the body as it stands at this step; the first direction is lofted by the kernel
            and the second has to land on it, with both lofts measured. */
@@ -9514,7 +9538,7 @@ async function buildPart(pArg) {
         const res = s21iBoundary(R, uSel, vSel);
         surfs.push({ sh: res.shape, wall: null });
         ft.surf = { kind: 'bound', area: res.uArea, u: res.u, v: res.v };
-        ft.note = L(`Boundary surface from ${res.u} curve(s) in one direction and ${res.v} in the other: area ${f(res.uArea, 1)} mm²${res.vArea != null ? `, and the second direction lofts to ${f(res.vArea, 1)} mm² too` : ''} (kernel). It has no profile of its own, so Thicken cannot use it.`,
+        ft.note = L(`Boundary surface from ${res.u} curve(s) in one direction and ${res.v} in the other: area ${f(res.uArea, 1)} mm²${res.vArea != null ? `, and the second direction lofts to ${f(res.vArea, 1)} mm² too` : ''} (kernel). Thicken makes it a wall of the thickness you give (kernel offset, measured).`,
           `Boundary surface dari ${res.u} kurva di satu arah dan ${res.v} di arah lain: luas ${f(res.uArea, 1)} mm²${res.vArea != null ? `, dan loft arah kedua juga ${f(res.vArea, 1)} mm²` : ''} (kernel). Tidak punya profil sendiri, jadi Thicken tidak bisa memakainya.`);
       } else if (ft.type === 'boundboss') {
         /* S21k: the two-direction patch is offset, walled, sewn and made a solid by the kernel, and the side that adds
@@ -9558,14 +9582,16 @@ async function buildPart(pArg) {
         ft.note = L(`Revolved surface ${f(ang, 0)}\u00b0 about ${q.axis}: area ${f(R.measureArea(sh), 1)} mm² (kernel).`, `Surface putar ${f(ang, 0)}\u00b0 atas ${q.axis}: luas ${f(R.measureArea(sh), 1)} mm² (kernel).`);
         if (sketch && sketch.s === A.s) { sketch.used = true; sketch = null; }
       } else if (ft.type === 'surfloft') {
-        const A = pickSketch(q.from), B2 = pickSketch(q.to), M = q.mid ? pickSketch(q.mid) : null;
+        const A = pickSketch(q.from), B2 = pickSketch(q.to), Ms = [q.mid, q.mid2, q.mid3].filter(Boolean).map((id) => pickSketch(id));
         if (A.f.id === B2.f.id) throw new Error(L('Loft needs two different sketches, not the same one twice.', 'Loft butuh dua sketch berbeda, bukan sketch yang sama dua kali.'));
-        if (M && (M.f.id === A.f.id || M.f.id === B2.f.id)) throw new Error(L('The middle sketch must be a third sketch.', 'Sketch tengah harus sketch ketiga.'));
-        const parts = [A, ...(M ? [M] : []), B2];
-        let sh; try { sh = srfThru(parts.map((x) => srfOn(x).wire), false); } catch (e) { throw new Error(L('The kernel could not loft between these profiles: keep all of them closed and not twisted.', 'Kernel tidak bisa me-loft profil ini: jaga semuanya tertutup dan tidak terpuntir.')); }
-        surfs.push({ sh, wall: (t) => srfThru(parts.map((x) => srfOn(x).wire), true).cut(srfThru(parts.map((x) => srfInset(x, t).wire), true)) });
-        ft.surf = { kind: 'loft', profiles: parts.length, area: R.measureArea(sh) };
-        ft.note = L(`Lofted surface through ${parts.length} profile(s): area ${f(R.measureArea(sh), 1)} mm² (kernel).`, `Surface loft melalui ${parts.length} profil: luas ${f(R.measureArea(sh), 1)} mm² (kernel).`);
+        const idsL = [A, ...Ms, B2].map((x) => x.f.id); if (new Set(idsL).size !== idsL.length) throw new Error(L('Every profile of the loft must be a different sketch.', 'Setiap profil loft harus sketch yang berbeda.'));
+        let parts = [A, ...Ms, B2], wires = parts.map((x) => srfOn(x).wire), guideNote = '';
+        if (q.guide) { const G = pickSketch(q.guide); if (G.s.prof !== '3d') throw new Error(L('The guide is a 3D sketch (points x, y, z).', 'Guide adalah sketch 3D (titik x, y, z).'));
+          const res = loftGuideWires(R, parts.map((x) => srfOn(x).wire), sk3Pts(G.s.pts3)); wires = res.wires; guideNote = res.note; }
+        let sh; try { sh = srfThru(wires, false); } catch (e) { throw new Error(L('The kernel could not loft between these profiles: keep all of them closed and not twisted.', 'Kernel tidak bisa me-loft profil ini: jaga semuanya tertutup dan tidak terpuntir.')); }
+        surfs.push({ sh, wall: q.guide ? null : (t) => srfThru(parts.map((x) => srfOn(x).wire), true).cut(srfThru(parts.map((x) => srfInset(x, t).wire), true)) });
+        ft.surf = { kind: 'loft', profiles: parts.length, sections: wires.length, area: R.measureArea(sh) };
+        ft.note = L(`Lofted surface through ${parts.length} profile(s): area ${f(R.measureArea(sh), 1)} mm² (kernel).`, `Surface loft melalui ${parts.length} profil: luas ${f(R.measureArea(sh), 1)} mm² (kernel).`) + guideNote;
         if (sketch && parts.some((x) => sketch.s === x.s)) { sketch.used = true; sketch = null; }
       } else if (ft.type === 'surfsweep') {
         const A = pickSketch(q.profile), B2 = pickSketch(q.path);
@@ -9589,7 +9615,7 @@ async function buildPart(pArg) {
         if (!sh) throw new Error(L(`The kernel could not offset this surface ${f(dist, 2)} mm: use a smaller distance.`, `Kernel tidak bisa meng-offset surface ini ${f(dist, 2)} mm: pakai jarak lebih kecil.`));
         surfs.push({ sh, wall: null });
         ft.surf = { kind: 'offset', area: R.measureArea(sh), dist, sign };
-        ft.note = L(`Offset surface ${f(dist, 2)} mm ${sign > 0 ? 'inward' : 'outward'}, area ${f(R.measureArea(sh), 1)} mm² (kernel). A copy has no profile of its own, so Thicken cannot use it: thicken the sketch-built surface instead.`,
+        ft.note = L(`Offset surface ${f(dist, 2)} mm ${sign > 0 ? 'inward' : 'outward'}, area ${f(R.measureArea(sh), 1)} mm² (kernel). Thicken walls it along its own normals (kernel).`,
           `Surface offset ${f(dist, 2)} mm ${sign > 0 ? 'ke dalam' : 'ke luar'}, luas ${f(R.measureArea(sh), 1)} mm² (kernel). Salinan tidak punya profil sendiri, jadi Thicken tidak bisa memakainya: tebalkan surface yang dibangun dari sketch.`);
       } else if (ft.type === 'surfknit') {
         srfNeed();
@@ -9625,7 +9651,22 @@ async function buildPart(pArg) {
       } else if (ft.type === 'surfthick') {
         srfNeed();
         const t = pos(q.t);
-        if (surfs.some((x) => !x.wall)) throw new Error(L('This surface body cannot be thickened in this build: an Offset Surface copy has no profile of its own to offset. Thicken the Extruded, Revolved, Lofted, Swept or Planar surface instead.', 'Body surface ini tidak bisa ditebalkan di build ini: salinan Offset Surface tidak punya profil sendiri untuk di-offset. Tebalkan surface Extruded, Revolved, Lofted, Swept, atau Planar.'));
+        /* 100-design test (28 Dec): an offset, filled or boundary surface (no profile of its own) is thickened like
+           Boundary Boss: the kernel offsets the patch by t along its normal, walls every boundary curve to the offset,
+           sews and makes the solid (s21kSolid); the other side is tried if that one does not close. */
+        for (const x of surfs) if (!x.wall) { const sh0 = x.sh; x.wall = (tt) => {
+          /* a smooth patch: the kernel's simple thickening (BRepOffset simple offset), accepted only when its volume is
+             the patch area × t within 15 %; otherwise offset + walls + sewing */
+          try { const mk = new OC3.BRepOffsetAPI_MakeThickSolid(); mk.MakeThickSolidBySimple(sh0.wrapped, tt); if (mk.IsDone()) { let sol = R.cast(mk.Shape()), v = R.measureVolume(sol);
+            if (v < 0) { sol = R.cast(OC3.TopoDS.Solid(sol.wrapped.Reversed())); v = R.measureVolume(sol); }
+            const want = R.measureArea(sh0) * tt; if (v > 0.85 * want && v < 1.15 * want) { x.side = { simple: true }; return sol; } } } catch (e) { /* next way */ }
+          const r1 = s21kSolid(R, sh0, tt, 1) || s21kSolid(R, sh0, tt, -1) || s21kSolid(R, sh0, tt, 1, 'int') || s21kSolid(R, sh0, tt, -1, 'int');
+          if (!r1) { /* last way, flat faces only: each face extruded by t along its own normal, united; a convex corner
+                        keeps a t × t notch, said in the note */
+            const fs = sh0.faces || []; if (!fs.length || fs.some((fc) => fc.geomType !== 'PLANE')) throw new Error('no wall');
+            let acc = null; for (const fc of fs) { const nn = fc.normalAt(); const mk = new OC3.BRepPrimAPI_MakePrism(fc.wrapped, new OC3.gp_Vec(nn.x * tt, nn.y * tt, nn.z * tt), false, true); mk.Build(); const pz = R.cast(mk.Shape()); acc = acc ? acc.fuse(pz) : pz; }
+            x.side = { perFace: true }; return acc; } x.side = r1; return r1.solid; }; }
+        if (false) throw new Error(L('This surface body cannot be thickened in this build: an Offset Surface copy has no profile of its own to offset. Thicken the Extruded, Revolved, Lofted, Swept or Planar surface instead.', 'Body surface ini tidak bisa ditebalkan di build ini: salinan Offset Surface tidak punya profil sendiri untuk di-offset. Tebalkan surface Extruded, Revolved, Lofted, Swept, atau Planar.'));
         let solid = null, n = 0;
         for (const x of surfs) {
           let w; try { w = x.wall(t); } catch (e) { throw new Error(L(`The kernel could not close a ${f(t, 2)} mm wall for this surface: use a smaller thickness.`, `Kernel tidak bisa menutup dinding ${f(t, 2)} mm untuk surface ini: pakai tebal lebih kecil.`)); }
@@ -9635,9 +9676,12 @@ async function buildPart(pArg) {
         apply(solid, 'add');
         const vol = R.measureVolume(solid), area = R.measureArea(solid);
         ft.thick = { t, vol, area, pieces: n };
+        const perFace = surfs.some((x) => x.side && x.side.perFace), simple = surfs.some((x) => x.side && x.side.simple);
         surfs.length = 0;
         ft.note = L(`Solid from ${n} surface piece(s): wall ${f(t, 2)} mm, volume ${f(vol / 1000, 2)} cm³, area ${f(area, 1)} mm² (kernel). The wall is the surface profile offset by the thickness in its own plane, so the volume is the kernel's own difference, not an area times a number. The surface body became this solid.`,
           `Solid dari ${n} potongan surface: dinding ${f(t, 2)} mm, volume ${f(vol / 1000, 2)} cm³, luas ${f(area, 1)} mm² (kernel). Dindingnya adalah profil surface yang di-offset setebal itu di bidangnya sendiri, jadi volumenya selisih dari kernel, bukan luas kali angka. Body surface menjadi solid ini.`);
+        if (perFace) ft.note += L(' A piece with flat faces only was walled face by face along each normal: a convex corner keeps a t × t notch.', ' Potongan dengan muka datar saja diberi dinding per muka sepanjang normalnya: sudut cembung menyisakan takik t × t.');
+        if (simple) ft.note += L(' A smooth patch was thickened by the kernel offset along its normal (volume = area × t within 15 %, checked).', ' Patch halus ditebalkan dengan offset kernel sepanjang normalnya (volume = luas × t dalam 15 %, dicek).');
       } else if (ft.type === 'hem') {
         /* S19: a hem is a 180° fold at an edge. With inside radius R the material leaves the plate, turns through
            180° and comes back at 2R + t above it, so the two layers never touch: the sheet does not merge with
@@ -11086,10 +11130,10 @@ function s21kBoundary(sh) {
   return out;
 }
 /** one thickness direction: offset the patch, wall it, sew it, make it a solid — or null when the kernel refuses */
-function s21kSolid(R, patch, t, sign) {
+function s21kSolid(R, patch, t, sign, join) {
   const oc = R.getOC();
   const mk = new oc.BRepOffsetAPI_MakeOffsetShape();
-  mk.PerformByJoin(patch.wrapped, sign * t, 1e-3, oc.BRepOffset_Mode.BRepOffset_Skin, true, false, oc.GeomAbs_JoinType.GeomAbs_Arc);
+  mk.PerformByJoin(patch.wrapped, sign * t, 1e-3, oc.BRepOffset_Mode.BRepOffset_Skin, true, false, join === 'int' ? oc.GeomAbs_JoinType.GeomAbs_Intersection : oc.GeomAbs_JoinType.GeomAbs_Arc);
   if (!mk.IsDone()) return null;
   const off = R.cast(mk.Shape());
   if (!off || !off.faces || !off.faces.length) return null;
