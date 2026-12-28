@@ -12241,6 +12241,51 @@ function skMirrorApply() {
 /* S21c: the click path for Convert Entities. The button calls the kernel's projection, converts what is a line or a
  * circle, and adds those entities to this sketch step; the whole thing is refused with a reason when there is no
  * body, when the projection is empty, or when every projected curve is a kind the sketch cannot hold. */
+/** ASCII DXF → sketch entities (lines, circles, three-point arcs, splines through fit points), in mm */
+function dxfToEnts(txt, idf) {
+  const raw = String(txt || '').split(/\r?\n/), pairs = [];
+  for (let i = 0; i + 1 < raw.length; i += 2) pairs.push([raw[i].trim(), raw[i + 1].trim()]);
+  let unit = 1; { const k = pairs.findIndex((q) => q[0] === '9' && q[1] === '$INSUNITS'); if (k >= 0 && pairs[k + 1]) { const u = +pairs[k + 1][1]; unit = u === 1 ? 25.4 : u === 2 ? 304.8 : u === 5 ? 10 : u === 6 ? 1000 : 1; } }
+  const es = pairs.findIndex((q) => q[0] === '2' && q[1] === 'ENTITIES'); if (es < 0) throw new Error(L('No ENTITIES section: this is not an ASCII DXF.', 'Tidak ada bagian ENTITIES: ini bukan DXF ASCII.'));
+  const ents = [], other = {}, U = (v) => +v * unit, id = () => idf();
+  const arc3 = (c, r, a0, a1) => { while (a1 <= a0) a1 += 360; const m = (a0 + a1) / 2, P = (a) => [c[0] + r * Math.cos(a * Math.PI / 180), c[1] + r * Math.sin(a * Math.PI / 180)]; return { id: id(), t: 'arc', s: P(a0), m: P(m), e: P(a1) }; };
+  const bulgeSeg = (a, b, bu) => { if (!bu) return { id: id(), t: 'line', a, b }; const th = 4 * Math.atan(bu), ch = Math.hypot(b[0] - a[0], b[1] - a[1]), r = ch / (2 * Math.sin(Math.abs(th) / 2));
+    const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], nx = -(b[1] - a[1]) / ch, ny = (b[0] - a[0]) / ch, sag = r * (1 - Math.cos(th / 2)) * Math.sign(bu);
+    return { id: id(), t: 'arc', s: a, m: [mid[0] - nx * sag, mid[1] - ny * sag], e: b }; };
+  let i = es + 1;
+  const takeEnt = () => { const ty = pairs[i][1], g = []; i++; while (i < pairs.length && pairs[i][0] !== '0') { g.push(pairs[i]); i++; } return { ty, g }; };
+  while (i < pairs.length) {
+    if (pairs[i][0] !== '0') { i++; continue; }
+    if (pairs[i][1] === 'ENDSEC') break;
+    const { ty, g } = takeEnt(), v = (c) => { const q = g.find((x) => x[0] === c); return q ? +q[1] : null; };
+    if (ty === 'LINE') ents.push({ id: id(), t: 'line', a: [U(v('10')), U(v('20'))], b: [U(v('11')), U(v('21'))] });
+    else if (ty === 'CIRCLE') ents.push({ id: id(), t: 'circle', o: [U(v('10')), U(v('20'))], r: U(v('40')) });
+    else if (ty === 'ARC') ents.push(arc3([U(v('10')), U(v('20'))], U(v('40')), v('50'), v('51')));
+    else if (ty === 'LWPOLYLINE') { const closed = (v('70') || 0) & 1, pts = [];
+      for (const [c, val] of g) { if (c === '10') pts.push({ p: [U(val), 0], b: 0 }); else if (c === '20' && pts.length) pts[pts.length - 1].p[1] = U(val); else if (c === '42' && pts.length) pts[pts.length - 1].b = +val; }
+      for (let k = 0; k + 1 < pts.length; k++) ents.push(bulgeSeg(pts[k].p, pts[k + 1].p, pts[k].b));
+      if (closed && pts.length > 2) ents.push(bulgeSeg(pts[pts.length - 1].p, pts[0].p, pts[pts.length - 1].b)); }
+    else if (ty === 'POLYLINE') { const closed = (v('70') || 0) & 1, pts = [];
+      while (i < pairs.length && pairs[i][1] === 'VERTEX') { const vx = takeEnt(), gv = (c) => { const q = vx.g.find((x) => x[0] === c); return q ? +q[1] : 0; }; pts.push({ p: [U(gv('10')), U(gv('20'))], b: gv('42') }); }
+      if (i < pairs.length && pairs[i][1] === 'SEQEND') takeEnt();
+      for (let k = 0; k + 1 < pts.length; k++) ents.push(bulgeSeg(pts[k].p, pts[k + 1].p, pts[k].b));
+      if (closed && pts.length > 2) ents.push(bulgeSeg(pts[pts.length - 1].p, pts[0].p, pts[pts.length - 1].b)); }
+    else if (ty === 'SPLINE') { const fx = g.filter((q) => q[0] === '11').map((q) => U(q[1])), fy = g.filter((q) => q[0] === '21').map((q) => U(q[1]));
+      if (fx.length >= 2 && fy.length === fx.length) ents.push({ id: id(), t: 'spline', pts: fx.map((x, k) => [x, fy[k]]) }); else other['SPLINE (control points only)'] = (other['SPLINE (control points only)'] || 0) + 1; }
+    else other[ty] = (other[ty] || 0) + 1;
+  }
+  return { ents: ents.filter((e) => e.t !== 'line' || Math.hypot(e.b[0] - e.a[0], e.b[1] - e.a[1]) > 1e-9), other, unit };
+}
+function skImportDxf(txt, name) {
+  const a = skSession(); if (!a) return null; const p = a.p; let res;
+  try { res = dxfToEnts(txt, skNextId); } catch (e) { a.note = String(e.message || e); renderCad(); return null; }
+  const oth = Object.entries(res.other).map(([k, n]) => `${n}× ${k}`).join(', ');
+  if (!res.ents.length) { a.note = L(`Nothing imported from ${name || 'the DXF'}${oth ? ': only ' + oth : ''}.`, `Tidak ada yang diimpor dari ${name || 'DXF'}${oth ? ': hanya ' + oth : ''}.`); renderCad(); return res; }
+  const cnt = (t) => res.ents.filter((e) => e.t === t).length;
+  skSel = res.ents.map((e) => e.id);
+  skCommit([...(p.ents || []), ...res.ents], L(`Imported from ${name || 'the DXF'}${res.unit !== 1 ? ` (× ${res.unit} to mm)` : ''}: ${cnt('line')} line(s), ${cnt('arc')} arc(s), ${cnt('circle')} circle(s), ${cnt('spline')} spline(s).${oth ? ' Not imported: ' + oth + '.' : ''}`, `Diimpor dari ${name || 'DXF'}${res.unit !== 1 ? ` (× ${res.unit} ke mm)` : ''}: ${cnt('line')} garis, ${cnt('arc')} busur, ${cnt('circle')} lingkaran, ${cnt('spline')} spline.${oth ? ' Tidak diimpor: ' + oth + '.' : ''}`));
+  return res;
+}
 async function skConvertEntities() {
   const a = skSession(); if (!a) return; const p = a.p;
   if (!partShape) { a.note = L('Convert Entities projects the model into this sketch: build a body first (a primitive or an Extrude).', 'Konversi entitas memproyeksikan model ke sketch ini: bangun body dulu (primitive atau Extrude).'); return renderCad(); }
@@ -12291,7 +12336,7 @@ function renderSketchPanel(pr) {
     ['arcCenter', L('Arc centre', 'Busur pusat')], ['arcTangent', L('Tangent arc', 'Busur tangen')], ['point', L('Point', 'Titik')],
     ['fillet', L('Sketch Fillet', 'Fillet sketch')], ['offset', L('Offset', 'Offset')], ['trim', L('Trim', 'Trim')], ['extend', L('Extend', 'Extend')],
     ['dim', L('Smart Dimension', 'Smart Dimension')], ['rel', L('Add Relation', 'Tambah relasi')], ['fix', L('Sketch Correction', 'Koreksi sketch')],
-    ['smirror', L('Mirror Entities', 'Cermin entitas')], ['spat', L('Sketch Pattern', 'Pola sketch')], ['sconvert', L('Convert Entities', 'Konversi entitas')]];
+    ['smirror', L('Mirror Entities', 'Cermin entitas')], ['spat', L('Sketch Pattern', 'Pola sketch')], ['sconvert', L('Convert Entities', 'Konversi entitas')], ['sdxf', L('Import DXF', 'Impor DXF')]];
   pr.append(h('h2', null, h('span', null, a.n || L('Sketch', 'Sketch')), h('span', { class: 'phd' }, h('small', null, 'P1a'))));
   pr.append(h('div', { class: 'sktools', role: 'toolbar', 'aria-label': L('Sketch tools', 'Alat sketch') },
     tools.map(([k, label]) => h('button', { class: 'chip' + (a.tool === k ? ' primary' : ''), 'aria-pressed': a.tool === k ? 'true' : 'false', onclick: () => { a.tool = k; a.pend = []; a.pen = []; skSel = []; a.note = null; renderCad(); requestAnimationFrame(skOverlay); } }, label))));
@@ -12313,6 +12358,13 @@ function renderSketchPanel(pr) {
     pr.append(h('h3', null, L('Convert Entities', 'Konversi entitas')),
       h('p', { class: 'hint' }, L('The kernel projects the model onto this sketch plane (hidden lines removed). Projected lines and circles become real sketch entities: a circle as two arcs, so it stays round. A projected ellipse or spline is refused by name instead of being turned into a polygon.', 'Kernel memproyeksikan model ke bidang sketch ini (garis tersembunyi dibuang). Garis dan lingkaran hasil proyeksi menjadi entitas sketch sungguhan: lingkaran jadi dua busur, jadi tetap bulat. Elips atau spline hasil proyeksi ditolak dengan namanya, bukan diubah jadi poligon.')),
       h('div', { class: 'sktools' }, h('button', { class: 'chip primary', 'data-sk': 'conv-go', onclick: skConvertEntities }, L('Convert from the model', 'Konversi dari model'))));
+  }
+  /* 100-design test (28 Dec): a DXF from another CAD comes in as real sketch entities */
+  if (a.tool === 'sdxf') {
+    const fi = h('input', { type: 'file', accept: '.dxf,.DXF', 'data-sk': 'dxf-file', onchange: async (e) => { const fl = e.target.files && e.target.files[0]; if (!fl) return; skImportDxf(await fl.text(), fl.name); } });
+    pr.append(h('h3', null, L('Import DXF', 'Impor DXF')),
+      h('p', { class: 'hint' }, L('LINE, CIRCLE, ARC and LWPOLYLINE / POLYLINE (with bulge arcs) become sketch lines, circles and three-point arcs at their own coordinates; a SPLINE with fit points becomes a spline through them. Units from $INSUNITS (inch × 25.4). Anything else is counted and named, never approximated.', 'LINE, CIRCLE, ARC, dan LWPOLYLINE / POLYLINE (dengan busur bulge) menjadi garis, lingkaran, dan busur tiga titik di koordinatnya sendiri; SPLINE dengan fit point menjadi spline lewat titik itu. Satuan dari $INSUNITS (inci × 25,4). Selain itu dihitung dan disebut, tidak didekati.')),
+      h('div', { class: 'sktools' }, fi));
   }
   if (a.tool === 'smirror') {
     const lines = ents.filter((e) => e.t === 'line' && e.c);
@@ -24904,7 +24956,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
       return asmSnap(assyFaceTable(R, inf), a.info.filter((x) => x.ok && x.cid !== cid).map((x) => ({ cid: x.cid, name: (a.comps.find((q) => q.cid === x.cid) || {}).name, tab: assyFaceTable(R, x) })), d, Math.max(1.5, diag * 0.04)); },
     dragMode: (on) => { asmDrag = on ? { on: false } : null; asmClick = null; renderCad(); }, hoverAt: async (x, y) => { const hv = await assyHoverAt(x, y); return hv ? { cid: hv.cid, name: hv.name, type: hv.rec && hv.rec.type, r: hv.rec && hv.rec.r } : null; },
     viewer: () => viewer, undo: () => asmUndoPlacement(), undoDepth: () => ((state.assy2 && state.assy2._undo) || []).length, patternArgs: () => ASM_ARGS.pattern, insertBolt: (M, len) => assyInsertBolt(M, len), autoMate: (m, t, type) => asmMateRun({ moving: m, target: t, type }), clashStats: () => state.assy2 && state.assy2.clashStats, pairCacheClear: () => ASM_PAIR_CACHE.clear(), turnAbout: (c, o, d, deg) => assyTurnAbout(c, o, d, deg), clickOpt: asmClickOpt,
-    nutWasher: (k, M) => assyInsertNutWasher(k, M), keyPart: (i) => stdKeyPart(i), sealPart: (i) => stdSealPart(i), clashFeatures: (x, y) => asmClashFeatures(state.assy2, x, y), drawing: () => asmDrawingSVG(state.assy2), STD_KEYS, STD_SEALS }, vis: { VIS, visModal, visShapeMatch }, tools: { feaPressure: (x, v) => feaPressure(x, v), ribWhyOf: (n) => { for (const tab of RIBBON) for (const [, grp] of tab[3]) for (const t of grp) if (t.n === n) return ribWhy(t); return null; }, pipeBom: () => pipeBomShow(), pipeSpool: () => pipeSpool(state.part && state.part.features), mouldTools: () => ((lastKernelBuild && lastKernelBuild.tools) || []).map((x) => ({ name: x.name, vol: lastKernelBuild.R.measureVolume(x.shape) })), exportMould: () => exportMould(), sheet2: (o) => partSheet2SVG(state.part, o), partBusy: () => partBusy, partSeq: () => partSeq, p1Solve: (e, r, d) => p1Solve(e, r, d), p1Conflicts: (e, r, d) => p1Conflicts(e, r, d), p1TryAdd: (a, x) => p1TryAdd(a, x), splineSegs: (pts) => p1SplineSegs({ pts }), formFields: () => FEAT.form.fields, openPartFea: () => ribAct('partFea'), autoFixBox, libPart, LIB_PARTS, requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
+    nutWasher: (k, M) => assyInsertNutWasher(k, M), keyPart: (i) => stdKeyPart(i), sealPart: (i) => stdSealPart(i), clashFeatures: (x, y) => asmClashFeatures(state.assy2, x, y), drawing: () => asmDrawingSVG(state.assy2), STD_KEYS, STD_SEALS }, vis: { VIS, visModal, visShapeMatch }, tools: { dxfToEnts: (t) => { let n = 0; return dxfToEnts(t, () => 'd' + (++n)); }, skImportDxf: (t, n) => skImportDxf(t, n), feaPressure: (x, v) => feaPressure(x, v), ribWhyOf: (n) => { for (const tab of RIBBON) for (const [, grp] of tab[3]) for (const t of grp) if (t.n === n) return ribWhy(t); return null; }, pipeBom: () => pipeBomShow(), pipeSpool: () => pipeSpool(state.part && state.part.features), mouldTools: () => ((lastKernelBuild && lastKernelBuild.tools) || []).map((x) => ({ name: x.name, vol: lastKernelBuild.R.measureVolume(x.shape) })), exportMould: () => exportMould(), sheet2: (o) => partSheet2SVG(state.part, o), partBusy: () => partBusy, partSeq: () => partSeq, p1Solve: (e, r, d) => p1Solve(e, r, d), p1Conflicts: (e, r, d) => p1Conflicts(e, r, d), p1TryAdd: (a, x) => p1TryAdd(a, x), splineSegs: (pts) => p1SplineSegs({ pts }), formFields: () => FEAT.form.fields, openPartFea: () => ribAct('partFea'), autoFixBox, libPart, LIB_PARTS, requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
 /* D4: expose the API only after kernel/sanity.mjs (and its hashed catalog) has loaded, so every spec and door sees
  * the same shared judge from the first call. */
