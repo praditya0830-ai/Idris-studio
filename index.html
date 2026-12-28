@@ -7469,6 +7469,12 @@ function memberFrame(d, up) {
   const ez = v3unit(v3sub(u, ex.map((x) => x * v3dot(u, ex)))), ey = v3cross(ez, ex);
   return { ex, ey, ez };
 }
+/* 100-design test (28 Dec): piping. Outside diameter and wall of steel tube, EN 10255:2004 medium series (M), by DN.
+   Only these rows; any other size is not offered. */
+const PIPE_DN = {
+  DN15: { od: 21.3, t: 2.6 }, DN20: { od: 26.9, t: 2.6 }, DN25: { od: 33.7, t: 3.2 }, DN32: { od: 42.4, t: 3.2 }, DN40: { od: 48.3, t: 3.2 },
+  DN50: { od: 60.3, t: 3.6 }, DN65: { od: 76.1, t: 3.6 }, DN80: { od: 88.9, t: 4.0 }, DN100: { od: 114.3, t: 4.5 } };
+const PIPE_SRC = 'EN 10255:2004 medium series (M)';
 const WELD_PROFILES = {
   'SHS 40x40x3': { kind: 'shs', w: 40, t: 3, src: 'EN 10219-2 SHS 40×40×3', A: 421, mpm: 3.30, tbl: 'EN 10219-2:2019, A 4.21 cm², 3.30 kg/m' },
   'SHS 50x50x3': { kind: 'shs', w: 50, t: 3, src: 'EN 10219-2 SHS 50×50×3', A: 541, mpm: 4.25, tbl: 'EN 10219-2:2019, A 5.41 cm², 4.25 kg/m' },
@@ -7833,6 +7839,13 @@ const FEAT = {
       N('nx', 'Cavities along X', 'Cavity sepanjang X', '', 1, { min: 1, max: 8, step: 1 }), N('ny', 'Cavities along Y', 'Cavity sepanjang Y', '', 1, { min: 1, max: 8, step: 1 }),
       N('gap', 'Steel between cavities', 'Baja antar cavity', 'mm', 15, { min: 1 })],
     label: (p) => `${L('Split at Z =', 'Bagi di Z =')} ${p.parting} mm · ${p.margin} mm ${L('block', 'blok')}${(+p.nx || 1) * (+p.ny || 1) > 1 ? ` · ${p.nx}×${p.ny}` : ''}` },
+  piperoute: { en: 'Pipe Route', id: 'Jalur Pipa', get fields() {
+      const o = sketchOptions();
+      return [S('sketch', 'Route (a 3D sketch or lines)', 'Jalur (sketch 3D atau garis)', o, o[o.length - 1][0]),
+        S('dn', 'Size', 'Ukuran', Object.keys(PIPE_DN).map((k) => [k, [`${k} — OD ${PIPE_DN[k].od} × ${PIPE_DN[k].t} (${PIPE_SRC})`, `${k} — OD ${PIPE_DN[k].od} × ${PIPE_DN[k].t} (${PIPE_SRC})`]]), 'DN25'),
+        N('rf', 'Elbow radius ÷ OD (assumed 1.5, long radius)', 'Radius elbow ÷ OD (asumsi 1,5, long radius)', '', 1.5, { min: 0.6 }),
+        S('ends', 'Ends', 'Ujung', [['plain', ['Plain (cut square)', 'Polos (potong tegak)']], ['cap', ['Welded caps', 'Tutup las']]], 'plain')]; },
+    label: (p) => `${L('Pipe', 'Pipa')} ${p.dn} · R ${p.rf}×OD` },
   moldtool: { en: 'Mould Inserts', id: 'Insert Cetakan', fields: [
       S('kind', 'Insert', 'Insert', [['ejector', ['Ejector pins', 'Pin ejector']], ['runner', ['Sprue, runner and gates', 'Sprue, runner, dan gate']], ['slider', ['Slider (side action)', 'Slider (aksi samping)']]], 'ejector'),
       N('d', 'Pin / runner diameter', 'Diameter pin / runner', 'mm', 4, { min: 0.5 }),
@@ -8446,7 +8459,7 @@ async function buildPart(pArg) {
     return { R, body: shape, open: [], surfs: [], sheet: null, imported: { vol: R.measureVolume(shape), vol0, area: R.measureArea(shape), name: p.step.name || '' },
       profile: () => { throw new Error(L('An imported STEP has no sketch profile.', 'STEP impor tidak punya profil sketch.')); } };
   }
-  let body = null, lastTool = null, lastOp = 'add', sketch = null, mold = null; const sketches = []; const bodies = [];
+  let body = null, lastTool = null, lastOp = 'add', sketch = null, mold = null; const sketches = []; const bodies = []; const pipes = [];
   const bb = () => body ? body.boundingBox.bounds : [[0, 0, 0], [0, 0, 0]];
   let curFt = null;
   const apply = (tool, op) => { if (!body) { if (op === 'cut') throw new Error(L('Nothing to cut yet: start with Shape.', 'Belum ada yang bisa dipotong: mulai dengan Shape.')); body = tool.clone(); }
@@ -8939,11 +8952,65 @@ async function buildPart(pArg) {
         catch (e) { throw new Error(L(`The kernel could not revolve this profile around ${q.axis}. Keep the profile clear of the axis and every size above 0 mm.`, `Kernel tidak bisa memutar profil ini mengelilingi ${q.axis}. Jaga profil supaya tidak menyentuh sumbu dan semua ukuran di atas 0 mm.`)); }
         if (Array.isArray(t)) { if (!t.length) throw new Error(L('The profile produced no solid when revolved.', 'Profil tidak menghasilkan solid saat diputar.')); t = t.length === 1 ? t[0] : t.reduce((a, b) => a.fuse(b)); }
         apply(t, q.op || 'add'); sketch.used = true; sketch = null;
+      } else if (ft.type === 'piperoute') {
+        /* 100-design test (28 Dec): a pipe along a route, built by the kernel: straight pipe between the tangent points
+           and a real elbow (the tube revolved about the corner's centre) at every bend. The spool list, mass and any
+           clash with an earlier route come from these solids. */
+        const pd = PIPE_DN[q.dn]; if (!pd) throw new Error(L('Pick a size from the table.', 'Pilih ukuran dari tabel.'));
+        const f2 = p.features.find((x) => x.id === q.sketch);
+        if (!f2 || f2.type !== 'sketch') throw new Error(L('Pick the route: a 3D sketch (points x,y,z) or a sketch of lines.', 'Pilih jalur: sketch 3D (titik x,y,z) atau sketch garis.'));
+        const s2 = { ...f2.p, ...(dims[f2.id] || {}) }, G = segs3(s2, sketchAt(s2));
+        const P = [G.segs[0] && G.segs[0].a, ...G.segs.map((e) => e.b)].filter(Boolean);
+        if (G.segs.some((e, i) => i && v3len(v3sub(e.a, G.segs[i - 1].b)) > 1e-6)) throw new Error(L('The route must be one connected chain of lines.', 'Jalur harus satu rangkaian garis yang tersambung.'));
+        if (P.length < 2) throw new Error(L('A route needs at least two points.', 'Jalur butuh minimal dua titik.'));
+        const ro = pd.od / 2, ri = ro - pd.t, Rb = Math.max(0.6, +q.rf || 1.5) * pd.od;
+        const tube = (a, b) => { const d = v3sub(b, a), l = v3len(d); return R.makeCylinder(ro, l, a, v3unit(d)).cut(R.makeCylinder(ri, l + 2, v3sub(a, v3unit(d)), v3unit(d))); };
+        const pieces = [], straights = [], elbows = [];
+        let start = P[0];
+        for (let i = 1; i < P.length; i++) {
+          const a = P[i - 1], b = P[i], c = P[i + 1];
+          if (!c) { straights.push(v3len(v3sub(b, start))); pieces.push(tube(start, b)); break; }
+          const d1 = v3unit(v3sub(b, a)), d2 = v3unit(v3sub(c, b)), cosT = Math.max(-1, Math.min(1, v3dot(d1, d2))), th = Math.acos(cosT);
+          if (th < 1e-6) continue;   /* straight through */
+          if (th > Math.PI - 1e-3) throw new Error(L(`The route doubles back at point ${i + 1}.`, `Jalur berbalik di titik ${i + 1}.`));
+          const tl = Rb * Math.tan(th / 2);
+          if (tl > v3len(v3sub(b, start)) + 1e-6 || tl > v3len(v3sub(c, b)) / (P[i + 2] ? 2 : 1) + 1e-6) throw new Error(L(`The ${f(th * 180 / Math.PI, 1)}° elbow at point ${i + 1} needs ${f(tl, 1)} mm of straight pipe each side (R ${f(Rb, 1)} mm): a leg is shorter. Lengthen it or lower the radius factor.`, `Elbow ${f(th * 180 / Math.PI, 1)}° di titik ${i + 1} butuh ${f(tl, 1)} mm pipa lurus di tiap sisi (R ${f(Rb, 1)} mm): ada kaki yang lebih pendek. Perpanjang atau turunkan faktor radius.`));
+          const T1 = v3sub(b, d1.map((x) => x * tl)), T2 = [b[0] + d2[0] * tl, b[1] + d2[1] * tl, b[2] + d2[2] * tl];
+          if (v3len(v3sub(T1, start)) > 1e-6) { straights.push(v3len(v3sub(T1, start))); pieces.push(tube(start, T1)); }
+          const nrm = v3unit(v3cross(d1, d2)), toC = v3unit(v3cross(nrm, d1)), C = [T1[0] + toC[0] * Rb, T1[1] + toC[1] * Rb, T1[2] + toC[2] * Rb];
+          const xd = Math.abs(d1[0]) < 0.9 ? v3unit(v3cross(d1, [1, 0, 0])) : v3unit(v3cross(d1, [0, 1, 0]));
+          const ring = (r0) => R.drawCircle(r0).sketchOnPlane(new R.Plane(T1, xd, d1));
+          let el = null;
+          for (const sgn of [1, -1]) { try { const o0 = ring(ro).revolve(nrm.map((x) => x * sgn), { origin: C, angle: th * 180 / Math.PI }), i0 = ring(ri).revolve(nrm.map((x) => x * sgn), { origin: C, angle: th * 180 / Math.PI });
+            const e0 = o0.cut(i0), bb2 = e0.boundingBox.bounds; if ([0, 1, 2].every((k) => T2[k] > bb2[0][k] - ro - 1e-3 && T2[k] < bb2[1][k] + ro + 1e-3) && R.measureVolume(e0.clone().intersect(R.makeSphere(ro * 0.5).translate(T2.map((x, k) => x - d2[k] * 0.01 + (k === 0 ? 0 : 0))))) >= 0) {
+              const end = R.measureVolume(e0.clone().intersect(R.makeBox(T2.map((x) => x - ro * 1.01), T2.map((x) => x + ro * 1.01)))); if (end > 0) { el = e0; break; } } } catch (e) { /* try the other way */ } }
+          if (!el) throw new Error(L(`The kernel could not build the elbow at point ${i + 1}.`, `Kernel tidak bisa membangun elbow di titik ${i + 1}.`));
+          pieces.push(el); elbows.push({ at: i + 1, deg: th * 180 / Math.PI, R: Rb, arc: Rb * th }); start = T2;
+        }
+        let pipe = pieces.slice(1).reduce((acc, x) => acc.fuse(x), pieces[0]);
+        if (q.ends === 'cap') for (const [pt, nb] of [[P[0], P[1]], [P[P.length - 1], P[P.length - 2]]]) { const d = v3unit(v3sub(pt, nb)); pipe = pipe.fuse(R.makeCylinder(ro, pd.t, pt, d)); }
+        const vol = R.measureVolume(pipe), lenC = straights.reduce((a0, x) => a0 + x, 0) + elbows.reduce((a0, x) => a0 + x.arc, 0), A = Math.PI * (ro * ro - ri * ri);
+        /* clash with every earlier route, except where they meet on purpose (a shared route point: a tee) */
+        const clashes = [];
+        for (const pr of pipes) { const bA = pipe.boundingBox.bounds, bB = pr.shape.boundingBox.bounds;
+          if ([0, 1, 2].some((k) => bA[1][k] < bB[0][k] || bB[1][k] < bA[0][k])) continue;
+          let com = pipe.clone().intersect(pr.shape.clone());
+          const shared = pr.pts.filter((x) => P.some((y) => v3len(v3sub(x, y)) < 1e-6));
+          for (const sp of shared) com = com.cut(R.makeSphere(Math.max(ro, pr.ro) * 2).translate(sp));
+          const v = R.measureVolume(com); if (v > 0.01) clashes.push({ with: pr.name, v }); }
+        pipes.push({ name: `${q.dn} route ${pipes.length + 1}`, shape: pipe.clone(), pts: P, ro });
+        apply(pipe, 'add');
+        ft.pipe = { dn: q.dn, od: pd.od, t: pd.t, R: Rb, straights, elbows, length: lenC, vol, mass: vol * 7.85e-6, clashes, src: PIPE_SRC };
+        if (clashes.length) ft.warn = true;
+        ft.note = (clashes.length ? L(`Clashes with ${clashes.map((c) => `${c.with} (${f(c.v, 1)} mm³)`).join(', ')}. `, `Bertabrakan dengan ${clashes.map((c) => `${c.with} (${f(c.v, 1)} mm³)`).join(', ')}. `) : '')
+          + L(`${q.dn} OD ${pd.od} × ${pd.t} (${PIPE_SRC}): ${straights.length} straight pipe(s) ${straights.map((x) => f(x, 1)).join(' + ')} mm and ${elbows.length} elbow(s) ${elbows.map((e) => f(e.deg, 1) + '°').join(', ')} at R ${f(Rb, 1)} mm (assumed ${f(+q.rf || 1.5, 2)} × OD); centreline ${f(lenC, 1)} mm, steel ${f(vol / 1000, 2)} cm³ = ${f(vol * 7.85e-6, 3)} kg at 7.85 kg/dm³ (kernel volume).`,
+            `${q.dn} OD ${pd.od} × ${pd.t} (${PIPE_SRC}): ${straights.length} pipa lurus ${straights.map((x) => f(x, 1)).join(' + ')} mm dan ${elbows.length} elbow ${elbows.map((e) => f(e.deg, 1) + '°').join(', ')} pada R ${f(Rb, 1)} mm (asumsi ${f(+q.rf || 1.5, 2)} × OD); garis tengah ${f(lenC, 1)} mm, baja ${f(vol / 1000, 2)} cm³ = ${f(vol * 7.85e-6, 3)} kg pada 7,85 kg/dm³ (volume kernel).`);
+        void A;
       } else if (ft.type === 'moldtool') {
         /* 100-design test (28 Dec): the inserts a real mould needs, cut from the halves in the kernel. Every insert is a
            separate solid; what it takes out of the core or cavity is put in it, so the steel is conserved and checked. */
         if (!mold) throw new Error(L('Mould inserts need a Core / Cavity step before them.', 'Insert cetakan butuh langkah Core / Cavity sebelumnya.'));
-        const P0 = mold.part.boundingBox.bounds[0], P1 = mold.part.boundingBox.bounds[1], d = pos(q.d), B = mold.blk, z = mold.z;
+        const P0 = mold.part.boundingBox.bounds[0], P1 = mold.part.boundingBox.bounds[1], d = q.kind === 'slider' ? 0 : pos(q.d), B = mold.blk, z = mold.z;
         const before = R.measureVolume(mold.core) + R.measureVolume(mold.cavity);
         if (q.kind === 'ejector') {
           const n = Math.max(1, Math.min(6, Math.round(+q.n || 2))), pins = [];
@@ -8956,8 +9023,8 @@ async function buildPart(pArg) {
           pins.forEach((pn, i) => mold.inserts.push({ name: `Ejector pin ${i + 1}`, shape: pn }));
           const vp = pins.reduce((a0, pn) => a0 + R.measureVolume(pn), 0), after = R.measureVolume(mold.core) + R.measureVolume(mold.cavity);
           ft.mold = { kind: 'ejector', pins: pins.length, vol: vp, before, after };
-          ft.note = L(`${pins.length} ejector pins Ø${f(d, 2)} through the core (2 × ${n} per cavity), each ending on the part's core-side face: ${f(vp, 1)} mm³ of pins; core + cavity + pins = ${f(after + vp, 1)} mm³ = the halves before (${f(before, 1)} mm³).`,
-            `${pins.length} pin ejector Ø${f(d, 2)} menembus core (2 × ${n} per cavity), masing-masing berakhir di muka part sisi core: ${f(vp, 1)} mm³ pin; core + cavity + pin = ${f(after + vp, 1)} mm³ = belahan sebelumnya (${f(before, 1)} mm³).`);
+          ft.note = L(`${pins.length} ejector pins Ø${f(d, 2)} through the core (2 × ${n} per cavity), each ending on the part's core-side face: ${f(vp, 1)} mm³ of pins; core + cavity + pins = ${f(after + vp, 1)} mm³ vs the halves before ${f(before, 1)} mm³ (Δ ${f(after + vp - before, 1)} mm³, kernel).`,
+            `${pins.length} pin ejector Ø${f(d, 2)} menembus core (2 × ${n} per cavity), masing-masing berakhir di muka part sisi core: ${f(vp, 1)} mm³ pin; core + cavity + pin = ${f(after + vp, 1)} mm³ vs belahan sebelumnya ${f(before, 1)} mm³ (Δ ${f(after + vp - before, 1)} mm³, kernel).`);
         } else if (q.kind === 'runner') {
           const ds = pos(q.ds), dg = pos(q.dg), cx = (B[0][0] + B[1][0]) / 2, cy = (B[0][1] + B[1][1]) / 2;
           const sprue = R.makeCylinder(ds / 2, B[1][2] - z, [cx, cy, z], [0, 0, 1]);
@@ -8981,7 +9048,10 @@ async function buildPart(pArg) {
         } else {
           const sd = q.side || '+X', ax = sd[1] === 'X' ? 0 : 1, sg = sd[0] === '+' ? 1 : -1, sl = [];
           for (const o of mold.offs) { const lo0 = [o[0] + P0[0], o[1] + P0[1], P0[2]], hi0 = [o[0] + P1[0], o[1] + P1[1], P1[2]], a0 = [...lo0], b0 = [...hi0];
-            if (sg > 0) { a0[ax] = hi0[ax] - (hi0[ax] - lo0[ax]) / 4; b0[ax] = B[1][ax]; } else { a0[ax] = B[0][ax]; b0[ax] = lo0[ax] + (hi0[ax] - lo0[ax]) / 4; }
+            /* out to the block edge, or to half way to the next cavity on that side */
+            const nb = mold.offs.filter((o2) => o2 !== o && o2[1 - ax] === o[1 - ax] && sg * (o2[ax] - o[ax]) > 0).map((o2) => o2[ax] - o[ax]);
+            const half = nb.length ? Math.min(...nb.map(Math.abs)) - (P1[ax] - P0[ax]) : 0;
+            if (sg > 0) { a0[ax] = hi0[ax] - (hi0[ax] - lo0[ax]) / 4; b0[ax] = nb.length ? hi0[ax] + half / 2 : B[1][ax]; } else { a0[ax] = nb.length ? lo0[ax] - half / 2 : B[0][ax]; b0[ax] = lo0[ax] + (hi0[ax] - lo0[ax]) / 4; }
             const region = R.makeBox(a0, b0), piece = mold.core.clone().intersect(region).fuse(mold.cavity.clone().intersect(region));
             if (!(R.measureVolume(piece) > 0)) continue;
             mold.core = mold.core.cut(region); mold.cavity = mold.cavity.cut(region); sl.push(piece); }
@@ -8989,8 +9059,8 @@ async function buildPart(pArg) {
           sl.forEach((pc, i) => mold.inserts.push({ name: `Slider ${sd} ${i + 1}`, shape: pc }));
           const vs = sl.reduce((a1, pc) => a1 + R.measureVolume(pc), 0), after = R.measureVolume(mold.core) + R.measureVolume(mold.cavity);
           ft.mold = { kind: 'slider', sliders: sl.length, vol: vs, before, after };
-          ft.note = L(`${sl.length} slider(s) pulling ${sd}: the steel on that side of each cavity (the outer quarter of the part and out to the block edge) is a separate insert, ${f(vs, 1)} mm³; core + cavity + sliders = ${f(after + vs, 1)} mm³ = the halves before (${f(before, 1)} mm³). Use it where the part has an undercut on that side.`,
-            `${sl.length} slider menarik ke ${sd}: baja di sisi itu pada setiap cavity (seperempat luar part sampai tepi blok) menjadi insert terpisah, ${f(vs, 1)} mm³; core + cavity + slider = ${f(after + vs, 1)} mm³ = belahan sebelumnya (${f(before, 1)} mm³). Pakai bila part punya undercut di sisi itu.`);
+          ft.note = L(`${sl.length} slider(s) pulling ${sd}: the steel on that side of each cavity (the outer quarter of the part and out to the block edge) is a separate insert, ${f(vs, 1)} mm³; core + cavity + sliders = ${f(after + vs, 1)} mm³ vs the halves before ${f(before, 1)} mm³ (Δ ${f(after + vs - before, 1)} mm³, kernel). Use it where the part has an undercut on that side.`,
+            `${sl.length} slider menarik ke ${sd}: baja di sisi itu pada setiap cavity (seperempat luar part sampai tepi blok) menjadi insert terpisah, ${f(vs, 1)} mm³; core + cavity + slider = ${f(after + vs, 1)} mm³ vs belahan sebelumnya ${f(before, 1)} mm³ (Δ ${f(after + vs - before, 1)} mm³, kernel). Pakai bila part punya undercut di sisi itu.`);
         }
       } else if (ft.type === 'mold') {
         /* P4: the two mould halves, cut in the kernel. The block is the part's own box plus the margin; the core is the
@@ -12462,6 +12532,22 @@ function renamePart() {
   pr.append(h('h2', null, L('Rename part', 'Ganti nama part')), h('div', { class: 'pform' }, h('label', null, h('span', null, L('Name', 'Nama')), inp), h('div', { class: 'pact' }, h('button', { class: 'chip primary', onclick: ok }, L('Save', 'Simpan')))));
   inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok(); }); inp.focus(); inp.select();
 }
+/* 100-design test (28 Dec): the spool list of every pipe route the kernel built */
+function pipeSpool(features) {
+  const rows = [];
+  (features || []).filter((x) => x.type === 'piperoute' && !x.off && x.pipe && !x.err).forEach((x, k) => {
+    x.pipe.straights.forEach((l, i) => rows.push({ route: k + 1, item: 'pipe', dn: x.pipe.dn, desc: `${x.pipe.dn} OD ${x.pipe.od}×${x.pipe.t}`, len: l, n: i + 1 }));
+    x.pipe.elbows.forEach((e) => rows.push({ route: k + 1, item: 'elbow', dn: x.pipe.dn, desc: `${x.pipe.dn} elbow ${f(e.deg, 1)}° R${f(e.R, 1)}`, len: e.arc })); });
+  return rows;
+}
+function pipeBomShow() {
+  const p = state.part, rows = pipeSpool(p && p.features);
+  if (!rows.length) return say(para(L('No pipe route yet: draw a 3D Sketch, then Piping → Pipe Route.', 'Belum ada jalur pipa: gambar 3D Sketch, lalu Piping → Pipe Route.'), 'm'));
+  const tot = (p.features || []).filter((x) => x.type === 'piperoute' && x.pipe && !x.err);
+  say(para(L(`Spool BOM (${PIPE_SRC}):\n`, `BOM spool (${PIPE_SRC}):\n`) + rows.map((r) => `R${r.route} · ${r.item === 'pipe' ? L('pipe', 'pipa') : 'elbow'} · ${r.desc} · ${f(r.len, 1)} mm`).join('\n')
+    + '\n' + L(`Total: ${rows.filter((r) => r.item === 'pipe').length} straight pieces, ${rows.filter((r) => r.item === 'elbow').length} elbows, ${f(tot.reduce((a0, x) => a0 + x.pipe.mass, 0), 3)} kg steel (kernel volume × 7.85).`, `Total: ${rows.filter((r) => r.item === 'pipe').length} potongan lurus, ${rows.filter((r) => r.item === 'elbow').length} elbow, ${f(tot.reduce((a0, x) => a0 + x.pipe.mass, 0), 3)} kg baja (volume kernel × 7,85).`), 'm'));
+  return rows;
+}
 /* 100-design test (28 Dec): the mould halves and inserts leave IDRIS as real solids, one per body, named */
 async function exportMould() {
   const t = (lastKernelBuild && lastKernelBuild.tools) || [];
@@ -12765,6 +12851,10 @@ const RIBBON = [
       T('Mould Inserts', 'comb', 'on', 'Ejector pins through the core, sprue + runner + gates on the parting plane, or a slider for a side undercut: each is a separate solid cut from the halves in the kernel, with the steel conserved and the shot volume measured.', 'Pin ejector menembus core, sprue + runner + gate di bidang pisah, atau slider untuk undercut samping: masing-masing solid terpisah yang dipotong dari belahan di kernel, baja tetap kekal dan volume shot terukur.', 'ejector runner gate sprue slider', P('moldtool')),
       T('Export Mould (STEP)', 'export', 'on', 'The core, the cavity and every insert as separate named solids in one STEP file.', 'Core, cavity, dan setiap insert sebagai solid terpisah bernama dalam satu file STEP.', 'export core cavity step', 'moldExport'),
       T('Shrinkage Scale', 'scale', 'on', 'Scale the part by the mould shrinkage: the kernel scales the body by (1 + s) about a point you choose, and the step reports the volume and the size before and after. The factor comes from the material table (marked typical, with its range) or from what you type.', 'Skala part dengan susut cetak: kernel menskalakan body sebesar (1 + s) terhadap titik yang kamu pilih, dan langkahnya melaporkan volume serta ukuran sebelum dan sesudah. Faktornya dari tabel material (ditandai tipikal, dengan rentangnya) atau dari angka yang kamu ketik.', '', P('shrink'))]]]],
+  ['pipe', 'Piping', 'Perpipaan', [
+    ['Route', [T('3D Sketch', 'sketch', 'on', 'A path through points x, y, z typed in world coordinates: the route of a pipe, a frame or a sweep.', 'Lintasan lewat titik x, y, z dalam koordinat dunia: jalur pipa, rangka, atau sweep.', '3d sketch path route', P('sketch', { prof: '3d' })),
+      T('Pipe Route', 'member', 'on', 'A steel pipe along a route: EN 10255 sizes by DN, a real elbow at every bend (radius you set, 1.5 × OD assumed), straight pipes between; clashes with earlier routes are measured by the kernel.', 'Pipa baja sepanjang jalur: ukuran EN 10255 per DN, elbow nyata di setiap tekukan (radius yang kamu atur, asumsi 1,5 × OD), pipa lurus di antaranya; tabrakan dengan jalur sebelumnya diukur kernel.', 'pipe route elbow DN', P('piperoute')),
+      T('Spool BOM', 'list', 'on', 'The pipe pieces, elbows, lengths and mass of every route, for the shop.', 'Potongan pipa, elbow, panjang, dan massa setiap jalur, untuk bengkel.', 'spool bom pipe list', 'pipeBom')]]]],
   ['asm', 'Assembly', 'Assembly', [
     ['Components', [T('Insert Component', 'part', 'on', 'Bring saved parts, Library parts or ISO bolts into one assembly.', 'Masukkan part tersimpan, part Library, atau baut ISO ke satu assembly.', 'Place, Insert', 'asmInsert'),
       T('New Component', 'part', 'on', 'The part you built becomes component 1 and the next part is a separate body (component 2), never fused into the first.', 'Part yang sudah dibangun menjadi komponen 1 dan part berikutnya body terpisah (komponen 2), tidak pernah menyatu dengan yang pertama.', 'New Part', 'asmNewComp'),
@@ -14835,6 +14925,7 @@ function asmToolPanel() {
     if (act === 'asmUndo') { asmUndoPlacement(); return; }
     if (act === 'asmDrawing') { asmDrawingOpen(); return; }
     if (act === 'moldExport') { exportMould(); return; }
+    if (act === 'pipeBom') { pipeBomShow(); return; }
     if (act === 'asmDrag') {
       if (!state.assy2) { say(para(L('Start an assembly first: Insert Component.', 'Mulai assembly dulu: Insert Component.'), 'm')); return; }
       asmDrag = asmDrag ? null : { on: false }; asmClick = null; asmTool = null; if (viewer) viewer.setHoverFace(null); renderCad();
@@ -24736,7 +24827,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
       return asmSnap(assyFaceTable(R, inf), a.info.filter((x) => x.ok && x.cid !== cid).map((x) => ({ cid: x.cid, name: (a.comps.find((q) => q.cid === x.cid) || {}).name, tab: assyFaceTable(R, x) })), d, Math.max(1.5, diag * 0.04)); },
     dragMode: (on) => { asmDrag = on ? { on: false } : null; asmClick = null; renderCad(); }, hoverAt: async (x, y) => { const hv = await assyHoverAt(x, y); return hv ? { cid: hv.cid, name: hv.name, type: hv.rec && hv.rec.type, r: hv.rec && hv.rec.r } : null; },
     viewer: () => viewer, undo: () => asmUndoPlacement(), undoDepth: () => ((state.assy2 && state.assy2._undo) || []).length, patternArgs: () => ASM_ARGS.pattern, insertBolt: (M, len) => assyInsertBolt(M, len), autoMate: (m, t, type) => asmMateRun({ moving: m, target: t, type }), clashStats: () => state.assy2 && state.assy2.clashStats, pairCacheClear: () => ASM_PAIR_CACHE.clear(), turnAbout: (c, o, d, deg) => assyTurnAbout(c, o, d, deg), clickOpt: asmClickOpt,
-    nutWasher: (k, M) => assyInsertNutWasher(k, M), keyPart: (i) => stdKeyPart(i), sealPart: (i) => stdSealPart(i), clashFeatures: (x, y) => asmClashFeatures(state.assy2, x, y), drawing: () => asmDrawingSVG(state.assy2), STD_KEYS, STD_SEALS }, vis: { VIS, visModal, visShapeMatch }, tools: { mouldTools: () => ((lastKernelBuild && lastKernelBuild.tools) || []).map((x) => ({ name: x.name, vol: lastKernelBuild.R.measureVolume(x.shape) })), exportMould: () => exportMould(), sheet2: (o) => partSheet2SVG(state.part, o), partBusy: () => partBusy, partSeq: () => partSeq, p1Solve: (e, r, d) => p1Solve(e, r, d), p1Conflicts: (e, r, d) => p1Conflicts(e, r, d), p1TryAdd: (a, x) => p1TryAdd(a, x), splineSegs: (pts) => p1SplineSegs({ pts }), formFields: () => FEAT.form.fields, openPartFea: () => ribAct('partFea'), autoFixBox, libPart, LIB_PARTS, requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
+    nutWasher: (k, M) => assyInsertNutWasher(k, M), keyPart: (i) => stdKeyPart(i), sealPart: (i) => stdSealPart(i), clashFeatures: (x, y) => asmClashFeatures(state.assy2, x, y), drawing: () => asmDrawingSVG(state.assy2), STD_KEYS, STD_SEALS }, vis: { VIS, visModal, visShapeMatch }, tools: { pipeBom: () => pipeBomShow(), pipeSpool: () => pipeSpool(state.part && state.part.features), mouldTools: () => ((lastKernelBuild && lastKernelBuild.tools) || []).map((x) => ({ name: x.name, vol: lastKernelBuild.R.measureVolume(x.shape) })), exportMould: () => exportMould(), sheet2: (o) => partSheet2SVG(state.part, o), partBusy: () => partBusy, partSeq: () => partSeq, p1Solve: (e, r, d) => p1Solve(e, r, d), p1Conflicts: (e, r, d) => p1Conflicts(e, r, d), p1TryAdd: (a, x) => p1TryAdd(a, x), splineSegs: (pts) => p1SplineSegs({ pts }), formFields: () => FEAT.form.fields, openPartFea: () => ribAct('partFea'), autoFixBox, libPart, LIB_PARTS, requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
 /* D4: expose the API only after kernel/sanity.mjs (and its hashed catalog) has loaded, so every spec and door sees
  * the same shared judge from the first call. */
