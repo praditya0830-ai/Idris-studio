@@ -12959,7 +12959,10 @@ function ribRunnable(t) { return t.st === 'on' || (t.st === 'gb' && !!gbRunner(t
 /* S11-A: no Active / Gearbox / Mark 1 / Not yet chips any more. A tool that cannot run now is grey and says why
  * in its tooltip and popover; it is never hidden, so an engineer can still read what is missing. */
 function ribGrey(t) { return !ribRunnable(t); }
+/* 100-design test (28 Dec): simulations without a passed benchmark say so, by name, and give no number */
+const SIM_NOT_BENCHMARKED = { 'Thermal (3D)': ['3D thermal', 'Termal 3D'], 'CFD': ['CFD', 'CFD'], 'CFD (3D)': ['3D CFD', 'CFD 3D'], 'Drop Test': ['Drop test', 'Drop test'], 'Topology Optimisation': ['Topology optimisation', 'Optimasi topologi'] };
 function ribWhy(t) {
+  if (t && t.st === 'no' && SIM_NOT_BENCHMARKED[t.n]) { const nm = SIM_NOT_BENCHMARKED[t.n]; return L(`${nm[0]}: not benchmarked yet, so IDRIS gives no number for it. Use Thermal (lumped 1D) or Pipe Flow, which say what they are.`, `${nm[1]}: belum lolos benchmark, jadi IDRIS tidak memberi angka. Pakai Thermal (lumped 1D) atau Pipe Flow, yang menyebut apa adanya.`); }
   /* the capability gate is optional: when GET /capabilities is wired in, its sentence wins; otherwise the tool keeps
      its own reason. Both helpers are absent on a build without the gate, so neither is assumed. */
   const m = (typeof capReason === 'function' ? capReason(t) : '') || (typeof ribCapNote === 'function' ? ribCapNote(t) : '');
@@ -16180,6 +16183,28 @@ function feaContour(out) {
   if (lm.percentile) lg.append(h('div', { class: 'lg-s' }, L('Scale top = 99.5th percentile', 'Puncak skala = persentil 99,5')));
 }
 function feaHideContour() { viewer.showField(false); const lg = $('#legend'); if (lg) lg.hidden = true; }
+/* 100-design test (28 Dec): pressure on a flat face = the resultant p·A along −n (exact for uniform pressure on a plane) */
+function feaPressure(x, v) {
+  const pv = String(v).trim() === '' ? null : +v;
+  if (pv == null) { delete x.pr; delete x.prNote; return; }
+  if (!(pv > 0)) { x.prNote = L('Type a pressure above 0 MPa.', 'Ketik tekanan di atas 0 MPa.'); return; }
+  if (!x.desc || !x.desc.planar) { delete x.pr; x.prNote = L('Pressure is applied on flat faces only: on a curved face it needs a traction per element, which this run does not carry. Type its force instead.', 'Tekanan hanya pada muka datar: pada muka lengkung butuh traksi per elemen, yang tidak dibawa run ini. Ketik gayanya.'); return; }
+  const F = pv * x.desc.area; x.pr = pv;
+  x.fx = +(-F * x.desc.n[0]).toFixed(4); x.fy = +(-F * x.desc.n[1]).toFixed(4); x.fz = +(-F * x.desc.n[2]).toFixed(4);
+  x.prNote = L(`${f(pv, 3)} MPa × ${f(x.desc.area, 1)} mm² = ${f(F, 1)} N, pushing into the face (−n).`, `${f(pv, 3)} MPa × ${f(x.desc.area, 1)} mm² = ${f(F, 1)} N, menekan ke muka (−n).`);
+}
+/** every face like the last picked one: same kind (flat / curved), area within 1 %, and for flat faces the same normal */
+function feaAddLike(p, s) {
+  if (!feaMesh || !feaPick) return 0; const list = feaPick === 'support' ? s.supports : s.loads, last = list[list.length - 1]; if (!last) return 0;
+  const map = feaMesh.map || feaTriFace(feaMesh), ids = [...new Set(Array.from(map))].filter((x) => x >= 0 && !list.some((y) => y.face === x)); let n = 0;
+  for (const id of ids) { const d = feaFaceDesc(feaMesh, map, id);
+    if (d.planar !== last.desc.planar || Math.abs(d.area - last.desc.area) > 0.01 * last.desc.area) continue;
+    if (d.planar && d.n[0] * last.desc.n[0] + d.n[1] * last.desc.n[1] + d.n[2] * last.desc.n[2] < 0.999) continue;
+    const it = feaPick === 'support' ? { face: id, desc: d } : { face: id, desc: d, fx: last.fx, fy: last.fy, fz: last.fz };
+    if (feaPick !== 'support' && last.pr != null) feaPressure(it, last.pr);
+    list.push(it); n++; }
+  s.key = feaKey(p); feaRun = null; savePart(); feaShowSetup(); return n;
+}
 async function feaGo() {
   const lostMsg = feaLostGuard(); if (lostMsg) { renderCad(); return say(para(lostMsg, 'm')); } const p = state.part, s = feaSetup(p); if (!feaMesh) feaShowSetup();
   const rqG = typeof feaReq === 'function' ? feaReq(p) : { supports: [], loads: [] };
@@ -16240,7 +16265,13 @@ function feaPanel() {
     h('h3', { class: 'gen-h' }, L('Supports', 'Tumpuan')), h('div', { class: 'gen-var' }, pickBtn('support', feaPick === 'support' ? L('Picking supports — click faces', 'Memilih tumpuan — klik muka') : L('Pick support faces', 'Pilih muka tumpuan'))),
     h('ul', { class: 'gen-checks' }, s.supports.map((x, i) => h('li', null, h('span', { class: 'cdot', style: 'background:#3f80f2', 'aria-hidden': 'true' }), h('div', null, h('b', null, `S${i + 1} · ${L('fixed', 'tetap')}`), h('span', null, feaFaceName(x.desc)))))),
     h('h3', { class: 'gen-h' }, L('Loads', 'Beban')), h('div', { class: 'gen-var' }, pickBtn('load', feaPick === 'load' ? L('Picking loads — click faces', 'Memilih beban — klik muka') : L('Pick load faces', 'Pilih muka beban'))),
+    /* 100-design test (28 Dec): a group of like faces in one click (a bolt circle, a row of bosses) */
+    h('div', { class: 'gen-var' }, h('button', { class: 'chip', 'data-do': 'feaLike', disabled: !(feaPick && (feaPick === 'support' ? s.supports : s.loads).length), onclick: () => { const n0 = feaAddLike(p, s); say(para(n0 ? L(`Added ${n0} face(s) like the last picked one (same kind, same area within 1 %${(feaPick === 'support' ? s.supports : s.loads).slice(-1)[0].desc.planar ? ', same normal' : ''}).`, `Ditambah ${n0} muka yang sama dengan pilihan terakhir (jenis sama, luas sama dalam 1 %${(feaPick === 'support' ? s.supports : s.loads).slice(-1)[0].desc.planar ? ', normal sama' : ''}).`) : L('No other face like it.', 'Tidak ada muka lain yang sama.'), 'm')); renderCad(); } }, L('Add all faces like the last one', 'Tambah semua muka yang sama dengan terakhir'))),
     ...s.loads.map((x, i) => h('div', { class: 'pform' }, h('b', { style: 'font-size:12.5px' }, `F${i + 1} · ${feaFaceName(x.desc)}`),
+      /* pressure (MPa) on a flat face becomes the exact resultant p·A along −n; a curved face is refused (it needs a
+         traction per element, which this request does not carry) */
+      h('label', null, h('span', null, L('Pressure (MPa) → force', 'Tekanan (MPa) → gaya')), h('span', { class: 'pnum' }, h('input', { type: 'number', step: 'any', min: 0, 'data-k': 'pr', value: x.pr != null ? x.pr : '', placeholder: '—', onchange: (e) => { feaPressure(x, e.target.value); savePart(); renderCad(); } }), h('small', null, 'MPa'))),
+      x.prNote ? h('small', { class: 'hint' }, x.prNote) : null,
       ...['fx', 'fy', 'fz'].map((k) => h('label', null, h('span', null, k.toUpperCase().replace('F', 'Force ')), h('span', { class: 'pnum' }, h('input', { type: 'number', step: 'any', value: x[k], placeholder: '0', oninput: (e) => { x[k] = e.target.value; savePart(); } }), h('em', null, 'N')))))),
     h('h3', { class: 'gen-h' }, L('Run', 'Jalankan')), h('div', { class: 'pform' },
       h('label', null, h('span', null, L('Design factor (target SF)', 'Design factor (target SF)')), h('span', { class: 'pnum' }, h('input', { type: 'number', step: 'any', min: 1, value: s.sf, oninput: (e) => { s.sf = e.target.value; savePart(); } }))),
@@ -16251,10 +16282,12 @@ function feaPanel() {
       s.glance ? glanceBox(glanceRun && glanceRun.key === glanceKey(p, s) ? glanceRun : (glanceRun && glanceRun.status === 'done' ? { ...glanceRun, stale: true } : null)) : null,
       h('div', { class: 'pact' }, h('button', { class: 'chip primary', disabled: feaRun && feaRun.status === 'running', onclick: feaGo }, L('Run static FEA', 'Jalankan FEA statik')),
         p.gen && p.gen.params.some((q) => q.min != null && q.max != null) ? h('button', { class: 'chip', disabled: !!(feaExplore && feaExplore.status === 'running'), onclick: feaExploreGo }, L('Explore variants', 'Jelajahi varian')) : null,
-        h('button', { class: 'chip', onclick: () => { feaOpen = false; feaPick = null; feaShow = false; feaHideContour(); rebuildPart(false); } }, L('Close', 'Tutup')))));
+        h('button', { class: 'chip', 'data-do': 'feaModal', onclick: () => ribAct('modalAny') }, L('Natural frequencies (modal)', 'Frekuensi alami (modal)')),
+        h('button', { class: 'chip', onclick: () => { feaOpen = false; feaPick = null; feaShow = false; feaHideContour(); rebuildPart(false); } }, L('Close', 'Tutup')))),
+    h('p', { class: 'hint', 'data-sim-honest': '1' }, L('Static stress and natural frequencies come from the solver. 3D thermal, CFD and drop test are not benchmarked yet, so IDRIS gives no number for them.', 'Tegangan statik dan frekuensi alami dari solver. Termal 3D, CFD, dan drop test belum lolos benchmark, jadi IDRIS tidak memberi angka untuknya.')));
   if (feaRun) { const r = feaRun;
     if (r.status === 'running') pr.append(para(L('Solving: ', 'Menghitung: ') + (r.stage || ''), 'm'));
-    else if (r.status === 'notready') pr.append(h('div', { class: 'warnbox' }, L('The solver does not have part FEA yet (POST /part-check). The setup is saved with the part and will run as soon as the solver ships it.', 'Solver belum punya FEA part (POST /part-check). Setup tersimpan bersama part dan akan jalan begitu solver merilisnya.')));
+    else if (r.status === 'notready') pr.append(h('div', { class: 'warnbox' }, L('The solver did not answer part FEA (POST /part-check) just now (asleep, deploying or out of reach). The setup is saved with the part: press Run again in a minute.', 'Solver belum punya FEA part (POST /part-check). Setup tersimpan bersama part dan akan jalan begitu solver merilisnya.')));
     else if (r.status === 'error') pr.append(h('div', { class: 'warnbox bad' }, L('FEA failed: ', 'FEA gagal: ') + r.err));
     else { const o = r.out, R = o.res, ss = feaScreenState({ sf: o.sf, df: +s.sf || 2, screening: o.screening }), ok = ss.key === 'pass', cv = R.mesh_convergence || R.convergence, vol = R.volume || {}, mat = R.material || {}, prov = feaProvenance(R, mat);
       const chk = Array.isArray(R.checks) ? R.checks : R.checks && typeof R.checks === 'object' ? Object.entries(R.checks).map(([k, v]) => (typeof v === 'object' ? { name: k, ...v } : { name: k, ok: !!v })) : [];
@@ -24827,7 +24860,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
       return asmSnap(assyFaceTable(R, inf), a.info.filter((x) => x.ok && x.cid !== cid).map((x) => ({ cid: x.cid, name: (a.comps.find((q) => q.cid === x.cid) || {}).name, tab: assyFaceTable(R, x) })), d, Math.max(1.5, diag * 0.04)); },
     dragMode: (on) => { asmDrag = on ? { on: false } : null; asmClick = null; renderCad(); }, hoverAt: async (x, y) => { const hv = await assyHoverAt(x, y); return hv ? { cid: hv.cid, name: hv.name, type: hv.rec && hv.rec.type, r: hv.rec && hv.rec.r } : null; },
     viewer: () => viewer, undo: () => asmUndoPlacement(), undoDepth: () => ((state.assy2 && state.assy2._undo) || []).length, patternArgs: () => ASM_ARGS.pattern, insertBolt: (M, len) => assyInsertBolt(M, len), autoMate: (m, t, type) => asmMateRun({ moving: m, target: t, type }), clashStats: () => state.assy2 && state.assy2.clashStats, pairCacheClear: () => ASM_PAIR_CACHE.clear(), turnAbout: (c, o, d, deg) => assyTurnAbout(c, o, d, deg), clickOpt: asmClickOpt,
-    nutWasher: (k, M) => assyInsertNutWasher(k, M), keyPart: (i) => stdKeyPart(i), sealPart: (i) => stdSealPart(i), clashFeatures: (x, y) => asmClashFeatures(state.assy2, x, y), drawing: () => asmDrawingSVG(state.assy2), STD_KEYS, STD_SEALS }, vis: { VIS, visModal, visShapeMatch }, tools: { pipeBom: () => pipeBomShow(), pipeSpool: () => pipeSpool(state.part && state.part.features), mouldTools: () => ((lastKernelBuild && lastKernelBuild.tools) || []).map((x) => ({ name: x.name, vol: lastKernelBuild.R.measureVolume(x.shape) })), exportMould: () => exportMould(), sheet2: (o) => partSheet2SVG(state.part, o), partBusy: () => partBusy, partSeq: () => partSeq, p1Solve: (e, r, d) => p1Solve(e, r, d), p1Conflicts: (e, r, d) => p1Conflicts(e, r, d), p1TryAdd: (a, x) => p1TryAdd(a, x), splineSegs: (pts) => p1SplineSegs({ pts }), formFields: () => FEAT.form.fields, openPartFea: () => ribAct('partFea'), autoFixBox, libPart, LIB_PARTS, requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
+    nutWasher: (k, M) => assyInsertNutWasher(k, M), keyPart: (i) => stdKeyPart(i), sealPart: (i) => stdSealPart(i), clashFeatures: (x, y) => asmClashFeatures(state.assy2, x, y), drawing: () => asmDrawingSVG(state.assy2), STD_KEYS, STD_SEALS }, vis: { VIS, visModal, visShapeMatch }, tools: { feaPressure: (x, v) => feaPressure(x, v), ribWhyOf: (n) => { for (const tab of RIBBON) for (const [, grp] of tab[3]) for (const t of grp) if (t.n === n) return ribWhy(t); return null; }, pipeBom: () => pipeBomShow(), pipeSpool: () => pipeSpool(state.part && state.part.features), mouldTools: () => ((lastKernelBuild && lastKernelBuild.tools) || []).map((x) => ({ name: x.name, vol: lastKernelBuild.R.measureVolume(x.shape) })), exportMould: () => exportMould(), sheet2: (o) => partSheet2SVG(state.part, o), partBusy: () => partBusy, partSeq: () => partSeq, p1Solve: (e, r, d) => p1Solve(e, r, d), p1Conflicts: (e, r, d) => p1Conflicts(e, r, d), p1TryAdd: (a, x) => p1TryAdd(a, x), splineSegs: (pts) => p1SplineSegs({ pts }), formFields: () => FEAT.form.fields, openPartFea: () => ribAct('partFea'), autoFixBox, libPart, LIB_PARTS, requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
 /* D4: expose the API only after kernel/sanity.mjs (and its hashed catalog) has loaded, so every spec and door sees
  * the same shared judge from the first call. */
