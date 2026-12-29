@@ -14080,7 +14080,10 @@ async function asmAfterInsert(c, pr) {
   if (!inf.ok) { c.buildErr = inf.err; say(h('div', { class: 'warnbox bad', 'data-asm-add': 'failed' }, L(`${c.name} was added but did not build: ${inf.err}. It stays in the tree marked failed (not removed); open the part to fix it, or delete it.`, `${c.name} sudah ditambahkan tapi tidak terbangun: ${inf.err}. Tetap ada di tree dengan tanda gagal (tidak dihapus); buka part-nya untuk memperbaiki, atau hapus.`))); return; }
   if (inf.failed && inf.failed.length) say(h('div', { class: 'warnbox', 'data-asm-add': 'partial' }, L(`${c.name} was added, but ${inf.failed.length} step(s) of it did not build: ${inf.failed.map((x) => `${x.label}: ${x.err}`).join('; ')}. The rest of the part is shown.`, `${c.name} sudah ditambahkan, tapi ${inf.failed.length} langkahnya tidak terbangun: ${inf.failed.map((x) => `${x.label}: ${x.err}`).join('; ')}. Bagian lain part ditampilkan.`)));
   if (c.placed || c.manual) return;
-  const R = await kernel(), others = (a.info || []).filter((x) => x.ok && x.cid !== c.cid);
+  /* only the components that were there before this one: several inserted in a row are checked in their order, so the
+     first one is never pushed out by one that arrived after it */
+  const ci = a.comps.indexOf(c), before = new Set(a.comps.slice(0, ci < 0 ? a.comps.length : ci).map((x) => x.cid));
+  const R = await kernel(), others = (a.info || []).filter((x) => x.ok && x.cid !== c.cid && before.has(x.cid));
   const over = (p0, q0) => !(p0[1][0] < q0[0][0] || q0[1][0] < p0[0][0] || p0[1][1] < q0[0][1] || q0[1][1] < p0[0][1] || p0[1][2] < q0[0][2] || q0[1][2] < p0[0][2]);
   let hidden = 0, by = null;
   for (const o of others) { if (!over(inf.bounds, o.bounds)) continue;
@@ -14089,7 +14092,7 @@ async function asmAfterInsert(c, pr) {
   /* uji ulang (29 Dec): a part half inside another looked "merged" into it; any overlap above 2 % of its volume now
      puts it beside the assembly, said */
   if (!(inf.vol > 0) || hidden < 0.02 * inf.vol) { say(para(L(`Added ${c.name} (${a.comps.length} components): built, at X ${f(c.t[0], 1)}, Y ${f(c.t[1], 1)}, Z ${f(c.t[2], 1)}, clear of the others.`, `${c.name} ditambahkan (${a.comps.length} komponen): terbangun, di X ${f(c.t[0], 1)}, Y ${f(c.t[1], 1)}, Z ${f(c.t[2], 1)}, tidak menembus yang lain.`), 'm')); return; }
-  const mx = Math.max(...others.map((x) => x.bounds[1][0])), y0 = Math.min(...others.map((x) => x.bounds[0][1])), y1 = Math.max(...others.map((x) => x.bounds[1][1])), z0 = Math.min(...others.map((x) => x.bounds[0][2]));
+  const all = (a.info || []).filter((x) => x.ok && x.cid !== c.cid), mx = Math.max(...all.map((x) => x.bounds[1][0])), y0 = Math.min(...all.map((x) => x.bounds[0][1])), y1 = Math.max(...all.map((x) => x.bounds[1][1])), z0 = Math.min(...all.map((x) => x.bounds[0][2]));
   const b = inf.bounds, from = [...c.t];
   c.t = [+(c.t[0] + (mx + 30 - b[0][0])).toFixed(3), +(c.t[1] + ((y0 + y1) / 2 - (b[0][1] + b[1][1]) / 2)).toFixed(3), +(c.t[2] + (z0 - b[0][2])).toFixed(3)];
   const byName = (a.comps.find((x) => x.cid === by.cid) || {}).name || '?';

@@ -105,7 +105,10 @@ check('round on round = concentric: the spacer axis is on the bore axis (0, 0) a
 check('the concentric mate reports both diameters', () => ok(/concentric/.test(cMsg) && /30/.test(cMsg) && /40/.test(cMsg), cMsg));
 await page.evaluate((c) => window.__idris.asm.clickMate({ cid: c[1], pt: [15, 0, 37] }, { cid: c[0], pt: [0, 45, 12] }), c2); await idle();
 const mixMsg = await lastMsg();
-check('a round face and a flat face are refused with the reason', () => ok(/Not mated|Tidak di-mate/.test(mixMsg) && /round|bulat/.test(mixMsg) && /flat|datar/.test(mixMsg), mixMsg));
+/* intentional change, 29 Dec 2026 retest (Arya's queue: "mate klik dua face harus tuntas", 0/9 before): a round face and
+   a flat face are no longer refused; the flat pick is replaced by that part's own round face on a parallel axis, and
+   the message says which face was used, so the engineer sees the substitution. */
+check('a round face and a flat face mate concentric through the flat part\'s own round face, and say so', () => ok(/Mated, concentric|concentric/.test(mixMsg) && /flat face/.test(mixMsg) && /round face/.test(mixMsg) && /parallel axis/.test(mixMsg), mixMsg));
 
 /* Move never fails silently */
 await page.evaluate((c) => window.__idris.asm.move(c, { x: 'abc', y: 0, z: 0, rx: 0, ry: 0, rz: 0 }), c2[1]);
