@@ -4404,8 +4404,17 @@ async function requestStep(btn, rec) {
 /* G4 (23 Dec 2026): the gearbox as OCCT feature solids on the solver (POST /exchange/gearbox-occt): exact flanks,
    named tapped holes, interference / hole / section checks; refused or unavailable -> said, the faceted STEP stays. */
 function openSvgDrawing(svg, title) {
-  const box = h('div', { class: 'dwg-svg', id: 'occtDrawing', style: 'background:#fff;overflow:auto;max-height:70vh' }); box.innerHTML = svg;
-  toolDlg('occtdwg', title, box, h('div', { class: 'gen-var' }, h('button', { class: 'chip', onclick: () => dlText(svg, fileBase() + '_' + String(title || 'drawing').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40) + '_occt.svg', 'image/svg+xml') }, L('⬇ SVG', '⬇ SVG'))));
+  /* 29 Dec retest: "Sheet 2 cannot be scrolled". The sheet opens fitted to the window (the whole A3 visible, nothing to
+     scroll), 1:1 shows it at full size in a scrolling box, and Print / PDF prints the sheet alone (A3 landscape). */
+  const box = h('div', { class: 'dwg-svg', id: 'occtDrawing', 'data-fit': '1', style: 'background:#fff;overflow:auto;max-height:70vh;overscroll-behavior:contain;touch-action:pan-x pan-y' }); box.innerHTML = svg;
+  const sv = box.querySelector('svg'), fit = (on) => { box.dataset.fit = on ? '1' : '0'; if (sv) { sv.style.width = on ? '100%' : ''; sv.style.height = on ? 'auto' : ''; sv.style.maxHeight = on ? '66vh' : ''; } };
+  fit(true);
+  const printIt = () => { const w = window.open('', '_blank'); if (!w) return say(para(L('The browser blocked the print window: allow pop-ups for this page, or use ⬇ SVG.', 'Browser memblokir jendela cetak: izinkan pop-up untuk halaman ini, atau pakai ⬇ SVG.'), 'm'));
+    w.document.write(`<!doctype html><title>${String(title || 'drawing').replace(/[<&]/g, '')}</title><style>@page{size:A3 landscape;margin:0}html,body{margin:0}svg{width:420mm;height:297mm}</style>${svg}`); w.document.close(); w.focus(); setTimeout(() => w.print(), 300); };
+  toolDlg('occtdwg', title, box, h('div', { class: 'gen-var' },
+    h('button', { class: 'chip', 'data-do': 'dwg-fit', onclick: (e) => { const on = box.dataset.fit !== '1'; fit(on); e.currentTarget.textContent = on ? L('1:1 (scroll)', '1:1 (gulir)') : L('Fit to window', 'Pas jendela'); } }, L('1:1 (scroll)', '1:1 (gulir)')),
+    h('button', { class: 'chip', 'data-do': 'dwg-print', onclick: printIt }, L('Print / PDF', 'Cetak / PDF')),
+    h('button', { class: 'chip', onclick: () => dlText(svg, fileBase() + '_' + String(title || 'drawing').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40) + '_occt.svg', 'image/svg+xml') }, L('⬇ SVG', '⬇ SVG'))));
 }
 async function requestExactStep(btn, quiet) {
   const v = state.variants[state.sel]; const t0 = btn.textContent; btn.disabled = true; btn.textContent = L('Building exact STEP…', 'Membangun STEP eksak…');
@@ -7890,12 +7899,17 @@ const FEAT = {
         S('ends', 'Ends', 'Ujung', [['plain', ['Plain (cut square)', 'Polos (potong tegak)']], ['cap', ['Welded caps', 'Tutup las']]], 'plain')]; },
     label: (p) => `${L('Pipe', 'Pipa')} ${p.dn} · R ${p.rf}×OD` },
   moldtool: { en: 'Mould Inserts', id: 'Insert Cetakan', fields: [
-      S('kind', 'Insert', 'Insert', [['ejector', ['Ejector pins', 'Pin ejector']], ['runner', ['Sprue, runner and gates', 'Sprue, runner, dan gate']], ['slider', ['Slider (side action)', 'Slider (aksi samping)']]], 'ejector'),
+      S('kind', 'Insert', 'Insert', [['ejector', ['Ejector pins', 'Pin ejector']], ['runner', ['Sprue, runner and gates', 'Sprue, runner, dan gate']], ['slider', ['Slider (side action)', 'Slider (aksi samping)']], ['cooling', ['Cooling channels (drilled)', 'Saluran pendingin (bor)']]], 'ejector'),
+      /* 29 Dec retest ("Mold: cooling"): straight drilled channels through a half, parallel to the parting plane */
+      S('half', 'Half', 'Belahan', [['both', ['Core and cavity', 'Core dan cavity']], ['core', ['Core', 'Core']], ['cavity', ['Cavity', 'Cavity']]], 'both', { show: (p) => p.kind === 'cooling' }),
+      S('axis', 'Channel direction', 'Arah saluran', [['X', ['Along X', 'Sepanjang X']], ['Y', ['Along Y', 'Sepanjang Y']]], 'X', { show: (p) => p.kind === 'cooling' }),
+      N('cn', 'Channels per half', 'Saluran per belahan', '', 2, { min: 1, max: 12, step: 1, show: (p) => p.kind === 'cooling' }),
+      N('depth', 'Distance from the part (channel wall to part, at least)', 'Jarak dari part (dinding saluran ke part, minimal)', 'mm', 8, { min: 1, show: (p) => p.kind === 'cooling' }),
       N('d', 'Pin / runner diameter', 'Diameter pin / runner', 'mm', 4, { min: 0.5 }),
       N('n', 'Pins per cavity (2 × n grid)', 'Pin per cavity (grid 2 × n)', '', 2, { min: 1, max: 6, step: 1, show: (p) => p.kind === 'ejector' }),
       N('ds', 'Sprue diameter', 'Diameter sprue', 'mm', 5, { min: 1, show: (p) => p.kind === 'runner' }), N('dg', 'Gate diameter', 'Diameter gate', 'mm', 1.5, { min: 0.3, show: (p) => p.kind === 'runner' }),
       S('side', 'Pull direction', 'Arah tarik', [['+X', ['+X', '+X']], ['-X', ['-X', '-X']], ['+Y', ['+Y', '+Y']], ['-Y', ['-Y', '-Y']]], '+X', { show: (p) => p.kind === 'slider' })],
-    label: (p) => p.kind === 'ejector' ? `${L('Ejector pins', 'Pin ejector')} Ø${p.d}` : p.kind === 'runner' ? `${L('Runner', 'Runner')} Ø${p.d} · ${L('sprue', 'sprue')} Ø${p.ds}` : `${L('Slider', 'Slider')} ${p.side}` },
+    label: (p) => p.kind === 'cooling' ? `${L('Cooling', 'Pendingin')} ${p.cn || 2}× Ø${p.d} · ${p.half || 'both'}` : p.kind === 'ejector' ? `${L('Ejector pins', 'Pin ejector')} Ø${p.d}` : p.kind === 'runner' ? `${L('Runner', 'Runner')} Ø${p.d} · ${L('sprue', 'sprue')} Ø${p.ds}` : `${L('Slider', 'Slider')} ${p.side}` },
   member: { en: 'Structural Member', id: 'Structural Member', get fields() {
       return [S('profile', 'Profile', 'Profil', weldProfileOptions(), 'SHS 40x40x3'),
         S('trim', 'Ends', 'Ujung', [['none', ['To the sketch line (no trim)', 'Sampai garis sketch (tanpa potong)']], ['miter', ['Butt joints at shared corners (closed corners)', 'Sambungan butt di sudut bersama (sudut tertutup)']]], 'none'),
@@ -9103,6 +9117,28 @@ async function buildPart(pArg) {
           ft.mold = { kind: 'ejector', pins: pins.length, vol: vp, before, after };
           ft.note = L(`${pins.length} ejector pins Ø${f(d, 2)} through the core (2 × ${n} per cavity), each ending on the part's core-side face: ${f(vp, 1)} mm³ of pins; core + cavity + pins = ${f(after + vp, 1)} mm³ vs the halves before ${f(before, 1)} mm³ (Δ ${f(after + vp - before, 1)} mm³, kernel).`,
             `${pins.length} pin ejector Ø${f(d, 2)} menembus core (2 × ${n} per cavity), masing-masing berakhir di muka part sisi core: ${f(vp, 1)} mm³ pin; core + cavity + pin = ${f(after + vp, 1)} mm³ vs belahan sebelumnya ${f(before, 1)} mm³ (Δ ${f(after + vp - before, 1)} mm³, kernel).`);
+        } else if (q.kind === 'cooling') {
+          /* every channel runs right through the block (both ends open for the fittings), parallel to the parting plane,
+             at the typed distance beyond the part's extent in Z on that side; the steel left between each channel and
+             the part is measured by the kernel (BRepExtrema), never assumed */
+          const n = Math.round(+q.cn) || 2, dep = pos(q.depth), ax = q.axis === 'Y' ? 1 : 0, ot = 1 - ax, halves = q.half === 'core' ? ['core'] : q.half === 'cavity' ? ['cavity'] : ['core', 'cavity'];
+          if (!(n >= 1 && n <= 12)) throw new Error(L('Channels per half: 1 to 12.', 'Saluran per belahan: 1 sampai 12.'));
+          /* the channels are spread over the parts' footprint across the flow direction (that is where the heat is) */
+          const PB = mold.parts.boundingBox.bounds, before = R.measureVolume(mold.core) + R.measureVolume(mold.cavity);
+          const lo = Math.max(B[0][ot] + d, PB[0][ot]), hi = Math.min(B[1][ot] - d, PB[1][ot]), Lb = B[1][ax] - B[0][ax] + 2, chans = [], oc0 = R.getOC();
+          if (!(hi >= lo)) throw new Error(L('The block is too narrow for a channel of that diameter.', 'Blok terlalu sempit untuk saluran sebesar itu.'));
+          for (const hf of halves) {
+            const zc = hf === 'cavity' ? PB[1][2] + dep + d / 2 : PB[0][2] - dep - d / 2;
+            if (zc + d / 2 > B[1][2] || zc - d / 2 < B[0][2]) throw new Error(L(`A channel ${f(dep, 1)} mm from the part does not fit in the ${hf} block: lower the distance or raise the block margin.`, `Saluran ${f(dep, 1)} mm dari part tidak muat di blok ${hf}: kurangi jaraknya atau besarkan margin blok.`));
+            for (let i = 0; i < n; i++) { const u = n === 1 ? (lo + hi) / 2 : lo + (hi - lo) * i / (n - 1), o3 = [0, 0, zc]; o3[ax] = B[0][ax] - 1; o3[ot] = u;
+              const dir = ax === 0 ? [1, 0, 0] : [0, 1, 0], cyl = R.makeCylinder(d / 2, Lb, o3, dir);
+              let gap = NaN; try { const dd = new oc0.BRepExtrema_DistShapeShape(); dd.LoadS1(cyl.wrapped); dd.LoadS2(mold.parts.wrapped); dd.Perform(); gap = dd.IsDone() ? dd.Value() : NaN; } catch (e) { gap = NaN; }
+              mold[hf] = mold[hf].cut(cyl); chans.push({ half: hf, at: +u.toFixed(3), z: +zc.toFixed(3), gap: Number.isFinite(gap) ? +gap.toFixed(3) : null, len: Lb - 2 }); } }
+          const after = R.measureVolume(mold.core) + R.measureVolume(mold.cavity), gmin = Math.min(...chans.map((c) => c.gap == null ? Infinity : c.gap));
+          ft.mold = { kind: 'cooling', channels: chans.length, d, removed: before - after, min_gap_mm: Number.isFinite(gmin) ? gmin : null, list: chans, rule_checked: false };
+          if (Number.isFinite(gmin) && gmin < d) ft.warn = true;
+          ft.note = L(`${chans.length} cooling channel(s) Ø${f(d, 2)} along ${q.axis}, ${f(Lb - 2, 1)} mm long (through the block), in ${halves.join(' and ')}: ${f(before - after, 1)} mm³ drilled. Steel between channel and part, measured: ${Number.isFinite(gmin) ? f(gmin, 2) + ' mm at the closest' : 'not measured'}${Number.isFinite(gmin) && gmin < d ? ' — less than one channel diameter, thin steel there' : ''}. Geometry only: no thermal or cycle-time calculation, and no mould standard is checked.`,
+            `${chans.length} saluran pendingin Ø${f(d, 2)} sepanjang ${q.axis}, panjang ${f(Lb - 2, 1)} mm (menembus blok), di ${halves.join(' dan ')}: ${f(before - after, 1)} mm³ dibor. Baja antara saluran dan part, terukur: ${Number.isFinite(gmin) ? f(gmin, 2) + ' mm di titik terdekat' : 'tidak terukur'}${Number.isFinite(gmin) && gmin < d ? ' — kurang dari satu diameter saluran, baja tipis di sana' : ''}. Hanya geometri: tidak ada hitungan termal atau waktu siklus, dan tidak ada standar cetakan yang dicek.`);
         } else if (q.kind === 'runner') {
           const ds = pos(q.ds), dg = pos(q.dg), cx = (B[0][0] + B[1][0]) / 2, cy = (B[0][1] + B[1][1]) / 2;
           const sprue = R.makeCylinder(ds / 2, B[1][2] - z, [cx, cy, z], [0, 0, 1]);
@@ -24610,7 +24646,9 @@ function assyMass() {
     if (state.assy2 && !state.part) {
       if (act === 'mass') return assyMass();
       if (act === 'sectionAny' || act === 'dwgSection') return say(h('div', { class: 'warnbox' }, L('Section View cuts one part, not an assembly yet. Open the part from the Library (or Close assembly) to cut it; for the assembly use Interference Detection or Exploded View.', 'Section View memotong satu part, belum assembly. Buka part-nya dari Library (atau Tutup assembly) untuk memotongnya; untuk assembly pakai Interference Detection atau Exploded View.')));
-      if (act === 'expPdf' || act === 'drawingAny' || act === 'drawing') return say(h('div', { class: 'warnbox' }, L('Drawings (A3 sheet, PDF / DXF) are made for one part, not an assembly yet. Open the part from the Library to draw it; the assembly exports as STEP or STL (Manage).', 'Gambar kerja (lembar A3, PDF / DXF) dibuat untuk satu part, belum assembly. Buka part-nya dari Library untuk digambar; assembly bisa diekspor sebagai STEP atau STL (Manage).')));
+      /* 29 Dec retest ("assembly drawing + balloons tetap ditolak"): the Drawing tab refused an open assembly while the
+         Assembly tab already makes its A3 drawing with balloons and BOM. The Drawing tab now makes that same sheet. */
+      if (act === 'expPdf' || act === 'drawingAny' || act === 'drawing') return asmDrawingOpen();
       if (act === 'rename') { return assyRenameDialog(state.assy2 && state.assy2.comps.some((x) => x.cid === assySel) ? 'comp' : 'asm'); }
     }
     return rf.apply(this, arguments); }; }
