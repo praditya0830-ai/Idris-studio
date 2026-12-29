@@ -106,8 +106,10 @@ const rectOn = (plane) => ({ id: 'fr', type: 'sketch', p: { prof: 'ents', plane,
   t('end caps on the 3D path build', !c.features[2].err, errsOf(c));
   t('only the two open ends are capped (the two joints are not)', /2 end cap/.test(c.features[2].note || ''), c.features[2].note);
   const bc = bbOf(rc.body);
-  near(bc[0][0], -1.5, 1e-6, 'the first cap is square to its X member: it reaches 1.5 mm (t/2) past the start in -X');
-  near(bc[1][1], 301.5, 1e-6, 'the last cap is square to its Y member: it reaches t/2 past the end in +Y');
+  /* intentional change, 29 Dec 2026 retest (Arya's queue: "End Cap gagal/mengubah massa"): the cap sits on the end face
+     outside the member (it straddled the end before), so it reaches the full t = 3 mm past each open end */
+  near(bc[0][0], -3, 1e-6, 'the first cap is square to its X member: it reaches t = 3 mm past the start in -X');
+  near(bc[1][1], 303, 1e-6, 'the last cap is square to its Y member: it reaches t past the end in +Y');
   const sw = { features: [{ id: 'pr', type: 'sketch', p: { prof: 'circle', D: 10, plane: 'YZ', at: 'value', off: 0, u: 0, v: 0 } }, path, { id: 's', type: 'sweep', p: { profile: 'pr', path: 'p3', op: 'add' } }] };
   const rs = await buildPart(sw);
   t('a sweep follows the 3D sketch', !sw.features[2].err && rs.body && R.measureVolume(rs.body) > 0.9 * Math.PI * 25 * 1000, errsOf(sw) || String(rs.body && R.measureVolume(rs.body)));
