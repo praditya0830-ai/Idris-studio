@@ -77,6 +77,7 @@ jobs:
           node tests/weld3d-28des.test.mjs
           node tests/sanity-ring-gear-29des.test.mjs
           node tests/surface-open-29des.test.mjs
+          node tests/sketch-blocks-29des.test.mjs
 
       - name: Serve the Studio and the feed fixture
         run: |

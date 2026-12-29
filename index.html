@@ -10952,6 +10952,30 @@ function p1Pattern(ents, ids, cfg, nextId) {
   for (let i = 1; i < n; i++) for (const e of sel) out.push(p1MapEnt(e, (p) => [p[0] + dx * i, p[1] + dy * i], nextId()));
   return out;
 }
+/* 29 Dec 2026 retest ("Sketch: blocks"): a block is a named group of sketch entities kept relative to its base point.
+ * Make Block stores the definition and tags the picked entities as its first instance; Insert Block places a copy
+ * (rotated about the base point, then moved); Update re-places every instance from the definition, so an edited
+ * block changes everywhere; Explode turns an instance back into plain entities. Pure maths on entity lists. */
+function p1BlockBounds(sel) { const P = [];
+  for (const e of sel) { if (e.t === 'line') P.push(e.a, e.b); else if (e.t === 'arc') P.push(e.s, e.e, e.m); else if (e.t === 'circle') P.push([e.o[0] - e.r, e.o[1] - e.r], [e.o[0] + e.r, e.o[1] + e.r]); else if (e.t === 'spline') P.push(...e.pts); else if (e.p) P.push(e.p); }
+  if (!P.length) return null; return [[Math.min(...P.map((q) => q[0])), Math.min(...P.map((q) => q[1]))], [Math.max(...P.map((q) => q[0])), Math.max(...P.map((q) => q[1]))]]; }
+function p1BlockMake(ents, ids, name, base, inst) {
+  const sel = (ents || []).filter((e) => (ids || []).includes(e.id)); if (!sel.length || !String(name || '').trim()) return null;
+  const bb = p1BlockBounds(sel), b0 = base || [(bb[0][0] + bb[1][0]) / 2, (bb[0][1] + bb[1][1]) / 2], r6 = (v) => Math.round(v * 1e6) / 1e6;
+  const def = { name: String(name).trim(), base: b0, ents: sel.map((e, i) => ({ ...p1MapEnt(e, (q) => [r6(q[0] - b0[0]), r6(q[1] - b0[1])], 'k' + i), c: e.c || 0 })) };
+  const tagged = (ents || []).map((e) => (ids.includes(e.id) ? { ...e, blk: { n: def.name, i: inst } } : e));
+  return { def, ents: tagged, place: { n: def.name, x: b0[0], y: b0[1], ang: 0 } };
+}
+function p1BlockPlace(def, place, inst, nextId) {
+  const a = (+place.ang || 0) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a), x = +place.x || 0, y = +place.y || 0, r6 = (v) => Math.round(v * 1e6) / 1e6;
+  const fn = (q) => [r6(x + q[0] * c - q[1] * sn), r6(y + q[0] * sn + q[1] * c)];
+  return def.ents.map((e) => ({ ...p1MapEnt(e, fn, nextId()), c: e.c || 0, blk: { n: def.name, i: inst } }));
+}
+function p1BlockUpdate(ents, defs, insts, nextId) {
+  const keep = (ents || []).filter((e) => !(e.blk && defs[e.blk.n] && insts[e.blk.i]));
+  const out = [...keep]; for (const [i, pl] of Object.entries(insts || {})) { const d = defs[pl.n]; if (d) out.push(...p1BlockPlace(d, pl, i, nextId)); }
+  return out;
+}
 /* ---- end P1a helpers */
 /* ---- S21c: Convert Entities. The kernel projects the model onto the sketch plane (hidden-line removal, the
  * same projection the drawing tab uses), and every projected curve that is a line or a circle becomes a real
@@ -12424,6 +12448,37 @@ function skPatternApply() {
   const n = Math.round(+cfg.count);
   return skCommit([...ents, ...copies], L(`${copies.length} copies in a ${cfg.kind === 'circle' ? `circular (${Math.abs(+cfg.angle) > 1e-9 ? cfg.angle + '°' : (360 / n).toFixed(2) + '°'})` : `linear (${cfg.dx || 0}, ${cfg.dy || 0})`} pattern of ${n}. A copy carries no relations of its own.`, `${copies.length} salinan pada pola ${cfg.kind === 'circle' ? `melingkar (${Math.abs(+cfg.angle) > 1e-9 ? cfg.angle + '°' : (360 / n).toFixed(2) + '°'})` : `linear (${cfg.dx || 0}, ${cfg.dy || 0})`} sebanyak ${n}. Salinan tidak membawa relasi sendiri.`));
 }
+function skBlockMake() {
+  const a = skSession(); if (!a) return; const cfg = a.blk || {}, part = state.part, defs = (part.blocks = part.blocks || {}), insts = (a.p.binst = a.p.binst || {});
+  if (!skSel.length) { a.note = L('Select the entities for the block first (click them in the view or the list).', 'Pilih dulu entitas untuk blok (klik di view atau daftar).'); return renderCad(); }
+  const name = String(cfg.name || '').trim(); if (!name) { a.note = L('Type a block name.', 'Ketik nama blok.'); return renderCad(); }
+  /* the selection may be an instance already (editing a block): it keeps its own placement */
+  const sel = (a.p.ents || []).filter((e) => skSel.includes(e.id)), was = sel.find((e) => e.blk) && sel.find((e) => e.blk).blk.i;
+  const inst = was || ('b' + Date.now().toString(36)), r = p1BlockMake(a.p.ents, skSel, name, was && insts[was] ? [insts[was].x, insts[was].y] : null, inst);
+  if (!r) { a.note = L('Nothing to make a block from.', 'Tidak ada yang bisa dijadikan blok.'); return renderCad(); }
+  if (was && insts[was] && +insts[was].ang) { const t = -(+insts[was].ang) * Math.PI / 180, c = Math.cos(t), sn = Math.sin(t); r.def.ents = r.def.ents.map((e) => ({ ...p1MapEnt(e, (q) => [q[0] * c - q[1] * sn, q[0] * sn + q[1] * c], e.id), c: e.c || 0 })); r.place.ang = insts[was].ang; }
+  const existed = !!defs[name]; defs[name] = r.def; insts[inst] = { ...r.place, n: name }; cfg.pick = name; savePart();
+  skCommit(r.ents, existed ? L(`Block "${name}" redefined from ${r.def.ents.length} entities: press Update instances to apply it everywhere.`, `Blok "${name}" didefinisikan ulang dari ${r.def.ents.length} entitas: tekan Perbarui instance untuk menerapkan ke semua.`)
+    : L(`Block "${name}": ${r.def.ents.length} entities, base point (${f(r.def.base[0], 2)}, ${f(r.def.base[1], 2)}) mm. The selection is its first instance.`, `Blok "${name}": ${r.def.ents.length} entitas, titik dasar (${f(r.def.base[0], 2)}, ${f(r.def.base[1], 2)}) mm. Pilihan ini instance pertamanya.`));
+}
+function skBlockInsert() {
+  const a = skSession(); if (!a) return; const cfg = a.blk || {}, defs = (state.part.blocks || {}), d = defs[cfg.pick], insts = (a.p.binst = a.p.binst || {});
+  if (!d) { a.note = L('Pick a block to insert.', 'Pilih blok untuk disisipkan.'); return renderCad(); }
+  const pl = { n: d.name, x: +cfg.x || 0, y: +cfg.y || 0, ang: +cfg.ang || 0 }; if (![pl.x, pl.y, pl.ang].every(Number.isFinite)) { a.note = L('X, Y and the angle must be numbers.', 'X, Y dan sudut harus angka.'); return renderCad(); }
+  const inst = 'b' + Date.now().toString(36) + Math.floor(Math.random() * 1e3), add = p1BlockPlace(d, pl, inst, skNextId); insts[inst] = pl; skSel = add.map((e) => e.id);
+  skCommit([...(a.p.ents || []), ...add], L(`Inserted "${d.name}" at (${f(pl.x, 2)}, ${f(pl.y, 2)}) mm, ${f(pl.ang, 1)}°: ${add.length} entities.`, `"${d.name}" disisipkan di (${f(pl.x, 2)}, ${f(pl.y, 2)}) mm, ${f(pl.ang, 1)}°: ${add.length} entitas.`));
+}
+function skBlockUpdate() {
+  const a = skSession(); if (!a) return; const defs = state.part.blocks || {}, insts = a.p.binst || {}, n = Object.keys(insts).length;
+  if (!n) { a.note = L('This sketch has no block instance to update.', 'Sketch ini tidak punya instance blok untuk diperbarui.'); return renderCad(); }
+  skSel = []; skCommit(p1BlockUpdate(a.p.ents, defs, insts, skNextId), L(`${n} block instance(s) re-placed from their definitions.`, `${n} instance blok ditempatkan ulang dari definisinya.`));
+}
+function skBlockExplode() {
+  const a = skSession(); if (!a) return; const insts = a.p.binst || {}, hit = new Set((a.p.ents || []).filter((e) => skSel.includes(e.id) && e.blk).map((e) => e.blk.i));
+  if (!hit.size) { a.note = L('Select an entity of a block instance to explode it.', 'Pilih entitas dari instance blok untuk memecahnya.'); return renderCad(); }
+  hit.forEach((i) => delete insts[i]);
+  skCommit((a.p.ents || []).map((e) => (e.blk && hit.has(e.blk.i) ? (({ blk, ...r }) => r)(e) : e)), L(`${hit.size} instance(s) exploded into plain entities.`, `${hit.size} instance dipecah jadi entitas biasa.`));
+}
 /* P1b: accept, reject and undo the corrections; the undo stack keeps the entity list before each fix */
 function skCorrectOne(prop) { const a = skSession(); if (!a) return; const p = a.p;
   const before = JSON.parse(JSON.stringify(p.ents || []));
@@ -12447,7 +12502,7 @@ function renderSketchPanel(pr) {
     ['arcCenter', L('Arc centre', 'Busur pusat')], ['arcTangent', L('Tangent arc', 'Busur tangen')], ['point', L('Point', 'Titik')],
     ['fillet', L('Sketch Fillet', 'Fillet sketch')], ['offset', L('Offset', 'Offset')], ['trim', L('Trim', 'Trim')], ['extend', L('Extend', 'Extend')],
     ['dim', L('Smart Dimension', 'Smart Dimension')], ['rel', L('Add Relation', 'Tambah relasi')], ['fix', L('Sketch Correction', 'Koreksi sketch')],
-    ['smirror', L('Mirror Entities', 'Cermin entitas')], ['spat', L('Sketch Pattern', 'Pola sketch')], ['sconvert', L('Convert Entities', 'Konversi entitas')], ['sdxf', L('Import DXF', 'Impor DXF')]];
+    ['smirror', L('Mirror Entities', 'Cermin entitas')], ['spat', L('Sketch Pattern', 'Pola sketch')], ['sconvert', L('Convert Entities', 'Konversi entitas')], ['sdxf', L('Import DXF', 'Impor DXF')], ['sblock', L('Blocks', 'Blok')]];
   pr.append(h('h2', null, h('span', null, a.n || L('Sketch', 'Sketch')), h('span', { class: 'phd' }, h('small', null, 'P1a'))));
   pr.append(h('div', { class: 'sktools', role: 'toolbar', 'aria-label': L('Sketch tools', 'Alat sketch') },
     tools.map(([k, label]) => h('button', { class: 'chip' + (a.tool === k ? ' primary' : ''), 'aria-pressed': a.tool === k ? 'true' : 'false', onclick: () => { a.tool = k; a.pend = []; a.pen = []; skSel = []; a.note = null; renderCad(); requestAnimationFrame(skOverlay); } }, label))));
@@ -12476,6 +12531,21 @@ function renderSketchPanel(pr) {
     pr.append(h('h3', null, L('Import DXF', 'Impor DXF')),
       h('p', { class: 'hint' }, L('LINE, CIRCLE, ARC and LWPOLYLINE / POLYLINE (with bulge arcs) become sketch lines, circles and three-point arcs at their own coordinates; a SPLINE with fit points becomes a spline through them. Units from $INSUNITS (inch × 25.4). Anything else is counted and named, never approximated.', 'LINE, CIRCLE, ARC, dan LWPOLYLINE / POLYLINE (dengan busur bulge) menjadi garis, lingkaran, dan busur tiga titik di koordinatnya sendiri; SPLINE dengan fit point menjadi spline lewat titik itu. Satuan dari $INSUNITS (inci × 25,4). Selain itu dihitung dan disebut, tidak didekati.')),
       h('div', { class: 'sktools' }, fi));
+  }
+  if (a.tool === 'sblock') {
+    const part = state.part, defs = (part.blocks = part.blocks || {}), insts = (p.binst = p.binst || {}), names = Object.keys(defs), cfg = a.blk || (a.blk = { name: 'Block ' + (names.length + 1), pick: names[0] || '', x: 0, y: 0, ang: 0 });
+    const inp = (k, label, type) => h('label', { class: 'skrow' }, h('span', null, label), h('input', { type: type || 'number', step: 'any', 'data-sk': 'blk-' + k, value: cfg[k], oninput: (e) => { cfg[k] = e.target.value; } }));
+    const nInst = (n) => Object.values(insts).filter((x) => x.n === n).length;
+    pr.append(h('h3', null, L('Blocks', 'Blok')),
+      h('p', { class: 'hint' }, L('Make Block keeps the selected entities as a named group, relative to the centre of their box. Insert places a copy at X, Y turned by the angle. Edit the definition by changing one instance and pressing Make Block with the same name, then Update: every instance follows. Explode makes the selected instance plain entities again.', 'Make Block menyimpan entitas terpilih sebagai grup bernama, relatif terhadap pusat kotaknya. Insert menaruh salinan di X, Y diputar sudutnya. Ubah definisi dengan mengubah satu instance lalu Make Block dengan nama sama, lalu Update: semua instance ikut. Explode membuat instance terpilih jadi entitas biasa lagi.')),
+      inp('name', L('Block name', 'Nama blok'), 'text'),
+      h('div', { class: 'sktools' }, h('button', { class: 'chip primary', 'data-sk': 'blk-make', onclick: skBlockMake }, L('Make Block from selection', 'Buat blok dari pilihan') + ` (${skSel.length})`)),
+      names.length ? h('label', { class: 'skrow' }, h('span', null, L('Block', 'Blok')), h('select', { 'data-sk': 'blk-pick', onchange: (e) => { cfg.pick = e.target.value; } },
+        names.map((n) => h('option', { value: n, selected: cfg.pick === n }, `${n} · ${defs[n].ents.length} ${L('entities', 'entitas')} · ${nInst(n)} ${L('here', 'di sini')}`)))) : h('p', { class: 'hint' }, L('No block yet: select entities and press Make Block.', 'Belum ada blok: pilih entitas lalu tekan Make Block.')),
+      names.length ? inp('x', 'X (mm)') : null, names.length ? inp('y', 'Y (mm)') : null, names.length ? inp('ang', L('Angle (°)', 'Sudut (°)')) : null,
+      names.length ? h('div', { class: 'sktools' }, h('button', { class: 'chip primary', 'data-sk': 'blk-insert', onclick: skBlockInsert }, L('Insert Block', 'Sisipkan blok')),
+        h('button', { class: 'chip', 'data-sk': 'blk-update', onclick: skBlockUpdate }, L('Update instances', 'Perbarui instance')),
+        h('button', { class: 'chip', 'data-sk': 'blk-explode', onclick: skBlockExplode }, L('Explode selection', 'Pecah pilihan'))) : null);
   }
   if (a.tool === 'smirror') {
     const lines = ents.filter((e) => e.t === 'line' && e.c);
