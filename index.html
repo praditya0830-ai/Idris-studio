@@ -7522,7 +7522,11 @@ const WELD_PROFILES = {
   'UPN 80': { kind: 'upn', h: 80, b: 45, tw: 6, tf: 8, src: 'EN 10365 UPN 80', A: 1100, mpm: 8.64, tbl: 'EN 10365:2017, A 11.0 cm², 8.64 kg/m' },
   'IPE 100': { kind: 'ipe', h: 100, b: 55, tw: 4.1, tf: 5.7, src: 'EN 10365 IPE 100', A: 1032, mpm: 8.1, tbl: 'EN 10365:2017, A 10.3 cm², 8.1 kg/m' },
 };
-const weldWidth = (p) => p.w || p.d;
+/* 29 Dec retest: an IPE / UPN row has h and b, no w or d, so this gave undefined and every step that used it (end cap,
+   trim, gusset, bead) sent NaN to the kernel, which hung (End Cap "fails", a frame of IPE with miter never finished).
+   The width in the sketch plane is the flange width b (weldMemberSolid puts b along y, h along the sketch normal z). */
+const weldWidth = (p) => p.w || p.d || p.b;
+const weldHeight = (p) => p.w || p.d || p.h;
 /* the profile picker; the first entry is a starting point, not a silent choice */
 const weldProfileOptions = () => Object.keys(WELD_PROFILES).map((k) => {
   const lab = `${k} — ${WELD_PROFILES[k].src}${k === 'SHS 40x40x3' ? ` · ${L('default selection — change to your profile', 'pilihan default — ganti ke profilmu')}` : ''}`;
@@ -7550,7 +7554,7 @@ function weldMemberSolid(R, p, len) {
 function weldCutList(features) {
   const rows = new Map();
   for (const f of features || []) {
-    if (!f || f.type !== 'member' || f.off || !Array.isArray(f.cut)) continue;
+    if (!f || (f.type !== 'member' && f.type !== 'stair') || f.off || !Array.isArray(f.cut)) continue;
     for (const c of f.cut) {
       const pr = WELD_PROFILES[c.profile]; if (!pr) continue;
       /* 100-design test (28 Dec): the cut list says which pieces stand vertical or lean, so a vertical frame reads right */
@@ -7567,7 +7571,7 @@ function weldCutList(features) {
 function weldSectionSummary(features) {
   let kernel = 0, table = 0, members = 0;
   for (const f of features || []) {
-    if (!f || f.type !== 'member' || f.off || !Array.isArray(f.cut)) continue;
+    if (!f || (f.type !== 'member' && f.type !== 'stair') || f.off || !Array.isArray(f.cut)) continue;
     for (const c of f.cut) { const pr = WELD_PROFILES[c.profile]; if (!pr) continue; kernel += weldArea(pr); table += pr.A; members++; }
   }
   if (!members) return null;
@@ -7897,6 +7901,15 @@ const FEAT = {
         S('trim', 'Ends', 'Ujung', [['none', ['To the sketch line (no trim)', 'Sampai garis sketch (tanpa potong)']], ['miter', ['Butt joints at shared corners (closed corners)', 'Sambungan butt di sudut bersama (sudut tertutup)']]], 'none'),
         S('op', 'Result', 'Hasil', OPS, 'add')]; },
     label: (p) => `${p.profile}${p.trim === 'miter' ? ' · ' + L('trimmed', 'dipotong') : ''}` },
+  /* 29 Dec retest ("Weldments: tangga"): a stair frame in one step. Two stringers from the bottom to the top of the
+     flight and one tread per step between them, every piece a member of a sourced profile, so the cut list and the
+     mass come from the kernel like any frame. Riser and going are the run and rise divided by the steps. */
+  stair: { en: 'Stair Frame', id: 'Rangka Tangga', get fields() {
+      return [N('run', 'Run (horizontal length)', 'Panjang datar', 'mm', 3000, { min: 100 }), N('rise', 'Rise (height)', 'Tinggi naik', 'mm', 1800, { min: 100 }),
+        N('steps', 'Steps (treads)', 'Jumlah anak tangga', '', 10, { min: 2, max: 60, step: 1 }), N('width', 'Width (stringer centre to centre)', 'Lebar (as ke as stringer)', 'mm', 900, { min: 200 }),
+        S('profile', 'Stringer profile', 'Profil stringer', weldProfileOptions(), 'UPN 80'), S('tprofile', 'Tread profile', 'Profil anak tangga', weldProfileOptions(), 'SHS 40x40x3'),
+        N('x', 'X', 'X', 'mm', 0), N('y', 'Y', 'Y', 'mm', 0), N('z', 'Z', 'Z', 'mm', 0)]; },
+    label: (p) => `${L('Stair', 'Tangga')} ${p.steps} × ${f(p.rise / p.steps, 1)} / ${f(p.run / p.steps, 1)} mm · ${p.profile}` },
   endcap: { en: 'End Cap', id: 'End Cap', get fields() {
       const o = weldSketchOptions();
       return [S('sketch', 'Sketch', 'Sketch', o, o[0][0]), S('profile', 'Profile', 'Profil', weldProfileOptions(), 'SHS 40x40x3'),
@@ -8192,7 +8205,7 @@ const FEAT = {
       S('kind', 'Show', 'Tampilkan', [['curv', ['Curvature map', 'Peta kelengkungan']], ['zebra', ['Isophote bands', 'Pita isophote']]])],
     label: (p) => (p.kind === 'zebra' ? L('Isophote bands', 'Pita isophote') : L('Curvature map', 'Peta kelengkungan')) },
 };
-const PART_TOOLS = ['shape', 'sketch', 'text', 'push', 'hole', 'edge', 'repeat', 'wall', 'boss', 'snapfit', 'bodies', 'revolve', 'sweep', 'loft', 'rib', 'thread', 'member', 'endcap', 'gusset', 'weld', 'mold', 'parting', 'shutoff', 'shrink', 'draft', 'dim', 'scale', 'refplane', 'refaxis', 'csys', 'dome', 'split', 'curvepat', 'fillpat', 'wrap', 'measure',
+const PART_TOOLS = ['shape', 'sketch', 'text', 'push', 'hole', 'edge', 'repeat', 'wall', 'boss', 'snapfit', 'bodies', 'revolve', 'sweep', 'loft', 'rib', 'thread', 'member', 'stair', 'endcap', 'gusset', 'weld', 'mold', 'parting', 'shutoff', 'shrink', 'draft', 'dim', 'scale', 'refplane', 'refaxis', 'csys', 'dome', 'split', 'curvepat', 'fillpat', 'wrap', 'measure',
   'surfext', 'surfrev', 'surfloft', 'surfsweep', 'surfplane', 'surfoffset', 'surfknit', 'surfthick',
   'smbase', 'smedge', 'smmiter', 'smbend', 'smunfold', 'smflatten', 'smrelief', 'smconvert',
   'surfbound', 'hem', 'jog', 'form', 'weldtrim', 'motion', 'sizes', 'curv']
@@ -9176,6 +9189,30 @@ async function buildPart(pArg) {
         if (!made) throw new Error(L('No member was built from this sketch.', 'Tidak ada member yang terbangun dari sketch ini.'));
         ft.cut = cut; ft.note = L(`${made} member(s) from ${q.profile} (${prof.src}; table A ${prof.A} mm², ${prof.mpm} kg/m)${sketch.s.prof === '3d' ? ' along the 3D sketch' : sketch.s.plane !== 'XY' ? ' on ' + sketch.s.plane : ''}${nv ? `, ${nv} vertical` : ''}${ni ? `, ${ni} inclined` : ''}.`, `${made} member dari ${q.profile} (${prof.src}; A tabel ${prof.A} mm², ${prof.mpm} kg/m)${sketch.s.prof === '3d' ? ' sepanjang sketch 3D' : sketch.s.plane !== 'XY' ? ' di ' + sketch.s.plane : ''}${nv ? `, ${nv} vertikal` : ''}${ni ? `, ${ni} miring` : ''}.`);
         sketch.used = true; sketch = null;
+      } else if (ft.type === 'stair') {
+        const sp = WELD_PROFILES[q.profile], tp = WELD_PROFILES[q.tprofile];
+        if (!sp || !tp) throw new Error(L('Pick a stringer and a tread profile from the table.', 'Pilih profil stringer dan anak tangga dari tabel.'));
+        const run = pos(q.run), rise = pos(q.rise), W = pos(q.width), n = Math.round(+q.steps);
+        if (!(n >= 2 && n <= 60)) throw new Error(L('Steps: 2 to 60.', 'Jumlah langkah: 2 sampai 60.'));
+        const sw = weldWidth(sp), tl = W - sw;
+        if (!(tl > 10)) throw new Error(L(`The width (${f(W, 1)} mm) leaves no room for a tread between stringers ${f(sw, 1)} mm wide.`, `Lebar (${f(W, 1)} mm) tidak menyisakan ruang anak tangga di antara stringer selebar ${f(sw, 1)} mm.`));
+        const o = [+q.x || 0, +q.y || 0, +q.z || 0], dv = [run, 0, rise], Ls = v3len(dv), u = v3unit(dv), cut = [];
+        /* the stringer's web stands in the plane of the flight (h square to the slope, b across the width) */
+        const upS = v3unit(v3cross([0, 1, 0], u)), incl = +(Math.atan2(rise, run) * 180 / Math.PI).toFixed(2);
+        let frameS = null; const add = (x) => { frameS = frameS ? frameS.fuse(x) : x; };
+        for (const yy of [0, W]) { const a = [o[0], o[1] + yy, o[2]], F = memberFrame(dv, upS);
+          add(placeInFrame(weldMemberSolid(R, sp, Ls), F.ex, F.ey, F.ez, a));
+          cut.push({ profile: q.profile, len: Ls, dir: u.map((x) => +x.toFixed(6)), incl, a, b: [a[0] + dv[0], a[1] + dv[1], a[2] + dv[2]] });
+          if (await stepYield(L('stringers', 'stringer'))) break; }
+        /* treads square to the width, between the stringers' inner faces, centred on the slope at (k - 0.5)/n */
+        for (let k = 1; k <= n; k++) { const t0 = (k - 0.5) / n, a = [o[0] + run * t0, o[1] + sw / 2, o[2] + rise * t0], F = memberFrame([0, 1, 0], [0, 0, 1]);
+          add(placeInFrame(weldMemberSolid(R, tp, tl), F.ex, F.ey, F.ez, a));
+          cut.push({ profile: q.tprofile, len: tl, dir: [0, 1, 0], incl: 0, a, b: [a[0], a[1] + tl, a[2]] });
+          if (await stepYield(L(`tread ${k}/${n}`, `anak tangga ${k}/${n}`))) break; }
+        apply(frameS, 'add'); ft.cut = cut;
+        ft.stair = { steps: n, riser_mm: rise / n, going_mm: run / n, pitch_deg: incl, stringer_mm: Ls, tread_mm: tl, code_checked: false };
+        ft.note = L(`Stair: ${n} treads, riser ${f(rise / n, 1)} mm, going ${f(run / n, 1)} mm, pitch ${f(incl, 1)}°; 2 stringers ${q.profile} × ${f(Ls, 1)} mm, ${n} treads ${q.tprofile} × ${f(tl, 1)} mm (between the stringers' faces). Geometry only: riser/going limits of a stair code are not checked here; the treads have no plates or grating.`,
+          `Tangga: ${n} anak tangga, tinggi ${f(rise / n, 1)} mm, langkah ${f(run / n, 1)} mm, kemiringan ${f(incl, 1)}°; 2 stringer ${q.profile} × ${f(Ls, 1)} mm, ${n} anak tangga ${q.tprofile} × ${f(tl, 1)} mm (di antara muka stringer). Hanya geometri: batas aturan tangga tidak dicek; anak tangga tanpa pelat atau grating.`);
       } else if (ft.type === 'endcap') {
         /* P1d: a plate of the profile's own size at both ends of every member in the named sketch */
         const prof = WELD_PROFILES[q.profile];
@@ -9194,12 +9231,17 @@ async function buildPart(pArg) {
           const F = memberFrame(v3sub(e0.b, e0.a), G.up);
           for (const end of [e0.a, e0.b]) {
             if (ends.filter((o) => same(o, end)).length > 1) { joints++; continue; }
-            const plate = prof.kind === 'chs' ? R.makeCylinder(prof.d / 2, tMm, [-tMm / 2, 0, 0], [1, 0, 0]) : R.makeBox([-tMm / 2, -w / 2, -w / 2], [tMm / 2, w / 2, w / 2]);
+            /* 29 Dec retest: the plate straddled the end (half inside the member). Against an IPE or UPN that left faces
+               partly coplanar with the flanges and the boolean hung, or changed the mass (39,537 → 31,568 g). The cap
+               now sits on the end face, outside the member, as an end plate is welded: the member gets t longer. */
+            const out = end === e0.a ? -1 : 1, x0 = out < 0 ? -tMm : 0;
+            const hz = weldHeight(prof);
+            const plate = prof.kind === 'chs' ? R.makeCylinder(prof.d / 2, tMm, [x0, 0, 0], [1, 0, 0]) : R.makeBox([x0, -w / 2, -hz / 2], [x0 + tMm, w / 2, hz / 2]);
             apply(placeInFrame(plate, F.ex, F.ey, F.ez, end), q.op || 'add'); n++;
           }
         }
         if (!n) throw new Error(L(`Every end of that sketch is shared by two members (${joints / 2} joints): there is no open end to cap.`, `Setiap ujung sketch itu dipakai dua member (${joints / 2} sambungan): tidak ada ujung terbuka untuk ditutup.`));
-        ft.note = L(`${n} end cap(s), ${q.t} mm plate, ${q.profile}.`, `${n} tutup ujung, pelat ${q.t} mm, ${q.profile}.`);
+        ft.note = L(`${n} end cap(s), ${q.t} mm plate, ${q.profile}, on the end face (each capped end ${q.t} mm longer).`, `${n} tutup ujung, pelat ${q.t} mm, ${q.profile}, di muka ujung (tiap ujung bertutup ${q.t} mm lebih panjang).`);
       } else if (ft.type === 'shrink') {
         /* S18: the cavity is cut from an oversized part: the kernel scales the body by (1 + s) about a point, so the
            volume grows by that factor cubed. The part is then the cavity size, not the nominal part; the note says so. */
@@ -10160,7 +10202,7 @@ async function rebuildPart(fit) {
     /* Same test: a frame of EN 10219 SHS members weighed 3.16 kg in the default Aluminium 6061 while the profile table
        says 3.3 kg/m of steel. Every profile in the member table is a steel section standard (EN 10219, EN 10056,
        EN 10365), so a part built from members is steel unless the engineer picked a material. */
-    else if (!sb && !sp.materialPicked && (sp.features || []).some((x) => x.type === 'member' && !x.off) && sp.material !== 'steel') { sp.material = 'steel'; sp.materialFromSheet = 'member'; } }
+    else if (!sb && !sp.materialPicked && (sp.features || []).some((x) => (x.type === 'member' || x.type === 'stair') && !x.off) && sp.material !== 'steel') { sp.material = 'steel'; sp.materialFromSheet = 'member'; } }
   /* D4: deterministic pre-build sanity from the recipe + origins before the kernel is called. A conflict/fail blocks
    * the kernel; warnings pass through and stay visible in Checks and the contract panel. */
   /* PR S brief-first: with a brief on record the interface guard runs before a manual build,
@@ -10348,10 +10390,10 @@ function partTool(k, preset, label) {
   /* Manual test 21 Dec 2026: on a sheet-metal part (Base Flange + Edge Flange) Hole Wizard said "needs a body first"
    * and opened New Shape: only Box/Cylinder and Extrude counted as a body. Any step that made a solid counts, and so
    * does a part the kernel has already measured with a volume. */
-  const BODY_STEPS = ['shape', 'push', 'revolve', 'sweep', 'loft', 'gear', 'blades', 'volute', 'smbase', 'smconvert', 'member', 'surfthick', 'text', 'boss'];
+  const BODY_STEPS = ['shape', 'push', 'revolve', 'sweep', 'loft', 'gear', 'blades', 'volute', 'smbase', 'smconvert', 'member', 'stair', 'surfthick', 'text', 'boss'];
   const first = !(state.part.features.some((f) => BODY_STEPS.includes(f.type) && !f.off) || (typeof partInfo !== 'undefined' && partInfo && partInfo.vol > 0));
   /* Push/Pull, Revolve and Smart Dimension all work on a sketch before there is a body */
-  if (first && !['shape', 'gear', 'blades', 'volute', 'sketch', 'text', 'push', 'revolve', 'refplane', 'refaxis', 'csys', 'sweep', 'loft', 'rib', 'dim', 'surfext', 'surfrev', 'surfloft', 'surfsweep', 'surfplane', 'surfoffset', 'surfknit', 'surfthick', 'member', 'gusset', 'weld',
+  if (first && !['shape', 'gear', 'blades', 'volute', 'sketch', 'text', 'push', 'revolve', 'refplane', 'refaxis', 'csys', 'sweep', 'loft', 'rib', 'dim', 'surfext', 'surfrev', 'surfloft', 'surfsweep', 'surfplane', 'surfoffset', 'surfknit', 'surfthick', 'member', 'stair', 'gusset', 'weld',
     'smbase', 'smedge', 'smmiter', 'smbend', 'smunfold', 'smflatten', 'smrelief', 'smconvert'].includes(k)) { say(para(L(`${FEAT[k].en} needs a body first. Start with a primitive (Box, Cylinder…) or Sketch → Extruded Boss.`, `${FEAT[k].id} butuh body dulu. Mulai dengan primitive (Box, Cylinder…) atau Sketch → Extruded Boss.`), 'm')); k = 'shape'; preset = null; label = null; }
   if (k === 'push' && !state.part.features.some((f) => f.type === 'sketch')) { say(para(L('Extrude needs a sketch: draw one first.', 'Extrude butuh sketch: buat sketch dulu.'), 'm')); k = 'sketch'; preset = null; label = null; }
   if (k === 'revolve' && !state.part.features.some((f) => f.type === 'sketch')) { say(para(L('Revolve needs a sketch: draw the profile first.', 'Revolve butuh sketch: buat profilnya dulu.'), 'm')); k = 'sketch'; preset = null; label = null; }
@@ -13001,6 +13043,7 @@ const RIBBON = [
   ['weld', 'Weldments', 'Weldment', [
     ['Frame', [T('Structural Member', 'member', 'on', 'Standard profiles along straight sketch lines: SHS and CHS (EN 10219), L (EN 10056), UPN and IPE (EN 10365), each row naming its standard. Ends are cut at shared corners on request.', 'Profil standar sepanjang garis sketch lurus: SHS dan CHS (EN 10219), L (EN 10056), UPN dan IPE (EN 10365), tiap baris menyebut standarnya. Ujung dipotong di sudut bersama bila diminta.', 'Frame Generator', P('member')),
       T('Trim/Extend', 'trim', 'on', 'Cut a member back where another one runs through it: the cutter is the other profile along a straight sketch line, extended past the body by the distance you give. The kernel measures what it removed, and the step refuses when that cut would leave more than one solid — a cut through both walls of a hollow section splits it, and that is reported instead of being passed off as a part.', 'Potong member di tempat member lain menembusnya: pemotongnya profil member lain sepanjang garis sketch lurus, diperpanjang melewati body sejauh yang kamu beri. Kernel mengukur yang dibuang, dan langkahnya menolak bila potongan menyisakan lebih dari satu solid — potongan menembus kedua dinding penampang berongga memecahnya, dan itu dilaporkan, bukan dianggap part jadi.', 'Notch, Miter, Cope', { part: 'weldtrim' }), T('End Cap', 'endcap', 'on', 'A plate of the profile size at both ends of every member in the sketch.', 'Pelat seukuran profil di kedua ujung tiap member pada sketch.', '', P('endcap')),
+      T('Stair Frame', 'member', 'on', 'Two stringers and one tread per step from the run, rise, step count and width, every piece a sourced profile; riser and going are measured, the cut list and mass come from the kernel. Geometry only: no stair code (riser/going limits) is checked.', 'Dua stringer dan satu anak tangga per langkah dari panjang datar, tinggi, jumlah langkah dan lebar; tiap batang profil bersumber. Hanya geometri: aturan tangga tidak dicek.', 'stairs tangga', P('stair')),
       T('Gusset', 'gusset', 'on', 'A triangular plate on the top face of a corner: two legs along the faces and the thickness you type, extruded by the kernel and measured. The corner is read from two sketch lines that share an end at the X, Y you type.', 'Pelat segitiga di muka atas sebuah sudut: dua kaki sepanjang muka dan tebal yang kamu ketik, ditarik oleh kernel dan diukur. Sudutnya dibaca dari dua garis sketch yang berbagi ujung di X, Y yang kamu ketik.', '', P('gusset')), T('Weld Bead', 'weld', 'on', 'A fillet weld bead along the inside of a corner: leg length on both faces, the profile\'s own section height along the joint, extruded by the kernel and measured. Built on SHS, whose two faces meet at a right angle.', 'Bead las fillet di sepanjang sisi dalam sebuah sudut: panjang kaki di kedua muka, setinggi penampang profil sepanjang sambungan, ditarik oleh kernel dan diukur. Dibangun pada SHS, yang dua mukanya bertemu siku.', 'Fillet Weld', P('weld')),
       T('Cut List', 'list', 'on', 'Profile, length, quantity and mass for the shop, read from the members the kernel built.', 'Profil, panjang, jumlah, dan massa untuk bengkel, dibaca dari member yang dibangun kernel.', '', 'weldCutListShow')]]]],
   ['mold', 'Mold', 'Mold', [
