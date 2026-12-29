@@ -7523,6 +7523,25 @@ const PIPE_DN = {
   DN15: { od: 21.3, t: 2.6 }, DN20: { od: 26.9, t: 2.6 }, DN25: { od: 33.7, t: 3.2 }, DN32: { od: 42.4, t: 3.2 }, DN40: { od: 48.3, t: 3.2 },
   DN50: { od: 60.3, t: 3.6 }, DN65: { od: 76.1, t: 3.6 }, DN80: { od: 88.9, t: 4.0 }, DN100: { od: 114.3, t: 4.5 } };
 const PIPE_SRC = 'EN 10255:2004 medium series (M)';
+/* 29 Dec 2026 retest ("Piping: flange / valve / tee standar"): only rows read from a published table are here; any
+   other size is refused, never scaled. Each table names where its numbers come from.
+   Flange: EN 1092-1 type 11 (weld neck) PN16 — D outside, K bolt circle, n × L bolt holes (bolt size), C flange thickness,
+   d1 raised face Ø, f1 raised face height, H1 overall length, N1 neck Ø at the flange, A neck OD (= pipe OD).
+   Values as tabulated by wermac.org "Dimensions Weld Neck Flanges Type 11 PN16 DIN EN 1092/1" (A, B, G, K, C, H, M, F, E). */
+const FLANGE_PN16 = {
+  DN15: { D: 95, K: 65, n: 4, L: 14, bolt: 'M12', C: 16, d1: 45, f1: 2, H1: 38, N1: 32, A: 21.3 }, DN20: { D: 105, K: 75, n: 4, L: 14, bolt: 'M12', C: 18, d1: 58, f1: 2, H1: 40, N1: 40, A: 26.9 },
+  DN25: { D: 115, K: 85, n: 4, L: 14, bolt: 'M12', C: 18, d1: 68, f1: 2, H1: 40, N1: 46, A: 33.7 }, DN32: { D: 140, K: 100, n: 4, L: 18, bolt: 'M16', C: 18, d1: 78, f1: 2, H1: 42, N1: 56, A: 42.4 },
+  DN40: { D: 150, K: 110, n: 4, L: 18, bolt: 'M16', C: 18, d1: 88, f1: 3, H1: 45, N1: 64, A: 48.3 }, DN50: { D: 165, K: 125, n: 4, L: 18, bolt: 'M16', C: 18, d1: 102, f1: 3, H1: 45, N1: 74, A: 60.3 },
+  DN65: { D: 185, K: 145, n: 8, L: 18, bolt: 'M16', C: 18, d1: 122, f1: 3, H1: 45, N1: 92, A: 76.1 }, DN80: { D: 200, K: 160, n: 8, L: 18, bolt: 'M16', C: 20, d1: 138, f1: 3, H1: 50, N1: 105, A: 88.9 },
+  DN100: { D: 220, K: 180, n: 8, L: 18, bolt: 'M16', C: 20, d1: 158, f1: 3, H1: 52, N1: 131, A: 114.3 } };
+const FLANGE_SRC = 'EN 1092-1 type 11 PN16 (as tabulated by wermac.org, weld neck flanges type 11 PN16)';
+/* Equal tee: EN 10253-2:2007 Table 13, centre-to-end F by DN (D = pipe OD). */
+const TEE_F = { DN15: 25, DN20: 29, DN25: 38, DN32: 48, DN40: 57, DN50: 64, DN65: 76, DN80: 86 };
+const TEE_SRC = 'EN 10253-2:2007 Table 13 (equal tees)';
+/* Flanged valve: face-to-face of EN 558 basic series 1 (as listed for HEROSE type 03080 globe valves, PN16, DIN EN 558-1
+   Reihe 1). Only the face-to-face and the two PN16 flanges are standard; the body between them is a plain envelope. */
+const VALVE_FTF = { DN15: 130, DN20: 150, DN25: 160, DN32: 180, DN40: 200, DN50: 230, DN65: 290, DN80: 310, DN100: 350 };
+const VALVE_SRC = 'EN 558 basic series 1 face-to-face (HEROSE type 03080 data sheet, 2021-09)';
 const WELD_PROFILES = {
   'SHS 40x40x3': { kind: 'shs', w: 40, t: 3, src: 'EN 10219-2 SHS 40×40×3', A: 421, mpm: 3.30, tbl: 'EN 10219-2:2019, A 4.21 cm², 3.30 kg/m' },
   'SHS 50x50x3': { kind: 'shs', w: 50, t: 3, src: 'EN 10219-2 SHS 50×50×3', A: 541, mpm: 4.25, tbl: 'EN 10219-2:2019, A 5.41 cm², 4.25 kg/m' },
@@ -7891,6 +7910,12 @@ const FEAT = {
       N('nx', 'Cavities along X', 'Cavity sepanjang X', '', 1, { min: 1, max: 8, step: 1 }), N('ny', 'Cavities along Y', 'Cavity sepanjang Y', '', 1, { min: 1, max: 8, step: 1 }),
       N('gap', 'Steel between cavities', 'Baja antar cavity', 'mm', 15, { min: 1 })],
     label: (p) => `${L('Split at Z =', 'Bagi di Z =')} ${p.parting} mm · ${p.margin} mm ${L('block', 'blok')}${(+p.nx || 1) * (+p.ny || 1) > 1 ? ` · ${p.nx}×${p.ny}` : ''}` },
+  pipefit: { en: 'Pipe Fitting', id: 'Fitting Pipa', get fields() {
+      return [S('kind', 'Fitting', 'Fitting', [['flange', ['Weld-neck flange (EN 1092-1 PN16)', 'Flens weld-neck (EN 1092-1 PN16)']], ['tee', ['Equal tee (EN 10253-2)', 'Tee sama (EN 10253-2)']], ['valve', ['Flanged valve, face-to-face EN 558 series 1', 'Katup berflens, face-to-face EN 558 seri 1']]], 'flange'),
+        S('dn', 'Size', 'Ukuran', Object.keys(PIPE_DN).map((k) => [k, [`${k} — pipe OD ${PIPE_DN[k].od}`, `${k} — OD pipa ${PIPE_DN[k].od}`]]), 'DN50'),
+        S('axis', 'Along', 'Searah', [['X', ['X', 'X']], ['Y', ['Y', 'Y']], ['Z', ['Z', 'Z']]], 'X'),
+        N('x', 'X', 'X', 'mm', 0), N('y', 'Y', 'Y', 'mm', 0), N('z', 'Z', 'Z', 'mm', 0)]; },
+    label: (p) => `${{ flange: L('Flange', 'Flens'), tee: L('Tee', 'Tee'), valve: L('Valve', 'Katup') }[p.kind] || p.kind} ${p.dn}` },
   piperoute: { en: 'Pipe Route', id: 'Jalur Pipa', get fields() {
       const o = sketchOptions();
       return [S('sketch', 'Route (a 3D sketch or lines)', 'Jalur (sketch 3D atau garis)', o, o[o.length - 1][0]),
@@ -8219,7 +8244,7 @@ const FEAT = {
       S('kind', 'Show', 'Tampilkan', [['curv', ['Curvature map', 'Peta kelengkungan']], ['zebra', ['Isophote bands', 'Pita isophote']]])],
     label: (p) => (p.kind === 'zebra' ? L('Isophote bands', 'Pita isophote') : L('Curvature map', 'Peta kelengkungan')) },
 };
-const PART_TOOLS = ['shape', 'sketch', 'text', 'push', 'hole', 'edge', 'repeat', 'wall', 'boss', 'snapfit', 'bodies', 'revolve', 'sweep', 'loft', 'rib', 'thread', 'member', 'stair', 'endcap', 'gusset', 'weld', 'mold', 'parting', 'shutoff', 'shrink', 'draft', 'dim', 'scale', 'refplane', 'refaxis', 'csys', 'dome', 'split', 'curvepat', 'fillpat', 'wrap', 'measure',
+const PART_TOOLS = ['shape', 'sketch', 'text', 'push', 'hole', 'edge', 'repeat', 'wall', 'boss', 'snapfit', 'bodies', 'revolve', 'sweep', 'loft', 'rib', 'thread', 'member', 'stair', 'pipefit', 'endcap', 'gusset', 'weld', 'mold', 'parting', 'shutoff', 'shrink', 'draft', 'dim', 'scale', 'refplane', 'refaxis', 'csys', 'dome', 'split', 'curvepat', 'fillpat', 'wrap', 'measure',
   'surfext', 'surfrev', 'surfloft', 'surfsweep', 'surfplane', 'surfoffset', 'surfknit', 'surfthick',
   'smbase', 'smedge', 'smmiter', 'smbend', 'smunfold', 'smflatten', 'smrelief', 'smconvert',
   'surfbound', 'hem', 'jog', 'form', 'weldtrim', 'motion', 'sizes', 'curv']
@@ -9098,6 +9123,48 @@ async function buildPart(pArg) {
           + L(`${q.dn} OD ${pd.od} × ${pd.t} (${PIPE_SRC}): ${straights.length} straight pipe(s) ${straights.map((x) => f(x, 1)).join(' + ')} mm and ${elbows.length} elbow(s) ${elbows.map((e) => f(e.deg, 1) + '°').join(', ')} at R ${f(Rb, 1)} mm (assumed ${f(+q.rf || 1.5, 2)} × OD); centreline ${f(lenC, 1)} mm, steel ${f(vol / 1000, 2)} cm³ = ${f(vol * 7.85e-6, 3)} kg at 7.85 kg/dm³ (kernel volume).`,
             `${q.dn} OD ${pd.od} × ${pd.t} (${PIPE_SRC}): ${straights.length} pipa lurus ${straights.map((x) => f(x, 1)).join(' + ')} mm dan ${elbows.length} elbow ${elbows.map((e) => f(e.deg, 1) + '°').join(', ')} pada R ${f(Rb, 1)} mm (asumsi ${f(+q.rf || 1.5, 2)} × OD); garis tengah ${f(lenC, 1)} mm, baja ${f(vol / 1000, 2)} cm³ = ${f(vol * 7.85e-6, 3)} kg pada 7,85 kg/dm³ (volume kernel).`);
         void A;
+      } else if (ft.type === 'pipefit') {
+        const pd = PIPE_DN[q.dn], ax = q.axis === 'Y' ? [0, 1, 0] : q.axis === 'Z' ? [0, 0, 1] : [1, 0, 0], o = [+q.x || 0, +q.y || 0, +q.z || 0];
+        if (!pd) throw new Error(L('Pick a size from the EN 10255 table.', 'Pilih ukuran dari tabel EN 10255.'));
+        const tube = (r0, ri, len, at, dir) => { const c = R.makeCylinder(r0, len, at, dir); return ri > 0 ? c.cut(R.makeCylinder(ri, len + 2, at.map((v, k) => v - dir[k]), dir)) : c; };
+        const along = (d) => o.map((v, k) => v + ax[k] * d);
+        /* a weld-neck flange: the face at `at`, the neck running along `dir` from the back of the flange to the weld end */
+        const flangeAt = (fl, at, dir) => { const bore = pd.od / 2 - pd.t;
+          let s0 = R.makeCylinder(fl.D / 2, fl.C, at, dir).fuse(R.makeCylinder(fl.d1 / 2, fl.f1, at.map((v, k) => v - dir[k] * fl.f1), dir));
+          const neckL = fl.H1 - fl.C, n0 = at.map((v, k) => v + dir[k] * fl.C);
+          const Fn = memberFrame(dir, null), circ = (r, at2) => R.drawCircle(r).sketchOnPlane(new R.Plane(at2, Fn.ey, dir));
+          const cone = circ(fl.N1 / 2, n0).loftWith(circ(fl.A / 2, n0.map((v, k) => v + dir[k] * neckL)), { ruled: true });
+          s0 = s0.fuse(cone).cut(R.makeCylinder(bore, fl.H1 + fl.f1 + 2, at.map((v, k) => v - dir[k] * (fl.f1 + 1)), dir));
+          const F = memberFrame(dir, null);
+          for (let i = 0; i < fl.n; i++) { const t = 2 * Math.PI * (i + 0.5) / fl.n, c = at.map((v, k) => v + (F.ey[k] * Math.cos(t) + F.ez[k] * Math.sin(t)) * fl.K / 2 - dir[k] * (fl.f1 + 1));
+            s0 = s0.cut(R.makeCylinder(fl.L / 2, fl.C + fl.f1 + 2, c, dir)); }
+          return s0; };
+        let shape, rec, src;
+        if (q.kind === 'flange') {
+          const fl = FLANGE_PN16[q.dn]; if (!fl) throw new Error(L(`${q.dn} is not in the sourced EN 1092-1 PN16 table here (not_checked): no flange is drawn rather than a scaled one.`, `${q.dn} tidak ada di tabel EN 1092-1 PN16 bersumber (not_checked): flens tidak digambar daripada diskalakan.`));
+          shape = flangeAt(fl, o, ax); rec = { ...fl }; src = FLANGE_SRC;
+        } else if (q.kind === 'tee') {
+          const F0 = TEE_F[q.dn]; if (!F0) throw new Error(L(`${q.dn} is not in the sourced EN 10253-2 equal-tee table here (DN15–DN80); not_checked.`, `${q.dn} tidak ada di tabel tee sama EN 10253-2 bersumber (DN15–DN80); not_checked.`));
+          const r0 = pd.od / 2, ri = r0 - pd.t, br = memberFrame(ax, null).ez;
+          const run = R.makeCylinder(r0, 2 * F0, along(-F0), ax).fuse(R.makeCylinder(r0, F0, o, br));
+          shape = run.cut(R.makeCylinder(ri, 2 * F0 + 2, along(-F0 - 1), ax)).cut(R.makeCylinder(ri, F0 + 1, o, br));
+          rec = { F: F0, D: pd.od, T: pd.t, branch: br.map((x) => +x.toFixed(6)) }; src = TEE_SRC + '; wall ' + PIPE_SRC;
+        } else {
+          const ftf = VALVE_FTF[q.dn], fl = FLANGE_PN16[q.dn]; if (!ftf || !fl) throw new Error(L(`${q.dn} is not in the sourced EN 558 series 1 table here; not_checked.`, `${q.dn} tidak ada di tabel EN 558 seri 1 bersumber; not_checked.`));
+          /* two flange discs on the faces (raised face outward), a plain body between them: body Ø = flange D × 0.8 is an envelope, assumed */
+          const disc = (at, dir) => { let d0 = R.makeCylinder(fl.D / 2, fl.C, at, dir).fuse(R.makeCylinder(fl.d1 / 2, fl.f1, at.map((v, k) => v - dir[k] * fl.f1), dir)); const F = memberFrame(dir, null);
+            for (let i = 0; i < fl.n; i++) { const t = 2 * Math.PI * (i + 0.5) / fl.n, c = at.map((v, k) => v + (F.ey[k] * Math.cos(t) + F.ez[k] * Math.sin(t)) * fl.K / 2 - dir[k] * (fl.f1 + 1)); d0 = d0.cut(R.makeCylinder(fl.L / 2, fl.C + fl.f1 + 2, c, dir)); } return d0; };
+          const a0 = along(-ftf / 2 + fl.f1), a1 = along(ftf / 2 - fl.f1), nax = ax.map((x) => -x), bodyR = fl.D * 0.4;
+          shape = disc(a0, ax).fuse(disc(a1, nax)).fuse(R.makeCylinder(bodyR, ftf - 2 * (fl.f1 + fl.C), along(-ftf / 2 + fl.f1 + fl.C), ax));
+          shape = shape.cut(R.makeCylinder(pd.od / 2 - pd.t, ftf + 2, along(-ftf / 2 - 1), ax));
+          rec = { FTF: ftf, flange: { D: fl.D, K: fl.K, n: fl.n, L: fl.L, bolt: fl.bolt, C: fl.C }, body_d_assumed: 2 * bodyR }; src = VALVE_SRC + '; flanges ' + FLANGE_SRC;
+        }
+        apply(shape, 'add');
+        const vol = R.measureVolume(shape), bbv = shape.boundingBox.bounds, len = Math.max(...[0, 1, 2].map((k) => (bbv[1][k] - bbv[0][k]) * Math.abs(ax[k])));
+        ft.fitting = { kind: q.kind, dn: q.dn, ...rec, source: src, vol, length_along_mm: len, origin: 'catalog' };
+        ft.note = q.kind === 'flange' ? L(`Weld-neck flange ${q.dn} PN16: D ${rec.D}, bolt circle ${rec.K}, ${rec.n} × Ø${rec.L} (${rec.bolt}), thickness ${rec.C}, raised face Ø${rec.d1} × ${rec.f1}, length ${rec.H1} mm (${src}). Kernel volume ${f(vol / 1000, 1)} cm³.`, `Flens weld-neck ${q.dn} PN16: D ${rec.D}, lingkar baut ${rec.K}, ${rec.n} × Ø${rec.L} (${rec.bolt}), tebal ${rec.C}, raised face Ø${rec.d1} × ${rec.f1}, panjang ${rec.H1} mm (${src}). Volume kernel ${f(vol / 1000, 1)} cm³.`)
+          : q.kind === 'tee' ? L(`Equal tee ${q.dn}: centre-to-end ${rec.F} mm on the run and the branch, OD ${rec.D} × ${rec.T} (${src}). Kernel volume ${f(vol / 1000, 1)} cm³.`, `Tee sama ${q.dn}: pusat-ke-ujung ${rec.F} mm di run dan cabang, OD ${rec.D} × ${rec.T} (${src}). Volume kernel ${f(vol / 1000, 1)} cm³.`)
+          : L(`Flanged valve ${q.dn} PN16: face-to-face ${rec.FTF} mm (${VALVE_SRC}), flanges D ${rec.flange.D}, ${rec.flange.n} × ${rec.flange.bolt} on Ø${rec.flange.K}. The body between the flanges is a plain envelope Ø${f(rec.body_d_assumed, 0)} (assumed, not a valve design): use it for space and the flange interface, not for the valve itself.`, `Katup berflens ${q.dn} PN16: face-to-face ${rec.FTF} mm (${VALVE_SRC}), flens D ${rec.flange.D}, ${rec.flange.n} × ${rec.flange.bolt} pada Ø${rec.flange.K}. Body di antara flens adalah selubung polos Ø${f(rec.body_d_assumed, 0)} (asumsi, bukan desain katup): pakai untuk ruang dan antarmuka flens, bukan untuk katupnya.`);
       } else if (ft.type === 'moldtool') {
         /* 100-design test (28 Dec): the inserts a real mould needs, cut from the halves in the kernel. Every insert is a
            separate solid; what it takes out of the core or cavity is put in it, so the steel is conserved and checked. */
@@ -10432,10 +10499,10 @@ function partTool(k, preset, label) {
   /* Manual test 21 Dec 2026: on a sheet-metal part (Base Flange + Edge Flange) Hole Wizard said "needs a body first"
    * and opened New Shape: only Box/Cylinder and Extrude counted as a body. Any step that made a solid counts, and so
    * does a part the kernel has already measured with a volume. */
-  const BODY_STEPS = ['shape', 'push', 'revolve', 'sweep', 'loft', 'gear', 'blades', 'volute', 'smbase', 'smconvert', 'member', 'stair', 'surfthick', 'text', 'boss'];
+  const BODY_STEPS = ['shape', 'push', 'revolve', 'sweep', 'loft', 'gear', 'blades', 'volute', 'smbase', 'smconvert', 'member', 'stair', 'pipefit', 'piperoute', 'surfthick', 'text', 'boss'];
   const first = !(state.part.features.some((f) => BODY_STEPS.includes(f.type) && !f.off) || (typeof partInfo !== 'undefined' && partInfo && partInfo.vol > 0));
   /* Push/Pull, Revolve and Smart Dimension all work on a sketch before there is a body */
-  if (first && !['shape', 'gear', 'blades', 'volute', 'sketch', 'text', 'push', 'revolve', 'refplane', 'refaxis', 'csys', 'sweep', 'loft', 'rib', 'dim', 'surfext', 'surfrev', 'surfloft', 'surfsweep', 'surfplane', 'surfoffset', 'surfknit', 'surfthick', 'member', 'stair', 'gusset', 'weld',
+  if (first && !['shape', 'gear', 'blades', 'volute', 'sketch', 'text', 'push', 'revolve', 'refplane', 'refaxis', 'csys', 'sweep', 'loft', 'rib', 'dim', 'surfext', 'surfrev', 'surfloft', 'surfsweep', 'surfplane', 'surfoffset', 'surfknit', 'surfthick', 'member', 'stair', 'pipefit', 'piperoute', 'gusset', 'weld',
     'smbase', 'smedge', 'smmiter', 'smbend', 'smunfold', 'smflatten', 'smrelief', 'smconvert'].includes(k)) { say(para(L(`${FEAT[k].en} needs a body first. Start with a primitive (Box, Cylinder…) or Sketch → Extruded Boss.`, `${FEAT[k].id} butuh body dulu. Mulai dengan primitive (Box, Cylinder…) atau Sketch → Extruded Boss.`), 'm')); k = 'shape'; preset = null; label = null; }
   if (k === 'push' && !state.part.features.some((f) => f.type === 'sketch')) { say(para(L('Extrude needs a sketch: draw one first.', 'Extrude butuh sketch: buat sketch dulu.'), 'm')); k = 'sketch'; preset = null; label = null; }
   if (k === 'revolve' && !state.part.features.some((f) => f.type === 'sketch')) { say(para(L('Revolve needs a sketch: draw the profile first.', 'Revolve butuh sketch: buat profilnya dulu.'), 'm')); k = 'sketch'; preset = null; label = null; }
@@ -12217,7 +12284,7 @@ function skClick(pt) {
   const a = skSession(); if (!a) return; const p = a.p;
   const ents = p.ents || [];
   /* S21b: with Mirror or Pattern open a click is a selection, not a new entity */
-  if (a.tool === 'smirror' || a.tool === 'spat') {
+  if (a.tool === 'smirror' || a.tool === 'spat' || a.tool === 'sblock') {
     const hit = p1Hit(pt, ents, 2.5);
     if (hit) skSel = skSel.includes(hit.id) ? skSel.filter((x) => x !== hit.id) : [...skSel, hit.id].slice(-20);
     renderCad(); return;
@@ -12631,11 +12698,11 @@ function renderSketchPanel(pr) {
   if ((a.undo || []).length) pr.append(h('div', { class: 'sktools' }, h('button', { class: 'chip', onclick: skCorrectUndo }, L('Undo correction', 'Batalkan koreksi') + ` (${(a.undo || []).length})`)));
   pr.append(h('h3', null, L('Sketch entities', 'Entitas sketch')));
   const skItem = (e) => {
-    const kind = e.t === 'line' ? (e.c ? L('Centerline', 'Centerline') : L('Line', 'Garis')) : e.t === 'arc' ? L('Arc', 'Busur') : L('Point', 'Titik');
-    const size = e.t === 'point' ? `${f(e.p[0], 1)}, ${f(e.p[1], 1)}` : `${f(p1Length(e), 1)} mm${e.t === 'arc' ? ' · R' + f(p1Radius(e), 1) : ''}`;
-    return h('li', { class: skSel.includes(e.id) ? 'on' : '', onclick: () => { const cap = (a.tool === 'smirror' || a.tool === 'spat') ? 200 : 2;
+    const kind = e.t === 'line' ? (e.c ? L('Centerline', 'Centerline') : L('Line', 'Garis')) : e.t === 'arc' ? L('Arc', 'Busur') : e.t === 'circle' ? L('Circle', 'Lingkaran') : e.t === 'spline' ? 'Spline' : L('Point', 'Titik');
+    const size = e.t === 'point' ? `${f(e.p[0], 1)}, ${f(e.p[1], 1)}` : e.t === 'circle' ? `Ø${f(2 * e.r, 1)} mm` : e.t === 'spline' ? `${(e.pts || []).length} ${L('points', 'titik')}` : `${f(p1Length(e), 1)} mm${e.t === 'arc' ? ' · R' + f(p1Radius(e), 1) : ''}`;
+    return h('li', { class: skSel.includes(e.id) ? 'on' : '', 'data-sk-ent': e.id, onclick: () => { const cap = (a.tool === 'smirror' || a.tool === 'spat' || a.tool === 'sblock') ? 200 : 2;
       skSel = skSel.includes(e.id) ? skSel.filter((x) => x !== e.id) : [...skSel, e.id].slice(-cap); renderCad(); requestAnimationFrame(skOverlay); } },
-      h('b', null, kind), h('span', null, size));
+      h('b', null, kind + (e.blk ? ' · ' + e.blk.n : '')), h('span', null, size));
   };
   pr.append(h('ol', { class: 'sklist' }, ...(ents.length ? ents.map(skItem) : [h('li', { class: 'pempty' }, L('Nothing yet: pick Line and click two points.', 'Belum ada: pilih Line lalu klik dua titik.'))])));
   if ((p.dims || []).length) pr.append(h('p', { class: 'hint' }, L('Dimensions: ', 'Dimensi: ') + p.dims.map((d) => `${d.t} ${d.value}`).join(' · ')));
@@ -13167,6 +13234,7 @@ const RIBBON = [
       T('Shrinkage Scale', 'scale', 'on', 'Scale the part by the mould shrinkage: the kernel scales the body by (1 + s) about a point you choose, and the step reports the volume and the size before and after. The factor comes from the material table (marked typical, with its range) or from what you type.', 'Skala part dengan susut cetak: kernel menskalakan body sebesar (1 + s) terhadap titik yang kamu pilih, dan langkahnya melaporkan volume serta ukuran sebelum dan sesudah. Faktornya dari tabel material (ditandai tipikal, dengan rentangnya) atau dari angka yang kamu ketik.', '', P('shrink'))]]]],
   ['pipe', 'Piping', 'Perpipaan', [
     ['Route', [T('3D Sketch', 'sketch', 'on', 'A path through points x, y, z typed in world coordinates: the route of a pipe, a frame or a sweep.', 'Lintasan lewat titik x, y, z dalam koordinat dunia: jalur pipa, rangka, atau sweep.', '3d sketch path route', P('sketch', { prof: '3d' })),
+      T('Pipe Fitting', 'member', 'on', 'A standard fitting at a point: weld-neck flange (EN 1092-1 PN16), equal tee (EN 10253-2) or a flanged valve envelope (face-to-face EN 558 series 1). Only sizes in the sourced tables; any other is refused as not_checked.', 'Fitting standar di satu titik: flens weld-neck (EN 1092-1 PN16), tee sama (EN 10253-2) atau selubung katup berflens (face-to-face EN 558 seri 1). Hanya ukuran di tabel bersumber.', 'flange valve tee fitting flens katup', P('pipefit')),
       T('Pipe Route', 'member', 'on', 'A steel pipe along a route: EN 10255 sizes by DN, a real elbow at every bend (radius you set, 1.5 × OD assumed), straight pipes between; clashes with earlier routes are measured by the kernel.', 'Pipa baja sepanjang jalur: ukuran EN 10255 per DN, elbow nyata di setiap tekukan (radius yang kamu atur, asumsi 1,5 × OD), pipa lurus di antaranya; tabrakan dengan jalur sebelumnya diukur kernel.', 'pipe route elbow DN', P('piperoute')),
       T('Spool BOM', 'list', 'on', 'The pipe pieces, elbows, lengths and mass of every route, for the shop.', 'Potongan pipa, elbow, panjang, dan massa setiap jalur, untuk bengkel.', 'spool bom pipe list', 'pipeBom')]]]],
   ['asm', 'Assembly', 'Assembly', [
