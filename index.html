@@ -2216,6 +2216,13 @@ self.onmessage = async (e) => {
       self.postMessage({ id: m.id, mesh, vol: vp.vol, com: vp.com, area: R.measureArea(shape), bounds: bounds(shape), valid: valid(shape), solids: solids(shape), probes: [] }, [mesh.v.buffer, mesh.t.buffer]);
       return;
     }
+    if (m.t === 'fuseStep') {
+      /* 29 Dec retest: a heavy boolean (the Blade Ring hub + all blades) froze the page for many seconds. It runs here,
+         off the page's thread, on STEP copies of the two shapes, and the result goes back as STEP. */
+      const a = await R.importSTEP(new Blob([m.a])), b = await R.importSTEP(new Blob([m.b]));
+      const out = await a.fuse(b).blobSTEP().arrayBuffer();
+      self.postMessage({ id: m.id, step: out }, [out]); return;
+    }
     if (m.t === 'circles') {
       /* v67: full circles of the last solid, for the holes a DFM check is told about */
       const circles = []; try { const oc = R.getOC(); for (const e of last.edges) { if (e.geomType !== 'CIRCLE') continue;
@@ -8744,8 +8751,15 @@ async function buildPart(pArg) {
         const r1 = hubR - 1, rootS = outlineSketch(R, foil(c1, +q.b1 || 0), 'YZ', r1), tipS = outlineSketch(R, foil(c2, +q.b2 || 0), 'YZ', tipR);
         const blade = rootS.loftWith(tipS, { ruled: true });
         let ringS = R.makeCylinder(hubR, H, [0, 0, 0], [0, 0, 1]);
-        for (let i = 0; i < n; i++) { ringS = ringS.fuse(blade.clone().rotate(360 * i / n, [0, 0, 0], [0, 0, 1]));
-          if (await stepYield(L(`blade ${i + 1}/${n}`, `bilah ${i + 1}/${n}`))) break; }
+        /* 29 Dec retest: fusing the blades one by one re-processed the growing ring each time (12 blades 34 s, 36 blades
+           286 s, up to 17 s frozen per blade). The blades do not touch one another, so they go to the hub in one
+           boolean with all of them as a compound: one pass instead of n. */
+        const copies = []; let bladeStop = false;
+        for (let i = 0; i < n; i++) { copies.push(blade.clone().rotate(360 * i / n, [0, 0, 0], [0, 0, 1]));
+          if (await stepYield(L(`blade ${i + 1}/${n}`, `bilah ${i + 1}/${n}`))) { bladeStop = true; break; } }
+        if (!bladeStop) { await stepYield(L(`joining ${n} blades to the hub`, `menyatukan ${n} bilah ke hub`));
+          const comp = R.makeCompound(copies), viaW = typeof workerFuse === 'function' && typeof window !== 'undefined' ? await workerFuse(R, ringS, comp) : null;
+          ringS = viaW || ringS.fuse(comp); }
         ringS = ringS.translate(+q.x || 0, +q.y || 0, +q.z || 0);
         apply(ringS, body ? (q.op || 'add') : 'add');
         ft.blades = { count: n, hub_diameter_mm: 2 * hubR, tip_diameter_mm: 2 * tipR, naca: code, chord_root_mm: c1, chord_tip_mm: c2, stagger_root_deg: +q.b1 || 0, stagger_tip_deg: +q.b2 || 0, loft: 'ruled root → tip', aerodynamics_checked: false };
@@ -13482,6 +13496,16 @@ function genCall(msg, ms) {
     genWait[id] = { res, rej, to: setTimeout(() => { delete genWait[id]; if (genW === w) { w.terminate(); genW = null; } rej(new Error(L(`stopped after ${ms / 1000} s: the code took too long`, `dihentikan setelah ${ms / 1000} detik: kodenya terlalu lama`))); }, ms) };
     w.postMessage({ ...msg, id }); });
 }
+/* 29 Dec retest: fuse two shapes in the second kernel (worker) so the page keeps answering; null when the worker is
+   not available, and the caller then fuses on the page as before. The result is the same OCCT boolean. */
+async function workerFuse(R, a, b, ms) {
+  try { if (typeof Worker === 'undefined' || !$('#genWorkerSrc')) return null;
+    await genWorker();
+    const [ba, bb] = await Promise.all([a.blobSTEP().arrayBuffer(), b.blobSTEP().arrayBuffer()]);
+    const r = await genCall({ t: 'fuseStep', a: ba, b: bb }, ms || 300000);
+    const sh = await R.importSTEP(new Blob([r.step]));
+    return sh && typeof sh.mesh === 'function' ? sh : null;
+  } catch (e) { return null; } }
 /* free the second kernel when no generated part has been used for 3 minutes */
 function genTouch() { clearTimeout(genIdle); genIdle = setTimeout(() => { if (genW && !genBusy && !(state.part && state.part.gen)) { genW.terminate(); genW = null; } }, 180000); }
 const genParamVals = (g) => Object.fromEntries(g.params.map((p) => [p.k, +p.v]));
@@ -25096,7 +25120,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
       return asmSnap(assyFaceTable(R, inf), a.info.filter((x) => x.ok && x.cid !== cid).map((x) => ({ cid: x.cid, name: (a.comps.find((q) => q.cid === x.cid) || {}).name, tab: assyFaceTable(R, x) })), d, Math.max(1.5, diag * 0.04)); },
     dragMode: (on) => { asmDrag = on ? { on: false } : null; asmClick = null; renderCad(); }, hoverAt: async (x, y) => { const hv = await assyHoverAt(x, y); return hv ? { cid: hv.cid, name: hv.name, type: hv.rec && hv.rec.type, r: hv.rec && hv.rec.r, rec: hv.rec ? { n: hv.rec.n || null } : null } : null; }, busy: () => assyBusy,
     viewer: () => viewer, undo: () => asmUndoPlacement(), undoDepth: () => ((state.assy2 && state.assy2._undo) || []).length, patternArgs: () => ASM_ARGS.pattern, insertBolt: (M, len) => assyInsertBolt(M, len), autoMate: (m, t, type) => asmMateRun({ moving: m, target: t, type }), clashStats: () => state.assy2 && state.assy2.clashStats, pairCacheClear: () => ASM_PAIR_CACHE.clear(), turnAbout: (c, o, d, deg) => assyTurnAbout(c, o, d, deg), clickOpt: asmClickOpt,
-    nutWasher: (k, M) => assyInsertNutWasher(k, M), keyPart: (i) => stdKeyPart(i), sealPart: (i) => stdSealPart(i), clashFeatures: (x, y) => asmClashFeatures(state.assy2, x, y), drawing: () => asmDrawingSVG(state.assy2), STD_KEYS, STD_SEALS }, vis: { VIS, visModal, visShapeMatch }, tools: { featDefaults: (t) => Object.fromEntries(((typeof FEAT[t].fields === "function" ? FEAT[t].fields() : FEAT[t].fields) || []).map((x) => [x.k, x.def])), dxfToEnts: (t) => { let n = 0; return dxfToEnts(t, () => 'd' + (++n)); }, skImportDxf: (t, n) => skImportDxf(t, n), feaPressure: (x, v) => feaPressure(x, v), ribWhyOf: (n) => { for (const tab of RIBBON) for (const g of (tab[3] || [])) for (const t of ((g && g[1]) || [])) if (t && t.n === n) return ribWhy(t); return null; }, pipeBom: () => pipeBomShow(), pipeSpool: () => pipeSpool(state.part && state.part.features), mouldTools: () => ((lastKernelBuild && lastKernelBuild.tools) || []).map((x) => ({ name: x.name, vol: lastKernelBuild.R.measureVolume(x.shape) })), exportMould: () => exportMould(), sheet2: (o) => partSheet2SVG(state.part, o), partBusy: () => partBusy, partSeq: () => partSeq, p1Solve: (e, r, d) => p1Solve(e, r, d), p1Conflicts: (e, r, d) => p1Conflicts(e, r, d), p1TryAdd: (a, x) => p1TryAdd(a, x), splineSegs: (pts) => p1SplineSegs({ pts }), formFields: () => FEAT.form.fields, openPartFea: () => ribAct('partFea'), autoFixBox, libPart, LIB_PARTS, requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
+    nutWasher: (k, M) => assyInsertNutWasher(k, M), keyPart: (i) => stdKeyPart(i), sealPart: (i) => stdSealPart(i), clashFeatures: (x, y) => asmClashFeatures(state.assy2, x, y), drawing: () => asmDrawingSVG(state.assy2), STD_KEYS, STD_SEALS }, vis: { VIS, visModal, visShapeMatch }, tools: { feaFaces: () => { const m = feaMeshNow(); if (!m) return []; const map = feaTriFace(m); return [...new Set(Array.from(map))].filter((x) => x >= 0).map((id) => ({ face: id, desc: feaFaceDesc(m, map, id) })); }, featDefaults: (t) => Object.fromEntries(((typeof FEAT[t].fields === "function" ? FEAT[t].fields() : FEAT[t].fields) || []).map((x) => [x.k, x.def])), dxfToEnts: (t) => { let n = 0; return dxfToEnts(t, () => 'd' + (++n)); }, skImportDxf: (t, n) => skImportDxf(t, n), feaPressure: (x, v) => feaPressure(x, v), ribWhyOf: (n) => { for (const tab of RIBBON) for (const g of (tab[3] || [])) for (const t of ((g && g[1]) || [])) if (t && t.n === n) return ribWhy(t); return null; }, pipeBom: () => pipeBomShow(), pipeSpool: () => pipeSpool(state.part && state.part.features), mouldTools: () => ((lastKernelBuild && lastKernelBuild.tools) || []).map((x) => ({ name: x.name, vol: lastKernelBuild.R.measureVolume(x.shape) })), exportMould: () => exportMould(), sheet2: (o) => partSheet2SVG(state.part, o), partBusy: () => partBusy, partSeq: () => partSeq, p1Solve: (e, r, d) => p1Solve(e, r, d), p1Conflicts: (e, r, d) => p1Conflicts(e, r, d), p1TryAdd: (a, x) => p1TryAdd(a, x), splineSegs: (pts) => p1SplineSegs({ pts }), formFields: () => FEAT.form.fields, openPartFea: () => ribAct('partFea'), autoFixBox, libPart, LIB_PARTS, requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
 /* D4: expose the API only after kernel/sanity.mjs (and its hashed catalog) has loaded, so every spec and door sees
  * the same shared judge from the first call. */

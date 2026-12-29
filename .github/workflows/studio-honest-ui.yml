@@ -89,6 +89,7 @@ jobs:
           if [ -f tests/assembly-clash-feature-28des.spec.mjs ]; then files+=(tests/assembly-clash-feature-28des.spec.mjs); fi
           if [ -f tests/design100-28des.spec.mjs ]; then files+=(tests/design100-28des.spec.mjs); fi
           if [ -f tests/item1-mate-add-28des.spec.mjs ]; then files+=(tests/item1-mate-add-28des.spec.mjs); fi
+          if [ -f tests/designer-29des.spec.mjs ]; then files+=(tests/designer-29des.spec.mjs); fi
           if [ -f tests/sanity-copy.mjs ]; then files+=(tests/sanity-copy.mjs); fi
           if [ ${#files[@]} -eq 0 ]; then echo "no honest-UI specs in this branch"; exit 0; fi
           for f in "${files[@]}"; do
