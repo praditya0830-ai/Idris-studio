@@ -8586,7 +8586,7 @@ async function buildPart(pArg) {
   const srfInset = (sk, t) => profile(sk.s).offset(-Math.abs(t), { lineJoinType: 'intersection' }).sketchOnPlane(sk.s.plane, sk.at);
   const srfPrism = (wire, dir, len) => { const m = new OC3.BRepPrimAPI_MakePrism(wire.wrapped, new OC3.gp_Vec(dir[0] * len, dir[1] * len, dir[2] * len)); m.Build(); return R.cast(m.Shape()); };
   const srfThru = (wires, solid) => { const m = new OC3.BRepOffsetAPI_ThruSections(!!solid, false, 1e-6); wires.forEach((w) => m.AddWire(w.wrapped)); m.Build(); if (!m.IsDone() || !m.Shape) throw new Error('thru'); return R.cast(m.Shape()); };
-  const srfRevol = (wire, org, dir, deg) => { const m = new OC3.BRepPrimAPI_MakeRevol(wire.wrapped, new OC3.gp_Ax1(new OC3.gp_Pnt(org[0], org[1], org[2]), new OC3.gp_Dir(dir[0], dir[1], dir[2])), deg * Math.PI / 180); m.Build(); return R.cast(m.Shape()); };
+  const srfRevol = (wire, org, dir, deg) => { /* 29 Dec: with three arguments the binding took the full-turn overload (the angle read as Copy), so 180° gave 360°; the fourth argument picks (S, A, angle, copy) */ const m = new OC3.BRepPrimAPI_MakeRevol(wire.wrapped, new OC3.gp_Ax1(new OC3.gp_Pnt(org[0], org[1], org[2]), new OC3.gp_Dir(dir[0], dir[1], dir[2])), deg * Math.PI / 180, false); m.Build(); return R.cast(m.Shape()); };
   const srfOffsetShape = (sh, d) => { const m = new OC3.BRepOffsetAPI_MakeOffsetShape(); m.PerformByJoin(sh.wrapped, d, 1e-3, OC3.BRepOffset_Mode.BRepOffset_Skin, true, false, OC3.GeomAbs_JoinType.GeomAbs_Arc); if (!m.IsDone()) throw new Error('offset'); return R.cast(m.Shape()); };
   const srfSew = (shapes) => { if (shapes.length === 1) return shapes[0]; const m = new OC3.BRepBuilderAPI_Sewing(1e-4); shapes.forEach((x) => m.Add(x.wrapped)); m.Perform(); return R.cast(m.SewedShape()); };
   const srfBody = () => (surfs.length ? srfSew(surfs.map((x) => x.sh)) : null);
@@ -9597,12 +9597,17 @@ async function buildPart(pArg) {
       } else if (ft.type === 'surfext') {
         /* S15: the profile wire is pushed along the sketch normal, so the kernel gives a real shell (four side faces
            for a rectangle). The wall is the full prism minus the same prism on the profile offset by the thickness. */
-        const A = pickSketch(q.sketch), len = pos(q.len), P = srfOn(A);
-        const sh = srfPrism(P.wire, P.dir, len);
+        const A = pickSketch(q.sketch), len = pos(q.len);
+        /* 29 Dec retest ("Surface: thicken rapuh"): an open chain (an L, an arc) is the usual profile of an extruded
+           surface, and it was refused as "no closed loop". It is pushed as an open wire; Thicken then offsets the sheet
+           by the kernel (no profile inset, which only a closed loop has). */
+        let P = null, openSk = null; try { P = srfOn(A); } catch (e) {
+          const od = A.s.prof === 'ents' ? p1PathDrawing(R, A.s.ents || []) : null; if (!od) throw e; openSk = od.sketchOnPlane(...plArg(A.s.plane, A.at)); }
+        const sh = P ? srfPrism(P.wire, P.dir, len) : srfPrism(openSk.wire, v3(openSk.defaultDirection), len);
         const area = R.measureArea(sh);
         if (!(area > 0)) throw new Error(L('That profile made an empty surface: pick a closed sketch.', 'Profil itu menghasilkan surface kosong: pilih sketch tertutup.'));
-        surfs.push({ sh, wall: (t) => P.sk.extrude(len).cut(srfInset(A, t).extrude(len)) });
-        ft.surf = { kind: 'ext', area, len };
+        surfs.push(P ? { sh, wall: (t) => P.sk.extrude(len).cut(srfInset(A, t).extrude(len)) } : { sh });
+        ft.surf = { kind: 'ext', area, len, open: !P };
         ft.note = L(`Extruded surface ${f(len, 2)} mm: area ${f(area, 1)} mm² (kernel). Thicken turns it into a wall.`, `Surface tarik ${f(len, 2)} mm: luas ${f(area, 1)} mm² (kernel). Thicken mengubahnya jadi dinding.`);
         A.f.note = L(`Surface for step ${p.features.indexOf(ft) + 1}.`, `Surface untuk langkah ${p.features.indexOf(ft) + 1}.`);
         if (sketch && sketch.s === A.s) { sketch.used = true; sketch = null; }
@@ -9664,11 +9669,12 @@ async function buildPart(pArg) {
         if (!(ang > 0 && ang <= 360)) throw new Error(L('The angle must be above 0\u00b0 and at most 360\u00b0.', 'Sudut harus di atas 0\u00b0 dan paling besar 360\u00b0.'));
         const pl = A.s.plane, at = A.at, org = pl === 'XY' ? [0, 0, at] : pl === 'XZ' ? [0, at, 0] : [at, 0, 0];
         const dir = q.axis === 'X' ? [1, 0, 0] : q.axis === 'Y' ? [0, 1, 0] : [0, 0, 1];
-        const P = srfOn(A);
+        /* 29 Dec retest: an open chain (a vase or bowl wall) is the usual revolved-surface profile; it was refused. */
+        let P = null; try { P = srfOn(A); } catch (e) { const od = A.s.prof === 'ents' ? p1PathDrawing(R, A.s.ents || []) : null; if (!od) throw e; P = { wire: od.sketchOnPlane(...plArg(A.s.plane, A.at)).wire, open: true }; }
         let sh; try { sh = srfRevol(P.wire, org, dir, ang); } catch (e) { throw new Error(L(`The kernel could not revolve this profile around ${q.axis}: keep it clear of the axis.`, `Kernel tidak bisa memutar profil ini mengelilingi ${q.axis}: jaga jarak dari sumbunya.`)); }
         const one = (x) => (Array.isArray(x) ? (x.length === 1 ? x[0] : x.reduce((a, b) => a.fuse(b))) : x);
-        surfs.push({ sh, wall: (t) => one(P.sk.revolve(dir, { origin: org, angle: ang })).cut(one(srfInset(A, t).revolve(dir, { origin: org, angle: ang }))) });
-        ft.surf = { kind: 'rev', area: R.measureArea(sh), angle: ang, axis: q.axis };
+        surfs.push(P.open ? { sh } : { sh, wall: (t) => one(P.sk.revolve(dir, { origin: org, angle: ang })).cut(one(srfInset(A, t).revolve(dir, { origin: org, angle: ang }))) });
+        ft.surf = { kind: 'rev', area: R.measureArea(sh), angle: ang, axis: q.axis, open: !!P.open };
         ft.note = L(`Revolved surface ${f(ang, 0)}\u00b0 about ${q.axis}: area ${f(R.measureArea(sh), 1)} mm² (kernel).`, `Surface putar ${f(ang, 0)}\u00b0 atas ${q.axis}: luas ${f(R.measureArea(sh), 1)} mm² (kernel).`);
         if (sketch && sketch.s === A.s) { sketch.used = true; sketch = null; }
       } else if (ft.type === 'surfloft') {
