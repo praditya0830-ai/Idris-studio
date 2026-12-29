@@ -2537,7 +2537,14 @@ function chips(list) {
   list.forEach((c) => box.append(h('button', { class: 'chip' + (c.primary ? ' primary' : ''), onclick: () => { c.fn ? (addUser(c.label), c.fn()) : handleText(c.text || c.label, { local: true }); } }, c.label)));
   return box;
 }
-/* G2 action log (display only): last 200 entries {t, action, result, detail}. */ const actionLog = []; function logAction(action, result, detail) { actionLog.push({ t: new Date().toISOString(), action, result, detail: String(detail == null ? '' : detail).slice(0, 200) }); if (actionLog.length > 200) actionLog.splice(0, actionLog.length - 200); } function logSay(b) { try { logAction('say', b.querySelector('.warnbox.bad') ? 'fail' : (b.querySelector('.warnbox') ? 'not_yet' : 'ok'), (b.textContent || '').trim().slice(0, 200)); } catch (e) {} } function setDoneWorking(n, N) { const d = document.querySelector('#doneMark'); if (d) d.textContent = 'working… ' + n + '/' + N; } function logRebuild(name, count, t0) { const secs = ((performance.now() - t0) / 1000).toFixed(1); logAction('rebuild', 'ok', name + ' · ' + count + ' part · ' + secs + ' s'); const d = document.querySelector('#doneMark'); if (d) d.textContent = 'Rebuild selesai · ' + name + ' · ' + secs + ' s'; } { const _ac = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.hasAttribute && this.hasAttribute('download')) logAction('download', 'ok', this.getAttribute('download') || ''); return _ac.call(this); }; const _bl = document.querySelector('#bLog'), _lp = document.querySelector('#logPanel'); const _txt = () => actionLog.map((e) => e.t + ' ' + e.action + ' ' + e.result + ' ' + e.detail).join(String.fromCharCode(10)); if (_bl && _lp) _bl.onclick = () => { _lp.hidden = !_lp.hidden; const l = document.querySelector('#logList'); if (l) l.textContent = _txt(); }; const _cp = document.querySelector('#logCopy'); if (_cp) _cp.onclick = () => { if (navigator.clipboard) navigator.clipboard.writeText(_txt()); }; } function say(...blocks) { const b = aiMsg(); blocks.forEach((x) => { if (x == null || x === false) return; b.append(typeof x === 'string' ? para(x) : x); }); scrollDown(); logSay(b); return b; }
+/* G2 action log (display only): last 200 entries {t, action, result, detail}. */ const actionLog = []; function logAction(action, result, detail) { actionLog.push({ t: new Date().toISOString(), action, result, detail: String(detail == null ? '' : detail).slice(0, 200) }); if (actionLog.length > 200) actionLog.splice(0, actionLog.length - 200); } function logSay(b) { try { logAction('say', b.querySelector('.warnbox.bad') ? 'fail' : (b.querySelector('.warnbox') ? 'not_yet' : 'ok'), (b.textContent || '').trim().slice(0, 200)); } catch (e) {} } function setDoneWorking(n, N, sub) { const d = document.querySelector('#doneMark'); if (!d) return;
+  /* 29 Dec retest: a long rebuild (Blade Ring) showed only "working… 0/1" and could not be stopped. The line now says
+     which step and how far inside it, and a part rebuild carries a Stop button. */
+  d.textContent = 'working… ' + n + '/' + N + (sub ? ' · ' + sub : '');
+  if (typeof partBusy !== 'undefined' && partBusy) { const b = document.createElement('button'); b.className = 'chip'; b.setAttribute('data-idris-action', 'rebuild-cancel');
+    b.style.cssText = 'margin-left:8px;padding:1px 8px;font-size:11px'; b.textContent = (typeof L === 'function' ? L('Stop', 'Hentikan') : 'Stop');
+    b.onclick = () => { partCancelReq = true; b.disabled = true; b.textContent = (typeof L === 'function' ? L('Stopping…', 'Menghentikan…') : 'Stopping…'); }; d.append(b); } }
+let partCancelReq = false; function logRebuild(name, count, t0) { const secs = ((performance.now() - t0) / 1000).toFixed(1); logAction('rebuild', 'ok', name + ' · ' + count + ' part · ' + secs + ' s'); const d = document.querySelector('#doneMark'); if (d) d.textContent = 'Rebuild selesai · ' + name + ' · ' + secs + ' s'; } { const _ac = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.hasAttribute && this.hasAttribute('download')) logAction('download', 'ok', this.getAttribute('download') || ''); return _ac.call(this); }; const _bl = document.querySelector('#bLog'), _lp = document.querySelector('#logPanel'); const _txt = () => actionLog.map((e) => e.t + ' ' + e.action + ' ' + e.result + ' ' + e.detail).join(String.fromCharCode(10)); if (_bl && _lp) _bl.onclick = () => { _lp.hidden = !_lp.hidden; const l = document.querySelector('#logList'); if (l) l.textContent = _txt(); }; const _cp = document.querySelector('#logCopy'); if (_cp) _cp.onclick = () => { if (navigator.clipboard) navigator.clipboard.writeText(_txt()); }; } function say(...blocks) { const b = aiMsg(); blocks.forEach((x) => { if (x == null || x === false) return; b.append(typeof x === 'string' ? para(x) : x); }); scrollDown(); logSay(b); return b; }
 
 function thinking(steps) {
   const lis = steps.map((t) => h('li', { class: 'wait' }, h('span', { class: 'ic' }), t));
@@ -3267,6 +3274,10 @@ function clearViewport() {
   ['#bWire', '#bSection'].forEach((s) => $(s).classList.remove('on')); $('#bSolid').classList.add('on');
 }
 function setToolbar(on) { document.querySelectorAll('.hud button').forEach((b) => { if (b.id !== 'bLog') b.disabled = !on; }); }
+/* uji ulang tombol (29 Dec): a part built by hand or an assembly never enabled the View toolbar (only an AI design
+   did), so Zoom to fit, the four views, shaded / wireframe / section, the envelope and Normal To stayed disabled with
+   a model on screen. Whatever puts a model in the viewer now enables them; an empty viewer disables them. */
+if (viewer && viewer.setParts) { const sp0 = viewer.setParts.bind(viewer); viewer.setParts = function (parts) { const r = sp0(parts); try { setToolbar(!!(parts && parts.length)); } catch (e) { /* toolbar is a UI detail */ } return r; }; }
 function setBusy(b) {
   sendBtn.disabled = b;
   const has = !!state.variants.length;
@@ -3913,7 +3924,10 @@ function syncMotionButtons() {
 }
 $('#bPlay').onclick = () => { state.playing = !state.playing; viewer.setPlaying(state.playing); syncMotionButtons(); };
 $('#bFlow').onclick = () => { state.flowOn = !state.flowOn; if (state.flowOn && (state.hmode || 'glass') === 'solid') setHousingMode('glass'); syncMotionButtons(); renderOverlay(); viewer.dirty = true; };
-$('#bEnv').onclick = () => { state.envOn = !state.envOn; applyEnvelope(); };
+$('#bEnv').onclick = () => {
+  /* the envelope is the size limit of a brief; a model without one says what gives it, instead of a dead button */
+  if (!state.envCheck) { $('#bEnv').classList.remove('on'); return say(para(L('No allowed envelope for this model: it comes from a size limit in the brief (for example "fits in 120 × 80 × 60 mm"). Describe the design with its limits to see the envelope; a hand-built part or an assembly has none.', 'Tidak ada envelope untuk model ini: envelope berasal dari batas ukuran di brief (misalnya "muat di 120 × 80 × 60 mm"). Jelaskan desain dengan batasnya untuk melihat envelope; part buatan tangan atau assembly tidak punya.'), 'm')); }
+  state.envOn = !state.envOn; applyEnvelope(); };
 
 /** Allowed envelope drawn round the housing; axis mapping found by matching the engine's needed size to the housing geometry. */
 /** Does the generated geometry fit the requested envelope? Measured on the housing actually drawn (not on the
@@ -5617,7 +5631,7 @@ function renderAnalysis() {
       h('span', { class: 'st ' + (el > 60 ? 'fail' : 'marg') }, `${mm}:${ss}`)));
     clearTimeout(state._runTick); state._runTick = setTimeout(() => { if (rec.status === 'running' && state.dtab === 'fea' && anRec() === rec) renderAnalysis(); }, 1000);
   } else if (rec && rec.status === 'unavailable') {
-    cards.push(card('Solver not available yet', [para(`The ${AN[kind].label} solver is not deployed on this engine yet (POST ${AN[kind].endpoint}). The panel is ready; it will run as soon as the solver team ships the endpoint.`, 'm')]));
+    cards.push(card(L('Solver did not offer it', 'Solver tidak menyediakannya'), [para(L(`This engine answered that POST ${AN[kind].endpoint} is not there (404), so ${AN[kind].label} gives no number. Check the engine version in the status pill; nothing is estimated in its place.`, `Engine ini menjawab POST ${AN[kind].endpoint} tidak ada (404), jadi ${AN[kind].label} tidak memberi angka. Cek versi engine di pill status; tidak ada angka perkiraan sebagai gantinya.`), 'm')]));
   } else if (rec && rec.status === 'cancelled') {
     cards.push(card('Cancelled', [para(L(`Stopped after ${f(rec.secs, 1)} s. Nothing here is used as a result; run it again when you are ready.`, `Dihentikan setelah ${f(rec.secs, 1)} s. Tidak ada yang dipakai sebagai hasil; jalankan lagi saat siap.`), 'm'),
       h('button', { class: 'chip', onclick: () => runAnalysis(kind) }, L('Run again', 'Jalankan lagi'))]));
@@ -8657,10 +8671,23 @@ async function buildPart(pArg) {
      caller (partSeq), as before. */
   let lastYield = typeof performance !== 'undefined' ? performance.now() : 0;
   const steps = p.features.slice();
+  /* 29 Dec retest: one heavy step (12 blades fused one by one, a long pattern) held the thread for tens of seconds.
+     Such loops call stepYield between items: the page gets the thread back every ~40 ms with "item k/n" in the
+     progress line, and a Stop pressed meanwhile ends the rebuild at the next step boundary. */
+  let curIx = 0;
+  const stepYield = async (sub) => { if (typeof window === 'undefined' || typeof performance === 'undefined') return false;
+    if (performance.now() - lastYield > 40) {
+      try { if (typeof setDoneWorking === 'function' && state.part === p) setDoneWorking(curIx, steps.length, sub); } catch (e) { /* no progress line */ }
+      await new Promise((r) => setTimeout(r, 0)); lastYield = performance.now(); }
+    return typeof partCancelReq !== 'undefined' && partCancelReq && state.part === p; };
+  const stopCheck = (ix) => { if (typeof partCancelReq !== 'undefined' && partCancelReq && state.part === p) {
+    const e = new Error('stopped'); e.cancelled = true; e.atStep = ix; e.steps = steps.length; e.stepName = steps[ix] ? (steps[ix].name || steps[ix].type) : ''; throw e; } };
   for (const [stepIx, ft] of steps.entries()) {
+    curIx = stepIx;
     if (typeof window !== 'undefined' && typeof performance !== 'undefined' && performance.now() - lastYield > 40) {
       try { if (typeof setDoneWorking === 'function' && state.part === p) setDoneWorking(stepIx, steps.length); } catch (e) { /* no progress line */ }
       await new Promise((r) => setTimeout(r, 0)); lastYield = performance.now(); }
+    stopCheck(stepIx);
     finishMiss(curFt); curFt = ft;
     ft.err = null; ft.note = null; ft.miss = false; ft.warn = null; if (ft.off) continue;
     let q;
@@ -8717,7 +8744,8 @@ async function buildPart(pArg) {
         const r1 = hubR - 1, rootS = outlineSketch(R, foil(c1, +q.b1 || 0), 'YZ', r1), tipS = outlineSketch(R, foil(c2, +q.b2 || 0), 'YZ', tipR);
         const blade = rootS.loftWith(tipS, { ruled: true });
         let ringS = R.makeCylinder(hubR, H, [0, 0, 0], [0, 0, 1]);
-        for (let i = 0; i < n; i++) ringS = ringS.fuse(blade.clone().rotate(360 * i / n, [0, 0, 0], [0, 0, 1]));
+        for (let i = 0; i < n; i++) { ringS = ringS.fuse(blade.clone().rotate(360 * i / n, [0, 0, 0], [0, 0, 1]));
+          if (await stepYield(L(`blade ${i + 1}/${n}`, `bilah ${i + 1}/${n}`))) break; }
         ringS = ringS.translate(+q.x || 0, +q.y || 0, +q.z || 0);
         apply(ringS, body ? (q.op || 'add') : 'add');
         ft.blades = { count: n, hub_diameter_mm: 2 * hubR, tip_diameter_mm: 2 * tipR, naca: code, chord_root_mm: c1, chord_tip_mm: c2, stagger_root_deg: +q.b1 || 0, stagger_tip_deg: +q.b2 || 0, loft: 'ruled root → tip', aerodynamics_checked: false };
@@ -8959,7 +8987,8 @@ async function buildPart(pArg) {
         else { const n = Math.round(+q.count); if (!(n >= 2 && n <= 200)) throw new Error(L('Count must be 2 to 200.', 'Jumlah harus 2 sampai 200.'));
           const c0 = q.ref && cs[q.ref] ? cs[q.ref].origin : [+q.cx || 0, +q.cy || 0, +q.cz || 0], axd = q.axis === 'X' ? [1, 0, 0] : q.axis === 'Y' ? [0, 1, 0] : [0, 0, 1];
           const v0 = body ? R.measureVolume(body) : 0;
-          for (let i = 1; i < n; i++) apply(q.kind === 'line' ? base.clone().translate([i * +q.dx, i * +q.dy, 0]) : base.clone().rotate(360 * i / n, c0, axd), op);
+          for (let i = 1; i < n; i++) { apply(q.kind === 'line' ? base.clone().translate([i * +q.dx, i * +q.dy, 0]) : base.clone().rotate(360 * i / n, c0, axd), op);
+            if (await stepYield(L(`copy ${i + 1}/${n}`, `salinan ${i + 1}/${n}`))) break; }
           if (q.kind === 'circle') ft.note = L(`${n} copies of the previous step about ${q.axis || 'Z'} through (${f(c0[0], 1)}, ${f(c0[1], 1)}, ${f(c0[2], 1)}): the body changed by ${f((body ? R.measureVolume(body) : 0) - v0, 1)} mm³ (kernel).`, `${n} salinan langkah sebelumnya mengelilingi ${q.axis || 'Z'} lewat (${f(c0[0], 1)}, ${f(c0[1], 1)}, ${f(c0[2], 1)}): body berubah ${f((body ? R.measureVolume(body) : 0) - v0, 1)} mm³ (kernel).`); }
         lastTool = base;
       } else if (ft.type === 'revolve') {
@@ -9437,7 +9466,8 @@ async function buildPart(pArg) {
         if (A.s.plane !== 'XY') throw new Error(L('The path sketch has to be on XY: the pattern offsets are X and Y. Put the path on XY, or use Repeat.', 'Sketch lintasan harus di XY: offset polanya X dan Y. Taruh lintasan di XY, atau pakai Repeat.'));
         const { pts, length } = s22PathPoints(A.s.ents || [], +q.count);
         const base = lastTool, op = lastOp, p0 = pts[0];
-        for (let i = 1; i < pts.length; i++) apply(base.clone().translate([pts[i][0] - p0[0], pts[i][1] - p0[1], 0]), op);
+        for (let i = 1; i < pts.length; i++) { apply(base.clone().translate([pts[i][0] - p0[0], pts[i][1] - p0[1], 0]), op);
+          if (await stepYield(L(`copy ${i + 1}/${pts.length}`, `salinan ${i + 1}/${pts.length}`))) break; }
         lastTool = base;
         ft.note = L(`${pts.length} instances along ${f(length, 1)} mm of path, ${f(length / (pts.length - 1), 1)} mm apart (kernel length).`,
           `${pts.length} instance sepanjang ${f(length, 1)} mm lintasan, jarak ${f(length / (pts.length - 1), 1)} mm (panjang dari kernel).`);
@@ -9449,7 +9479,9 @@ async function buildPart(pArg) {
         if (!(cols >= 1 && rows >= 1 && sx > 0 && sy > 0)) throw new Error(L('Columns and rows must be 1 or more and the spacings above 0 mm.', 'Kolom dan baris minimal 1 dan jaraknya di atas 0 mm.'));
         if (cols * rows > 400) throw new Error(L('At most 400 instances in one fill: that is already 400 kernel copies.', 'Paling banyak 400 instance dalam satu isi: itu sudah 400 salinan kernel.'));
         const base = lastTool, op = lastOp;
-        for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) { if (!i && !j) continue; apply(base.clone().translate([i * sx, j * sy, 0]), op); }
+        let gridStop = false;
+        for (let i = 0; i < cols && !gridStop; i++) for (let j = 0; j < rows; j++) { if (!i && !j) continue; apply(base.clone().translate([i * sx, j * sy, 0]), op);
+          if (await stepYield(L(`copy ${i * rows + j + 1}/${cols * rows}`, `salinan ${i * rows + j + 1}/${cols * rows}`))) { gridStop = true; break; } }
         lastTool = base;
         ft.note = L(`${cols} \u00d7 ${rows} = ${cols * rows} instances, ${f(sx, 1)} mm apart in X and ${f(sy, 1)} mm in Y (rectangular fill).`,
           `${cols} \u00d7 ${rows} = ${cols * rows} instance, jarak ${f(sx, 1)} mm di X dan ${f(sy, 1)} mm di Y (isi persegi).`);
@@ -10083,6 +10115,7 @@ async function buildPart(pArg) {
       }
     } catch (e) { ft.err = (typeof kernelErrText === "function" ? kernelErrText(e) : String((e && e.message) || e)).slice(0, 220) || L('The kernel could not build this feature.', 'Kernel tidak bisa membangun fitur ini.'); }
   }
+  stopCheck(Math.max(0, steps.length - 1));
   finishMiss(curFt);
   const open = sketches.filter((x) => !x.used);
   const sheet = sm.t > 0 ? { t: sm.t, R: sm.R, k: sm.k, mat: sm.mat, L: sm.L, W: sm.W, flat: sm.flat, folds: sm.folds.slice() } : null;
@@ -10141,7 +10174,7 @@ async function rebuildPart(fit) {
     if (EXECUTOR_MODE) execSet('conflict', L('conflict: sanity pre-build refused the feature values; the kernel was not run.', 'konflik: cek kewajaran pra-bangun menolak nilai fitur; kernel tidak dijalankan.'), []);
     renderCad(); renderTree(); judgeAfterBuild(); return;
   }
-  partBusy = true; renderCad(); const seq = ++partSeq; const _t0 = performance.now(); setDoneWorking(0, (state.part.features || []).length || 1);
+  partBusy = true; partCancelReq = false; renderCad(); const seq = ++partSeq; const _t0 = performance.now(); setDoneWorking(0, (state.part.features || []).length || 1);
   /* S3-5 of 15 Dec 2026: a rebuild that throws must never be logged or toasted as done. The kernel's real
      exception is shown and logged, and the misleading "kernel could not load" message is gone. */
   let rebuildErr = null;
@@ -10182,6 +10215,17 @@ async function rebuildPart(fit) {
     rebuildErr = e;
     lastKernelBuild = null; /* a failed rebuild has no measurement; never judge the previous part */
     partInfo = null;
+    if (e && e.cancelled) {
+      /* 29 Dec retest: Stop ends the rebuild between steps. The view keeps the last complete build so the engineer
+         is not left with an empty screen, but its numbers are cleared: they belong to a tree that has changed. */
+      const pname = state.part ? state.part.name : 'Part', at = (e.atStep || 0) + 1;
+      say(h('div', { class: 'warnbox', id: 'rebuildStopped', 'data-idris-rebuild': 'stopped' }, h('b', null, L('Rebuild stopped', 'Rebuild dihentikan')),
+        para(L(`Stopped at step ${at} of ${e.steps} (${e.stepName}). The view still shows the last complete build; mass and checks are cleared because they no longer match the tree. Rebuild (or edit the step) to measure again.`,
+          `Berhenti di langkah ${at} dari ${e.steps} (${e.stepName}). Tampilan masih menunjukkan build lengkap terakhir; massa dan cek dikosongkan karena tidak lagi cocok dengan pohon fitur. Rebuild (atau ubah langkahnya) untuk mengukur lagi.`))));
+      logAction('rebuild', 'stopped', `${pname} · step ${at}/${e.steps}`);
+      const dm = document.querySelector('#doneMark'); if (dm) dm.textContent = L('Rebuild stopped', 'Rebuild dihentikan') + ' · ' + pname + ' · ' + L('step', 'langkah') + ' ' + at + '/' + e.steps;
+      return;
+    }
     const msg = kernelErrText(e);
     const pname = state.part ? state.part.name : 'Part';
     say(h('div', { class: 'warnbox bad', id: 'rebuildError' }, h('b', null, L('The rebuild failed', 'Rebuild gagal')),
@@ -12218,7 +12262,10 @@ function sketchViewExit() {
 }
 /* the Normal To button in the view bar: straight at the sketch plane, or back to the view you came from */
 { const b = document.getElementById('bNormal');
-  if (b) b.onclick = () => { if (skViewSaved && normalAngle() < 1) return sketchViewExit(); sketchView(); }; }
+  if (b) b.onclick = () => {
+    /* outside a sketch Normal To has no plane: it says how to get one instead of doing nothing */
+    if (!skSession()) return say(para(L('Normal To looks straight at a sketch plane: open a sketch first (Sketch, or Edit on a sketch step in the tree), then press ⊥. For a standard view use Front, Top or Right.', 'Normal To melihat tegak lurus ke bidang sketch: buka sketch dulu (Sketch, atau Edit pada langkah sketch di tree), lalu tekan ⊥. Untuk tampak standar pakai Front, Top, atau Right.'), 'm'));
+    if (skViewSaved && normalAngle() < 1) return sketchViewExit(); sketchView(); }; }
 /* Esc leaves the sketch: the first Esc ends the running chain, the next one cancels the session and restores the view */
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || !skSession()) return;
@@ -13930,6 +13977,9 @@ function assyStart() {
   state.part = null; genRes = null;
   state.assy2 = { id: Date.now().toString(36) + 'a', name: L('Assembly', 'Assembly') + ' ' + (loadAssys().length + 1), comps: [], mates: [], findings: [], log: [] };
   if (first) state.assy2.comps.push({ cid: 'c1', src: 'part', part: first, name: first.name, t: [0, 0, 0], rz: 0, ...(first.id ? { link: first.id } : {}) });
+  /* uji ulang (29 Dec): the part that was open became component 1 without a word, so a designer who then inserted it
+     again had two and thought the assembly had merged them */
+  if (first) say(para(L(`${first.name} (the part that was open) is component 1. Insert the other parts; if you did not want it, select it and delete it.`, `${first.name} (part yang sedang terbuka) menjadi komponen 1. Masukkan part lain; kalau tidak diinginkan, pilih lalu hapus.`), 'm'));
   say(para(L('Assembly started. Insert parts (saved parts or the Library), then press Auto Assembly: IDRIS stacks them, lines up the holes, adds ISO bolts from the solver catalog, checks every bolt and looks for clashes. Every change it wants is asked first.',
     'Assembly dimulai. Masukkan part (part tersimpan atau Library), lalu tekan Auto Assembly: IDRIS menumpuknya, menyejajarkan lubang, menambah baut ISO dari katalog solver, mengecek setiap baut, dan mencari tabrakan. Setiap perubahan yang diusulkan ditanyakan dulu.')));
   assyRebuild(true);
@@ -13963,13 +14013,15 @@ async function asmAfterInsert(c, pr) {
   for (const o of others) { if (!over(inf.bounds, o.bounds)) continue;
     let v = 0; try { v = R.measureVolume(inf.shape.clone().intersect(o.shape.clone())); } catch (e) { v = 0; }
     if (v > hidden) { hidden = v; by = o; } }
-  if (!(inf.vol > 0) || hidden < 0.5 * inf.vol) return;
+  /* uji ulang (29 Dec): a part half inside another looked "merged" into it; any overlap above 2 % of its volume now
+     puts it beside the assembly, said */
+  if (!(inf.vol > 0) || hidden < 0.02 * inf.vol) { say(para(L(`Added ${c.name} (${a.comps.length} components): built, at X ${f(c.t[0], 1)}, Y ${f(c.t[1], 1)}, Z ${f(c.t[2], 1)}, clear of the others.`, `${c.name} ditambahkan (${a.comps.length} komponen): terbangun, di X ${f(c.t[0], 1)}, Y ${f(c.t[1], 1)}, Z ${f(c.t[2], 1)}, tidak menembus yang lain.`), 'm')); return; }
   const mx = Math.max(...others.map((x) => x.bounds[1][0])), y0 = Math.min(...others.map((x) => x.bounds[0][1])), y1 = Math.max(...others.map((x) => x.bounds[1][1])), z0 = Math.min(...others.map((x) => x.bounds[0][2]));
   const b = inf.bounds, from = [...c.t];
   c.t = [+(c.t[0] + (mx + 30 - b[0][0])).toFixed(3), +(c.t[1] + ((y0 + y1) / 2 - (b[0][1] + b[1][1]) / 2)).toFixed(3), +(c.t[2] + (z0 - b[0][2])).toFixed(3)];
   const byName = (a.comps.find((x) => x.cid === by.cid) || {}).name || '?';
   await assyRebuild(false);
-  say(para(L(`${c.name} was ${f(100 * hidden / inf.vol, 0)} % inside ${byName} where it landed, so it could not be seen: it is now beside the assembly at X ${f(c.t[0], 1)}, Y ${f(c.t[1], 1)}, Z ${f(c.t[2], 1)} (was ${from.map((x) => f(x, 1)).join(', ')}). Mate or Move it into place.`, `${c.name} ${f(100 * hidden / inf.vol, 0)} % berada di dalam ${byName} di tempat jatuhnya, jadi tidak terlihat: sekarang di samping assembly di X ${f(c.t[0], 1)}, Y ${f(c.t[1], 1)}, Z ${f(c.t[2], 1)} (sebelumnya ${from.map((x) => f(x, 1)).join(', ')}). Mate atau Move ke tempatnya.`), 'm'));
+  say(para(L(`${c.name} was ${f(100 * hidden / inf.vol, 0)} % inside ${byName} where it landed, so it could not be seen as its own part: it is now beside the assembly at X ${f(c.t[0], 1)}, Y ${f(c.t[1], 1)}, Z ${f(c.t[2], 1)} (was ${from.map((x) => f(x, 1)).join(', ')}). Mate or Move it into place.`, `${c.name} ${f(100 * hidden / inf.vol, 0)} % berada di dalam ${byName} di tempat jatuhnya, jadi tidak terlihat: sekarang di samping assembly di X ${f(c.t[0], 1)}, Y ${f(c.t[1], 1)}, Z ${f(c.t[2], 1)} (sebelumnya ${from.map((x) => f(x, 1)).join(', ')}). Mate atau Move ke tempatnya.`), 'm'));
 }
 /* Manual test 1–10 (25 Dec): standard parts used to drop at the origin, inside the housing (21 clashes in one test).
    A new bolt, nut or washer now goes beside the assembly, clear of every built component, and is selected so its
@@ -14025,7 +14077,9 @@ async function assyRebuildNow(fit) {
   const parts = [], info = [], viewCids = []; let relinked = false;
   /* Manual test 1–10 v2 (25 Dec): the build caption is for a new or grown assembly; a move, mate or drag of the
      same components rebuilds without the 3 s caption. */
-  assyLiveSkip = liveReduced() || document.body.classList.contains('executor') || (Array.isArray(a.info) && a.info.length === a.comps.length);
+  /* uji ulang (29 Dec): the 3 s caption replayed over the whole assembly on every insert, so adding 30 bolts and nuts
+     cost 90 s of waiting and looked like a hang (design 10). It plays only when an assembly is first built. */
+  assyLiveSkip = liveReduced() || document.body.classList.contains('executor') || (Array.isArray(a.info) && a.info.length > 0);
   /* E2 (13 Dec 2026): the caption used to hold every component for 350 ms, so 164 components waited 57 s for the
      animation alone (Muse's V8 test: rebuild > 60 s from ~164 components). The caption now shares a 3 s budget. */
   const t0 = performance.now(), hold = a.comps.length ? Math.min(350, 3000 / a.comps.length) : 0;
@@ -15619,7 +15673,26 @@ async function asmClickMateRun(movingPick, targetPick) {
   if (!mi || !mi.ok || !ti || !ti.ok) return say(para(L(`${!mi || !mi.ok ? mc.name : tc.name} did not build, so it has no faces to mate.`, `${!mi || !mi.ok ? mc.name : tc.name} tidak terbangun, jadi tidak punya muka untuk di-mate.`), 'm'));
   const R = await kernel(), fm = movingPick.rec || assyFaceAt(R, mi.shape, movingPick.pt, mi), ft = targetPick.rec || assyFaceAt(R, ti.shape, targetPick.pt, ti);
   if (!fm || !ft) return say(para(L('The kernel found no face at the picked point. Click directly on a face.', 'Kernel tidak menemukan muka di titik yang diklik. Klik tepat di sebuah muka.'), 'm'));
-  const res = assyMateDelta(fm, ft, asmClickOpt);
+  /* uji ulang 100 design (29 Dec): a designer clicks the face that is in view — the flat end of a gear, a tooth flank,
+     a chamfer — and the mate was refused as "a flat face and a round face do not mate". When one pick is round and
+     the other is not, the other component's own round face on a parallel axis nearest the click is used (its bore or
+     its outside); when one is flat and the other is neither, the other component's flat face facing it. The message
+     names the face that was used, so nothing is hidden. */
+  const subst = [];
+  const roundOf = (inf, pt, dir) => { const tab = assyFaceTable(R, inf).all.filter((r) => r.type === 'CYLINDRE' && (!dir || Math.abs(v3dot(r.d, dir)) > 0.9998));
+    let best = null, bd = Infinity; for (const r of tab) { const d = assyFaceDist(r, pt); if (d < bd) { bd = d; best = r; } } return best ? { ...best, dist: bd } : null; };
+  const flatOf = (inf, pt, n) => { const tab = assyFaceTable(R, inf).all.filter((r) => r.type === 'PLANE' && v3dot(r.n, n) < -0.9999);
+    let best = null, bd = Infinity; for (const r of tab) { const d = assyFaceDist(r, pt); if (d < bd) { bd = d; best = r; } } return best ? { ...best, dist: bd } : null; };
+  let fmU = fm, ftU = ft;
+  const R0 = (x) => x.type === 'CYLINDRE', F0 = (x) => x.type === 'PLANE';
+  if (R0(ft) && !R0(fm)) { const alt = roundOf(mi, movingPick.pt, ft.d); if (alt) { subst.push(L(`${mc.name}: the ${NMf(fm)} you clicked has no axis, so its round face Ø ${f(2 * alt.r, 3)} mm on a parallel axis was used`, `${mc.name}: ${NMf(fm)} yang diklik tidak punya sumbu, jadi muka bulatnya Ø ${f(2 * alt.r, 3)} mm pada sumbu sejajar yang dipakai`)); fmU = alt; } }
+  else if (R0(fm) && !R0(ft)) { const alt = roundOf(ti, targetPick.pt, fm.d); if (alt) { subst.push(L(`${tc.name}: the ${NMf(ft)} you clicked has no axis, so its round face Ø ${f(2 * alt.r, 3)} mm on a parallel axis was used`, `${tc.name}: ${NMf(ft)} yang diklik tidak punya sumbu, jadi muka bulatnya Ø ${f(2 * alt.r, 3)} mm pada sumbu sejajar yang dipakai`)); ftU = alt; } }
+  else if (F0(ft) && !F0(fm)) { const alt = flatOf(mi, movingPick.pt, ft.n); if (alt) { subst.push(L(`${mc.name}: its flat face facing the target was used`, `${mc.name}: muka datarnya yang menghadap tujuan dipakai`)); fmU = alt; } }
+  else if (F0(fm) && !F0(ft)) { const alt = flatOf(ti, targetPick.pt, fm.n); if (alt) { subst.push(L(`${tc.name}: its flat face facing the moving part was used`, `${tc.name}: muka datarnya yang menghadap part yang digerakkan dipakai`)); ftU = alt; } }
+  else if (!R0(fm) && !F0(fm) && !R0(ft) && !F0(ft)) { const a1 = roundOf(mi, movingPick.pt, null), a2 = a1 && roundOf(ti, targetPick.pt, a1.d);
+    if (a1 && a2) { subst.push(L(`neither clicked face has an axis, so the round faces nearest the clicks were used (${mc.name} Ø ${f(2 * a1.r, 3)}, ${tc.name} Ø ${f(2 * a2.r, 3)})`, `kedua muka yang diklik tidak punya sumbu, jadi muka bulat terdekat yang dipakai (${mc.name} Ø ${f(2 * a1.r, 3)}, ${tc.name} Ø ${f(2 * a2.r, 3)})`)); fmU = a1; ftU = a2; } }
+  const res = assyMateDelta(fmU, ftU, asmClickOpt);
+  if (subst.length && !res.refuse) res.subst = subst.join('; ');
   if (res.refuse) {
     const nm = (t) => t === 'PLANE' ? L('flat', 'datar') : t === 'CYLINDRE' ? L('round (cylinder)', 'bulat (silinder)') : String(t || '?').toLowerCase();
     const why = { angle: L(`the two flat faces are ${f(res.angle, 1)}° apart, not parallel. Rotate ${mc.name} first (Move / Rotate), then mate.`, `kedua muka datar berselisih ${f(res.angle, 1)}°, tidak sejajar. Putar ${mc.name} dulu (Move / Rotate), lalu mate.`),
@@ -15632,7 +15705,7 @@ async function asmClickMateRun(movingPick, targetPick) {
   asmSnapshot(L(`mate of ${mc.name}`, `mate ${mc.name}`));
   asmMateRelease(mc);   // a new mate of this component replaces its old one
   const old = [...mc.t]; mc.t = mc.t.map((x, k) => +(x + res.delta[k]).toFixed(4)); mc.manual = true; mc.placed = true; a.clashDone = false;
-  const fit = res.kind === 'concentric' ? (() => { const dD = 2 * res.rt - 2 * res.rm;
+  const fit = res.kind === 'concentric' ? (() => { const dD0 = 2 * res.rt - 2 * res.rm, dD = Math.abs(dD0) < 5e-4 ? 0 : dD0;
     return res.tHole && !res.mHole ? (dD >= 0 ? L(`clearance ${f(dD, 3)} mm on diameter`, `celah ${f(dD, 3)} mm di diameter`) : L(`interference ${f(-dD, 3)} mm on diameter (press fit)`, `interferensi ${f(-dD, 3)} mm di diameter (press fit)`))
       : !res.tHole && res.mHole ? (dD <= 0 ? L(`clearance ${f(-dD, 3)} mm on diameter`, `celah ${f(-dD, 3)} mm di diameter`) : L(`interference ${f(dD, 3)} mm on diameter (press fit)`, `interferensi ${f(dD, 3)} mm di diameter (press fit)`))
         : L(`diameter difference ${f(Math.abs(dD), 3)} mm`, `selisih diameter ${f(Math.abs(dD), 3)} mm`); })() : '';
@@ -15640,14 +15713,14 @@ async function asmClickMateRun(movingPick, targetPick) {
     ? L(`concentric: ${mc.name} Ø ${f(2 * res.rm, 3)} mm on the axis of ${tc.name} Ø ${f(2 * res.rt, 3)} mm (moved ${f(res.gap, 3)} mm sideways${res.slide ? `, ${f(Math.abs(res.slide), 3)} mm along the axis to sit in the middle` : ''}; ${fit})`, `konsentris: ${mc.name} Ø ${f(2 * res.rm, 3)} mm di sumbu ${tc.name} Ø ${f(2 * res.rt, 3)} mm (digeser ${f(res.gap, 3)} mm ke samping${res.slide ? `, ${f(Math.abs(res.slide), 3)} mm searah sumbu ke tengah` : ''}; ${fit})`)
     : res.kind === 'coincident' ? L(`coincident: the flat face of ${mc.name} now touches the flat face of ${tc.name} (moved ${f(res.gap, 3)} mm along the normal)`, `coincident: muka datar ${mc.name} kini menempel di muka datar ${tc.name} (digeser ${f(res.gap, 3)} mm searah normal)`)
       : L(`aligned: the two flat faces point the same way, so ${mc.name}'s face is now in the plane of ${tc.name}'s face (flush, moved ${f(res.gap, 3)} mm). For touching faces pick a face that faces the target`, `sejajar: kedua muka datar menghadap arah yang sama, jadi muka ${mc.name} kini satu bidang dengan muka ${tc.name} (rata, digeser ${f(res.gap, 3)} mm). Untuk muka yang bersentuhan pilih muka yang menghadap tujuan`);
-  a.clickMates = a.clickMates || []; a.clickMates.push({ kind: res.kind, moving: mc.cid, target: tc.cid, faces: [fm.i, ft.i], delta: res.delta.map((x) => +x.toFixed(4)), rm: fm.r, rt: ft.r, mHole: !!fm.hole, tHole: !!ft.hole });
+  a.clickMates = a.clickMates || []; a.clickMates.push({ kind: res.kind, moving: mc.cid, target: tc.cid, faces: [fmU.i, ftU.i], ...(res.subst ? { subst: res.subst } : {}), delta: res.delta.map((x) => +x.toFixed(4)), rm: fmU.r, rt: ftU.r, mHole: !!fmU.hole, tHole: !!ftU.hole });
   a.log = [...(a.log || []), L(`Mate by click — ${what}.`, `Mate dengan klik — ${what}.`)];
   asmClick = { step: 1, last: { kind: res.kind, moving: mc.cid, target: tc.cid, delta: res.delta, from: old } };
   viewer.setFaceSel(null, null); viewer.setHoverFace(null);
   await assyRebuild(false);
   const clash = (a.clash || []).filter((x) => x.a === mc.name || x.b === mc.name);
-  say(para(L(`Mated, ${what}.${a.clashDone ? (clash.length ? ` Interference: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3`).join('; ')}.` : ' Interference: none (OpenCascade common volume).') : ' Run Interference Detection to check overlaps.'}`,
-    `Ter-mate, ${what}.${a.clashDone ? (clash.length ? ` Interferensi: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3`).join('; ')}.` : ' Interferensi: tidak ada (volume irisan OpenCascade).') : ' Jalankan Interference Detection untuk cek tumpang.'}`), 'm'));
+  say(para(L(`Mated, ${what}.${res.subst ? ` (${res.subst}.)` : ''}${a.clashDone ? (clash.length ? ` Interference: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3`).join('; ')}.` : ' Interference: none (OpenCascade common volume).') : ' Run Interference Detection to check overlaps.'}`,
+    `Ter-mate, ${what}.${res.subst ? ` (${res.subst}.)` : ''}${a.clashDone ? (clash.length ? ` Interferensi: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3`).join('; ')}.` : ' Interferensi: tidak ada (volume irisan OpenCascade).') : ' Jalankan Interference Detection untuk cek tumpang.'}`), 'm'));
   renderCad();
 }
 function asmClickMatePanel() {
@@ -16277,20 +16350,35 @@ function feaCompression(sm, loads, bounds) {
 function buckPrefill(p, mm) {
   p.buck = { ...(p.buck || {}), L: String(+mm.toFixed(3)), mat: p.material, pre: 'part' }; savePart(); bucklingTool();
 }
-async function feaPoll(endpoint, body, onStage) {
-  let r = await fetch(API + endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+/* uji ulang 100 design (29 Dec): Static Stress waited 300 s with no answer. Every request now has a time limit, the
+   elapsed seconds show with the stage, Cancel stops it, and a limit that is hit says so (the job is not resent). */
+const FEA_LIMIT_S = 240;
+async function feaPoll(endpoint, body, onStage, ctl) {
+  const t0 = performance.now(), sig = ctl && ctl.signal, left = () => Math.max(1000, FEA_LIMIT_S * 1000 - (performance.now() - t0));
+  const timed = (url, opt) => { const c = new AbortController(), tm = setTimeout(() => c.abort(), left()); if (sig) sig.addEventListener('abort', () => c.abort(), { once: true });
+    return fetch(url, { ...opt, signal: c.signal }).finally(() => clearTimeout(tm)); };
+  const why = (e) => { if (sig && sig.aborted) { const x = new Error(L('stopped', 'dihentikan')); x.cancelled = true; return x; }
+    return e && e.name === 'AbortError' ? new Error(L(`no answer within ${FEA_LIMIT_S} s (the solver or its FEA worker is busy or asleep); nothing was shown as a result — run again`, `tidak ada jawaban dalam ${FEA_LIMIT_S} s (solver atau worker FEA-nya sibuk atau tidur); tidak ada yang ditampilkan sebagai hasil — jalankan lagi`)) : e; };
+  let r, d;
+  try { r = await timed(API + endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); } catch (e) { throw why(e); }
   if (r.status === 404) { const e = new Error('not available'); e.notReady = true; throw e; }
-  let d = await r.json().catch(() => null); if (!r.ok || !d || d.success === false) throw new Error((d && (d.error || d.detail)) || 'HTTP ' + r.status);
-  const t0 = performance.now();
-  while (d.status && d.status !== 'done' && d.job_id) { onStage && onStage(d.stage || d.status, d.progress); await new Promise((ok) => setTimeout(ok, 2000));
-    r = await fetch(API + endpoint + '/' + encodeURIComponent(d.job_id)); d = await r.json().catch(() => null);
-    if (!r.ok || !d || d.success === false || d.status === 'failed') throw new Error((d && (d.error || d.detail)) || 'HTTP ' + r.status);
-    if (performance.now() - t0 > 10 * 60000) throw new Error(L('more than 10 minutes', 'lebih dari 10 menit')); }
-  return d.result || d;
+  d = await r.json().catch(() => null); if (!r.ok || !d || d.success === false) throw new Error((d && (d.error || d.detail)) || 'HTTP ' + r.status);
+  while (d.status && d.status !== 'done' && d.job_id) { onStage && onStage(`${d.stage || d.status} · ${Math.round((performance.now() - t0) / 1000)} s`, d.progress);
+    await new Promise((ok) => setTimeout(ok, 2000));
+    if (sig && sig.aborted) throw why(null);
+    if (performance.now() - t0 > FEA_LIMIT_S * 1000) { const e = new Error('limit'); e.name = 'AbortError'; throw why(e); }
+    try { r = await timed(API + endpoint + '/' + encodeURIComponent(d.job_id)); } catch (e) { throw why(e); }
+    d = await r.json().catch(() => null);
+    if (!r.ok || !d || d.success === false || d.status === 'failed') throw new Error((d && (d.error || d.detail)) || 'HTTP ' + r.status); }
+  const out = d.result || d;
+  /* a finished job that is not a result: the CalculiX worker was starting (waking) or the request was refused */
+  if (out && out.ok === false) { const o = out.outputs || {}, e = new Error(o.state === 'waking' ? L('the CalculiX worker is starting (cold start)', 'worker CalculiX sedang mulai (cold start)') : [].concat(out.errors || []).join('; ') || L('the solver gave no result', 'solver tidak memberi hasil'));
+    e.waking = o.state === 'waking'; e.retryAfter = +o.retry_after_s || 30; throw e; }
+  return out;
 }
-async function feaSolve(p, mesh, s, onStage) {
+async function feaSolve(p, mesh, s, onStage, ctl) {
   if (!mesh.map) mesh.map = feaTriFace(mesh);
-  const res = await feaPoll('/part-check', feaBody(p, mesh, s), onStage);
+  const res = await feaPoll('/part-check', feaBody(p, mesh, s), onStage, ctl);
   const surf = await fetchSurface(res, ['von_mises']), n = surf.positions.length / 3, D = surf.displacement;
   const vm = Float32Array.from(surf.von_mises), dm = new Float32Array(n); for (let i = 0; i < n; i++) dm[i] = D ? Math.hypot(D[i * 3], D[i * 3 + 1], D[i * 3 + 2]) : 0;
   const sm = res.summary || res, mat = res.material || {}, num = (o, ks) => catNum(o, ks);
@@ -16345,14 +16433,23 @@ async function feaGo() {
   const rqG = typeof feaReq === 'function' ? feaReq(p) : { supports: [], loads: [] };
   if ((!s.supports.length && !rqG.supports.length) || (!s.loads.length && !rqG.loads.length)) return say(para(L('Pick at least one support face and one load face first.', 'Pilih minimal satu muka tumpuan dan satu muka beban dulu.'), 'm'));
   const noF = s.loads.find((x) => !(+x.fx || +x.fy || +x.fz)); if (noF) return say(para(L('Every load face needs a force (N). IDRIS does not guess loads.', 'Setiap muka beban butuh gaya (N). IDRIS tidak menebak beban.'), 'm'));
-  feaRun = { status: 'running', stage: L('Sending to the solver', 'Mengirim ke solver'), t0: performance.now() }; renderCad();
-  try { const out = await feaSolve(p, feaMesh, s, (st) => { feaRun.stage = st; renderCad(); }); if (state.part !== p) return;
+  const ctl = new AbortController();
+  feaRun = { status: 'running', stage: L('Sending to the solver', 'Mengirim ke solver'), t0: performance.now(), ctl }; renderCad();
+  const tick = setInterval(() => { if (feaRun && feaRun.status === 'running') renderCad(); else clearInterval(tick); }, 1000);
+  try { let out;
+    for (let attempt = 0; ; attempt++) {
+      try { out = await feaSolve(p, feaMesh, s, (st) => { if (feaRun) feaRun.stage = st; renderCad(); }, ctl); break; }
+      catch (e) { if (!e.waking || attempt >= 2 || ctl.signal.aborted) throw e;
+        /* the worker said it is starting: wait as it asks, at most twice, then run once more */
+        feaRun.stage = L(`the CalculiX worker is starting; running again in ${e.retryAfter} s (try ${attempt + 2} of 3)`, `worker CalculiX sedang mulai; dijalankan lagi dalam ${e.retryAfter} s (percobaan ${attempt + 2} dari 3)`); renderCad();
+        await new Promise((ok) => setTimeout(ok, e.retryAfter * 1000)); if (ctl.signal.aborted) throw e; } }
+    clearInterval(tick); if (state.part !== p) return;
     const secs = (performance.now() - feaRun.t0) / 1000;
     feaRun = { status: 'done', out, secs }; feaShow = true; feaContour(out);
     s.last = { sf: out.sf, p995: out.p995, vmax: out.vmax, dmax: out.dmax, df: +s.sf || 2, key: feaKey(p), label: out.res.label || 'screening',
       screening: out.screening, screeningReason: out.screeningReason, engine: out.engine,
       at: Date.now(), secs, src: 'POST /part-check', loads: feaLoadKey(s) }; savePart(); }
-  catch (e) { feaRun = { status: e.notReady ? 'notready' : 'error', err: e.message }; }
+  catch (e) { clearInterval(tick); feaRun = { status: e.cancelled ? 'cancelled' : e.notReady ? 'notready' : 'error', err: e.message, secs: (performance.now() - (feaRun && feaRun.t0 || performance.now())) / 1000 }; }
   renderCad();
 }
 /** IDRIS Glance: POST /v1/solve/glance with the same supports and loads as the FEA setup. The answer is a preview:
@@ -16421,7 +16518,9 @@ function feaPanel() {
         h('button', { class: 'chip', onclick: () => { feaOpen = false; feaPick = null; feaShow = false; feaHideContour(); rebuildPart(false); } }, L('Close', 'Tutup')))),
     h('p', { class: 'hint', 'data-sim-honest': '1' }, L('Static stress and natural frequencies come from the solver. 3D thermal, CFD and drop test are not benchmarked yet, so IDRIS gives no number for them.', 'Tegangan statik dan frekuensi alami dari solver. Termal 3D, CFD, dan drop test belum lolos benchmark, jadi IDRIS tidak memberi angka untuknya.')));
   if (feaRun) { const r = feaRun;
-    if (r.status === 'running') pr.append(para(L('Solving: ', 'Menghitung: ') + (r.stage || ''), 'm'));
+    if (r.status === 'running') pr.append(h('div', { 'data-fea': 'running' }, para(L(`Solving (${Math.round((performance.now() - (r.t0 || performance.now())) / 1000)} s of at most ${FEA_LIMIT_S} s): `, `Menghitung (${Math.round((performance.now() - (r.t0 || performance.now())) / 1000)} s dari maks ${FEA_LIMIT_S} s): `) + (r.stage || ''), 'm'),
+      h('button', { class: 'chip', 'data-do': 'feaCancel', onclick: () => { if (r.ctl) r.ctl.abort(); } }, L('Cancel', 'Batal'))));
+    else if (r.status === 'cancelled') pr.append(h('div', { class: 'warnbox', 'data-fea': 'cancelled' }, L(`Stopped after ${f(r.secs || 0, 1)} s. Nothing here is a result.`, `Dihentikan setelah ${f(r.secs || 0, 1)} s. Tidak ada hasil di sini.`)));
     else if (r.status === 'notready') pr.append(h('div', { class: 'warnbox' }, L('The solver did not answer part FEA (POST /part-check) just now (asleep, deploying or out of reach). The setup is saved with the part: press Run again in a minute.', 'Solver belum punya FEA part (POST /part-check). Setup tersimpan bersama part dan akan jalan begitu solver merilisnya.')));
     else if (r.status === 'error') pr.append(h('div', { class: 'warnbox bad' }, L('FEA failed: ', 'FEA gagal: ') + r.err));
     else { const o = r.out, R = o.res, ss = feaScreenState({ sf: o.sf, df: +s.sf || 2, screening: o.screening }), ok = ss.key === 'pass', cv = R.mesh_convergence || R.convergence, vol = R.volume || {}, mat = R.material || {}, prov = feaProvenance(R, mat);
@@ -21294,7 +21393,7 @@ async function visRead(card) {
         region: VIS.mode === 'missing_part' ? VIS.region : null }) });
     const d = await res.json().catch(() => null);
     out.innerHTML = '';
-    if (!res.ok || !d || !d.success) { out.append(para(res.status === 404 ? L('This solver has no /vision/read yet (needs solver 0.37).', 'Solver ini belum punya /vision/read (perlu solver 0.37).') : res.status === 413 ? L('The picture is too large for the solver; use a smaller one.', 'Gambar terlalu besar untuk solver; pakai yang lebih kecil.') : String((d && (d.error || d.answer)) || ('HTTP ' + res.status)), 'm')); return; }
+    if (!res.ok || !d || !d.success) { out.append(para(res.status === 404 ? L('The engine answered that /vision/read is not there (404); check the engine version in the status pill.', 'Engine menjawab /vision/read tidak ada (404); cek versi engine di pill status.') : res.status === 413 ? L('The picture is too large for the solver; use a smaller one.', 'Gambar terlalu besar untuk solver; pakai yang lebih kecil.') : String((d && (d.error || d.answer)) || ('HTTP ' + res.status)), 'm')); return; }
     VIS.read = d;
     visResult(out, d);
   } catch (e) {
@@ -21465,7 +21564,7 @@ async function visShapeMatch() {
   if (!ink) return visSay(para(L('No dark lines found in the picture to compare.', 'Tidak ada garis gelap di gambar untuk dibandingkan.'), 'm'));
   let r, j; try { r = await fetch(API + '/vision/similarity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model_silhouette: model, image_silhouette: ink, size: n }) }); j = await r.json().catch(() => null); }
   catch (e) { return visSay(para(L('The solver did not answer: ', 'Solver tidak menjawab: ') + e.message, 'm')); }
-  if (!r.ok || !j || !j.success) return visSay(para(r.status === 404 ? L('This solver has no /vision/similarity yet (needs solver 0.37).', 'Solver ini belum punya /vision/similarity (perlu solver 0.37).') : String((j && j.error) || ('HTTP ' + r.status)), 'm'));
+  if (!r.ok || !j || !j.success) return visSay(para(r.status === 404 ? L('The engine answered that /vision/similarity is not there (404); check the engine version in the status pill.', 'Engine menjawab /vision/similarity tidak ada (404); cek versi engine di pill status.') : String((j && j.error) || ('HTTP ' + r.status)), 'm'));
   visSay(para(`Shape match: ${j.iou_percent}% · ${L('only in the model', 'hanya di model')} ${j.only_model_percent ?? '—'}% · ${L('only in the picture', 'hanya di gambar')} ${j.only_image_percent ?? '—'}%` + (j.biggest_region ? ` · ${L('biggest difference', 'perbedaan terbesar')} ${j.biggest_region.w_percent}% × ${j.biggest_region.h_percent}%` : '')),
     para(L(`Measured by the solver from two ${n} px silhouettes: the model seen from the ${view} and the picture's outline filled in, both cropped to their outline. A 2D comparison, not a 3D shape claim; a photo with a busy background lowers it.`, `Diukur solver dari dua siluet ${n} px: model dilihat dari ${view} dan garis luar gambar yang diisi, keduanya dipotong ke garis luarnya. Perbandingan 2D, bukan klaim bentuk 3D; foto berlatar ramai menurunkannya.`), 'm'));
 }
@@ -21560,7 +21659,7 @@ function fieldLegend(title, lo, hi, sub, reverse) {
 const swapYZ = (A) => { if (!A) return A; for (let i = 0; i < A.length; i += 3) { const y = A[i + 1]; A[i + 1] = A[i + 2]; A[i + 2] = -y; } return A; };
 function partMeshOrSay() { const m = feaMeshNow(); if (!m || !m.v || !m.v.length) { say(para(L('Build the part first.', 'Bangun part dulu.'), 'm')); return null; } return m; }
 const sourceLine = (t) => h('p', { class: 'm tool-src' }, t);
-const solverErr = (res, what) => res.status === 404 ? L(`This solver has no ${what} yet (needs solver 0.39).`, `Solver ini belum punya ${what} (perlu solver 0.39).`) : budgetHit(res.status, res.d) ? String((res.d || {}).error || 'Daily AI budget reached') : String(((res.d || {}).errors || []).join('; ') || (res.d || {}).error || (res.d || {}).detail || `HTTP ${res.status}`);
+const solverErr = (res, what) => res.status === 404 ? L(`The engine answered that ${what} is not there (404); check the engine version in the status pill.`, `Engine menjawab ${what} tidak ada (404); cek versi engine di pill status.`) : res.status === 0 && /stopped|dihentikan/.test(String((res.d || {}).error || '')) ? L('Stopped.', 'Dihentikan.') : res.status === 0 ? L(`No answer from ${what}: ${String((res.d || {}).error || 'network error')}. It may be busy or asleep; run again.`, `Tidak ada jawaban dari ${what}: ${String((res.d || {}).error || 'galat jaringan')}. Mungkin sibuk atau tidur; jalankan lagi.`) : budgetHit(res.status, res.d) ? String((res.d || {}).error || 'Daily AI budget reached') : String(((res.d || {}).errors || []).join('; ') || (res.d || {}).error || (res.d || {}).detail || `HTTP ${res.status}`);
 const verdictDot = (st) => st === 'pass' ? 'ok' : st === 'fail' ? 'bad' : st === 'warn' ? 'warn' : 'muted';
 /* ---- S9 helpers: what the DFM and AP242 answers say about themselves, reduced to data so a test can check
    them without a browser. Nothing here formats for the screen. */
@@ -21780,7 +21879,9 @@ async function modalPart() {
     const sm = solverMat(p, 'fea'); if (sm.refuse) { rec.status = 'failed'; rec.err = sm.refuse; paint(); return out.append(h('div', { class: 'warnbox bad' }, sm.refuse)); }
     Object.assign(rec, { status: 'running', t0: performance.now(), secs: null, err: null });
     ctrl = new AbortController(); paint(); tick = setInterval(paint, 1000);
-    const body = { positions: Array.from(mesh.v, (x) => +x.toFixed(4)), indices: Array.from(mesh.t), material: sm.mat, supports: s.supports.map((x) => ({ where: feaWhere(mesh, mesh.map, x.face) })), n_modes: +nm.value };
+    /* uji ulang (29 Dec): modal failed on the free engine: 20 000 voxels took 45 s on a fast machine and timed out
+       there. 8 000 elements (12 s, first mode within 3 % on a cantilever plate) is the default; Fine asks 20 000. */
+    const body = { positions: Array.from(mesh.v, (x) => +x.toFixed(4)), indices: Array.from(mesh.t), material: sm.mat, supports: s.supports.map((x) => ({ where: feaWhere(mesh, mesh.map, x.face) })), n_modes: +nm.value, target_elements: p.modalFine ? 20000 : 8000 };
     if (+minF.value > 0) body.min_frequency_hz = +minF.value;
     let res;
     try { res = await apiJSON('/solve/modal_part_3d', body, 240000, ctrl.signal); }
@@ -21805,7 +21906,7 @@ async function modalPart() {
   };
   const dlg = toolDlg('modaldlg', L('Natural frequencies of the part', 'Frekuensi alami part'),
     h('p', { class: 'hint' }, L(`Solver modal analysis on this part’s mesh, held at the ${s.supports.length} support face(s) picked in Part Stress (fully clamped). Only the structure’s own frequencies: no damping, no forced response.`, `Analisis modal solver pada mesh part ini, ditahan di ${s.supports.length} muka tumpuan yang dipilih di Part Stress (jepit penuh). Hanya frekuensi struktur sendiri: tanpa redaman, tanpa respons paksa.`)),
-    h('div', { class: 'gen-var' }, h('label', { class: 'visov' }, L('Modes', 'Mode'), nm), h('label', { class: 'visov' }, L('Minimum Hz', 'Hz minimum'), minF), runBtn, cancelBtn), status, out);
+    h('div', { class: 'gen-var' }, h('label', { class: 'visov' }, L('Modes', 'Mode'), nm), h('label', { class: 'visov' }, L('Minimum Hz', 'Hz minimum'), minF), h('label', { class: 'visov' }, L('Mesh', 'Mesh'), h('select', { class: 'visin', 'data-k': 'modalMesh', onchange: (e) => { p.modalFine = e.target.value === 'fine'; savePart(); } }, h('option', { value: 'std', selected: !p.modalFine }, L('Standard (8 000 elements)', 'Standar (8 000 elemen)')), h('option', { value: 'fine', selected: !!p.modalFine }, L('Fine (20 000, slower)', 'Halus (20 000, lebih lama)')))), runBtn, cancelBtn), status, out);
   /* Closing the panel ends the request: a solver call must not outlive the window that asked for it. */
   const mo = new MutationObserver(() => { if (!dlg.isConnected) { cancel(); mo.disconnect(); } });
   mo.observe(document.body, { childList: true, subtree: true });
@@ -24995,7 +25096,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
       return asmSnap(assyFaceTable(R, inf), a.info.filter((x) => x.ok && x.cid !== cid).map((x) => ({ cid: x.cid, name: (a.comps.find((q) => q.cid === x.cid) || {}).name, tab: assyFaceTable(R, x) })), d, Math.max(1.5, diag * 0.04)); },
     dragMode: (on) => { asmDrag = on ? { on: false } : null; asmClick = null; renderCad(); }, hoverAt: async (x, y) => { const hv = await assyHoverAt(x, y); return hv ? { cid: hv.cid, name: hv.name, type: hv.rec && hv.rec.type, r: hv.rec && hv.rec.r, rec: hv.rec ? { n: hv.rec.n || null } : null } : null; }, busy: () => assyBusy,
     viewer: () => viewer, undo: () => asmUndoPlacement(), undoDepth: () => ((state.assy2 && state.assy2._undo) || []).length, patternArgs: () => ASM_ARGS.pattern, insertBolt: (M, len) => assyInsertBolt(M, len), autoMate: (m, t, type) => asmMateRun({ moving: m, target: t, type }), clashStats: () => state.assy2 && state.assy2.clashStats, pairCacheClear: () => ASM_PAIR_CACHE.clear(), turnAbout: (c, o, d, deg) => assyTurnAbout(c, o, d, deg), clickOpt: asmClickOpt,
-    nutWasher: (k, M) => assyInsertNutWasher(k, M), keyPart: (i) => stdKeyPart(i), sealPart: (i) => stdSealPart(i), clashFeatures: (x, y) => asmClashFeatures(state.assy2, x, y), drawing: () => asmDrawingSVG(state.assy2), STD_KEYS, STD_SEALS }, vis: { VIS, visModal, visShapeMatch }, tools: { dxfToEnts: (t) => { let n = 0; return dxfToEnts(t, () => 'd' + (++n)); }, skImportDxf: (t, n) => skImportDxf(t, n), feaPressure: (x, v) => feaPressure(x, v), ribWhyOf: (n) => { for (const tab of RIBBON) for (const g of (tab[3] || [])) for (const t of ((g && g[1]) || [])) if (t && t.n === n) return ribWhy(t); return null; }, pipeBom: () => pipeBomShow(), pipeSpool: () => pipeSpool(state.part && state.part.features), mouldTools: () => ((lastKernelBuild && lastKernelBuild.tools) || []).map((x) => ({ name: x.name, vol: lastKernelBuild.R.measureVolume(x.shape) })), exportMould: () => exportMould(), sheet2: (o) => partSheet2SVG(state.part, o), partBusy: () => partBusy, partSeq: () => partSeq, p1Solve: (e, r, d) => p1Solve(e, r, d), p1Conflicts: (e, r, d) => p1Conflicts(e, r, d), p1TryAdd: (a, x) => p1TryAdd(a, x), splineSegs: (pts) => p1SplineSegs({ pts }), formFields: () => FEAT.form.fields, openPartFea: () => ribAct('partFea'), autoFixBox, libPart, LIB_PARTS, requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
+    nutWasher: (k, M) => assyInsertNutWasher(k, M), keyPart: (i) => stdKeyPart(i), sealPart: (i) => stdSealPart(i), clashFeatures: (x, y) => asmClashFeatures(state.assy2, x, y), drawing: () => asmDrawingSVG(state.assy2), STD_KEYS, STD_SEALS }, vis: { VIS, visModal, visShapeMatch }, tools: { featDefaults: (t) => Object.fromEntries(((typeof FEAT[t].fields === "function" ? FEAT[t].fields() : FEAT[t].fields) || []).map((x) => [x.k, x.def])), dxfToEnts: (t) => { let n = 0; return dxfToEnts(t, () => 'd' + (++n)); }, skImportDxf: (t, n) => skImportDxf(t, n), feaPressure: (x, v) => feaPressure(x, v), ribWhyOf: (n) => { for (const tab of RIBBON) for (const g of (tab[3] || [])) for (const t of ((g && g[1]) || [])) if (t && t.n === n) return ribWhy(t); return null; }, pipeBom: () => pipeBomShow(), pipeSpool: () => pipeSpool(state.part && state.part.features), mouldTools: () => ((lastKernelBuild && lastKernelBuild.tools) || []).map((x) => ({ name: x.name, vol: lastKernelBuild.R.measureVolume(x.shape) })), exportMould: () => exportMould(), sheet2: (o) => partSheet2SVG(state.part, o), partBusy: () => partBusy, partSeq: () => partSeq, p1Solve: (e, r, d) => p1Solve(e, r, d), p1Conflicts: (e, r, d) => p1Conflicts(e, r, d), p1TryAdd: (a, x) => p1TryAdd(a, x), splineSegs: (pts) => p1SplineSegs({ pts }), formFields: () => FEAT.form.fields, openPartFea: () => ribAct('partFea'), autoFixBox, libPart, LIB_PARTS, requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
 /* D4: expose the API only after kernel/sanity.mjs (and its hashed catalog) has loaded, so every spec and door sees
  * the same shared judge from the first call. */
