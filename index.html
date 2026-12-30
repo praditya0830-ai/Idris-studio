@@ -2216,12 +2216,30 @@ self.onmessage = async (e) => {
       self.postMessage({ id: m.id, mesh, vol: vp.vol, com: vp.com, area: R.measureArea(shape), bounds: bounds(shape), valid: valid(shape), solids: solids(shape), probes: [] }, [mesh.v.buffer, mesh.t.buffer]);
       return;
     }
+    if (m.t === 'volute') {
+      /* 30 Dec retest: the volute loft (13 circular sections, plus the wall loft) held the page ~11 s. Same geometry as
+         the page's builder, built here and sent back as STEP. */
+      const q = m.q, N2 = 12, end = 330 * Math.PI / 180, r0 = q.r0, d0 = q.d0, d1 = q.d1, wall = q.wall, Lout = q.out;
+      const passage = (grow) => { const secs = [];
+        for (let i = 0; i <= N2; i++) { const th = end * i / N2, d = d0 + (d1 - d0) * i / N2 + 2 * grow, rc = r0 + (d0 + (d1 - d0) * i / N2) / 2;
+          secs.push(R.drawCircle(d / 2).sketchOnPlane(new R.Plane([rc * Math.cos(th), rc * Math.sin(th), 0], [Math.cos(th), Math.sin(th), 0], [-Math.sin(th), Math.cos(th), 0]))); }
+        let v = secs[0].loftWith(secs.slice(1), { ruled: false });
+        if (Lout > 0) { const rc = r0 + d1 / 2, dirT = [-Math.sin(end), Math.cos(end), 0], o = [rc * Math.cos(end), rc * Math.sin(end), 0];
+          v = v.fuse(R.makeCylinder(d1 / 2 + grow, Lout + (grow ? 0 : 1), o.map((x, k) => x - dirT[k] * 0.01), dirT)); }
+        return v; };
+      let v = passage(0); if (wall > 0) v = passage(wall).cut(v);
+      v = v.translate(q.x || 0, q.y || 0, q.z || 0);
+      /* BRep text, not STEP: a STEP round trip changed this loft's volume by 5 %; BRep is the kernel's own format, exact */
+      /* the view's mesh is made here too (it took ~1.2 s on the page for this shape), at the tolerance the page uses */
+      const ms = v.mesh({ tolerance: 0.05, angularTolerance: 0.2 }), mv = Float32Array.from(ms.vertices), mt = Uint32Array.from(ms.triangles);
+      self.postMessage({ id: m.id, brep: R.getOC().BRepToolsWrapper.Write(v.wrapped), mesh: { vertices: mv, triangles: mt } }, [mv.buffer, mt.buffer]); return;
+    }
     if (m.t === 'fuseStep') {
       /* 29 Dec retest: a heavy boolean (the Blade Ring hub + all blades) froze the page for many seconds. It runs here,
          off the page's thread, on STEP copies of the two shapes, and the result goes back as STEP. */
-      const a = await R.importSTEP(new Blob([m.a])), b = await R.importSTEP(new Blob([m.b]));
-      const out = await a.fuse(b).blobSTEP().arrayBuffer();
-      self.postMessage({ id: m.id, step: out }, [out]); return;
+      const oc = R.getOC(), a = R.cast(oc.BRepToolsWrapper.Read(m.a)), b = R.cast(oc.BRepToolsWrapper.Read(m.b));
+      const fz = a.fuse(b), ms = fz.mesh({ tolerance: 0.05, angularTolerance: 0.2 }), mv = Float32Array.from(ms.vertices), mt = Uint32Array.from(ms.triangles);
+      self.postMessage({ id: m.id, brep: oc.BRepToolsWrapper.Write(fz.wrapped), mesh: { vertices: mv, triangles: mt } }, [mv.buffer, mt.buffer]); return;
     }
     if (m.t === 'circles') {
       /* v67: full circles of the last solid, for the holes a DFM check is told about */
@@ -2545,10 +2563,17 @@ function chips(list) {
   return box;
 }
 /* G2 action log (display only): last 200 entries {t, action, result, detail}. */ const actionLog = []; function logAction(action, result, detail) { actionLog.push({ t: new Date().toISOString(), action, result, detail: String(detail == null ? '' : detail).slice(0, 200) }); if (actionLog.length > 200) actionLog.splice(0, actionLog.length - 200); } function logSay(b) { try { logAction('say', b.querySelector('.warnbox.bad') ? 'fail' : (b.querySelector('.warnbox') ? 'not_yet' : 'ok'), (b.textContent || '').trim().slice(0, 200)); } catch (e) {} } function setDoneWorking(n, N, sub) { const d = document.querySelector('#doneMark'); if (!d) return;
+  /* 30 Dec: the line has pointer-events:none (P6, so it never blocks the model), which made Stop unclickable with a real
+     mouse; while a rebuild runs it takes clicks, and above the Checks bar */
+  const busy0 = typeof partBusy !== 'undefined' && partBusy; d.style.pointerEvents = busy0 ? 'auto' : 'none'; if (busy0) d.style.zIndex = '6';
   /* 29 Dec retest: a long rebuild (Blade Ring) showed only "working… 0/1" and could not be stopped. The line now says
      which step and how far inside it, and a part rebuild carries a Stop button. */
-  d.textContent = 'working… ' + n + '/' + N + (sub ? ' · ' + sub : '');
-  if (typeof partBusy !== 'undefined' && partBusy) { const b = document.createElement('button'); b.className = 'chip'; b.setAttribute('data-idris-action', 'rebuild-cancel');
+  const txt = 'working… ' + n + '/' + N + (sub ? ' · ' + sub : ''), busyNow = typeof partBusy !== 'undefined' && partBusy, old = d.querySelector('[data-idris-action="rebuild-cancel"]');
+  /* 30 Dec: the line is refreshed several times a second during a long kernel call; the Stop button is kept (not
+     re-made), so a click on it is never lost between two refreshes */
+  if (busyNow && old) { const tn = d.firstChild; if (tn && tn.nodeType === 3) tn.textContent = txt; else d.insertBefore(document.createTextNode(txt), old); return; }
+  d.textContent = txt;
+  if (busyNow) { const b = document.createElement('button'); b.className = 'chip'; b.setAttribute('data-idris-action', 'rebuild-cancel');
     b.style.cssText = 'margin-left:8px;padding:1px 8px;font-size:11px'; b.textContent = (typeof L === 'function' ? L('Stop', 'Hentikan') : 'Stop');
     b.onclick = () => { partCancelReq = true; b.disabled = true; b.textContent = (typeof L === 'function' ? L('Stopping…', 'Menghentikan…') : 'Stopping…'); }; d.append(b); } }
 let partCancelReq = false; function logRebuild(name, count, t0) { const secs = ((performance.now() - t0) / 1000).toFixed(1); logAction('rebuild', 'ok', name + ' · ' + count + ' part · ' + secs + ' s'); const d = document.querySelector('#doneMark'); if (d) d.textContent = 'Rebuild selesai · ' + name + ' · ' + secs + ' s'; } { const _ac = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.hasAttribute && this.hasAttribute('download')) logAction('download', 'ok', this.getAttribute('download') || ''); return _ac.call(this); }; const _bl = document.querySelector('#bLog'), _lp = document.querySelector('#logPanel'); const _txt = () => actionLog.map((e) => e.t + ' ' + e.action + ' ' + e.result + ' ' + e.detail).join(String.fromCharCode(10)); if (_bl && _lp) _bl.onclick = () => { _lp.hidden = !_lp.hidden; const l = document.querySelector('#logList'); if (l) l.textContent = _txt(); }; const _cp = document.querySelector('#logCopy'); if (_cp) _cp.onclick = () => { if (navigator.clipboard) navigator.clipboard.writeText(_txt()); }; } function say(...blocks) { const b = aiMsg(); blocks.forEach((x) => { if (x == null || x === false) return; b.append(typeof x === 'string' ? para(x) : x); }); scrollDown(); logSay(b); return b; }
@@ -8560,7 +8585,7 @@ async function buildPart(pArg) {
   let body = null, lastTool = null, lastOp = 'add', sketch = null, mold = null; const sketches = []; const bodies = []; const pipes = [];
   const bb = () => body ? body.boundingBox.bounds : [[0, 0, 0], [0, 0, 0]];
   let curFt = null;
-  const apply = (tool, op) => { if (!body) { if (op === 'cut') throw new Error(L('Nothing to cut yet: start with Shape.', 'Belum ada yang bisa dipotong: mulai dengan Shape.')); body = tool.clone(); }
+  const apply = (tool, op) => { if (!body) { if (op === 'cut') throw new Error(L('Nothing to cut yet: start with Shape.', 'Belum ada yang bisa dipotong: mulai dengan Shape.')); body = tool.clone(); if (tool.__viewMesh) body.__viewMesh = tool.__viewMesh; }
     else if (op === 'cut') {
       /* V8 manual test (26 Dec): a cut that misses the body used to leave it unchanged without a word (found only
          later as a huge interference). The miss is noted here and, if the step ends with the body unchanged and
@@ -8742,6 +8767,8 @@ async function buildPart(pArg) {
       try { if (typeof setDoneWorking === 'function' && state.part === p) setDoneWorking(curIx, steps.length, sub); } catch (e) { /* no progress line */ }
       await new Promise((r) => setTimeout(r, 0)); lastYield = performance.now(); }
     return typeof partCancelReq !== 'undefined' && partCancelReq && state.part === p; };
+  const stopNow = () => typeof partCancelReq !== 'undefined' && partCancelReq && state.part === p;
+  const tick = (sub) => { try { if (typeof setDoneWorking === 'function' && state.part === p) setDoneWorking(curIx, steps.length, sub); } catch (e) { /* progress only */ } };
   const stopCheck = (ix) => { if (typeof partCancelReq !== 'undefined' && partCancelReq && state.part === p) {
     const e = new Error('stopped'); e.cancelled = true; e.atStep = ix; e.steps = steps.length; e.stepName = steps[ix] ? (steps[ix].name || steps[ix].type) : ''; throw e; } };
   for (const [stepIx, ft] of steps.entries()) {
@@ -8813,7 +8840,7 @@ async function buildPart(pArg) {
         for (let i = 0; i < n; i++) { copies.push(blade.clone().rotate(360 * i / n, [0, 0, 0], [0, 0, 1]));
           if (await stepYield(L(`blade ${i + 1}/${n}`, `bilah ${i + 1}/${n}`))) { bladeStop = true; break; } }
         if (!bladeStop) { await stepYield(L(`joining ${n} blades to the hub`, `menyatukan ${n} bilah ke hub`));
-          const comp = R.makeCompound(copies), viaW = typeof workerFuse === 'function' && typeof window !== 'undefined' ? await workerFuse(R, ringS, comp) : null;
+          const comp = R.makeCompound(copies), viaW = typeof workerFuse === 'function' && typeof window !== 'undefined' ? await workerFuse(R, ringS, comp, 300000, stopNow, (sec) => tick(L(`joining ${n} blades to the hub · ${sec.toFixed(0)} s`, `menyatukan ${n} bilah ke hub · ${sec.toFixed(0)} s`))) : null;
           ringS = viaW || ringS.fuse(comp); }
         ringS = ringS.translate(+q.x || 0, +q.y || 0, +q.z || 0);
         apply(ringS, body ? (q.op || 'add') : 'add');
@@ -8833,9 +8860,9 @@ async function buildPart(pArg) {
           if (Lout > 0) { const rc = r0 + d1 / 2, dirT = [-Math.sin(end), Math.cos(end), 0], o = [rc * Math.cos(end), rc * Math.sin(end), 0];
             v = v.fuse(R.makeCylinder(d1 / 2 + grow, Lout + (grow ? 0 : 1), o.map((x, k) => x - dirT[k] * 0.01), dirT)); }
           return v; };
-        let v = passage(0);
-        if (wall > 0) v = passage(wall).cut(v);
-        v = v.translate(+q.x || 0, +q.y || 0, +q.z || 0);
+        let v = typeof workerVolute === 'function' && typeof window !== 'undefined'
+          ? await workerVolute(R, { r0, d0, d1, wall, out: Lout, x: +q.x || 0, y: +q.y || 0, z: +q.z || 0 }, stopNow, (sec) => tick(L(`volute loft in the second kernel · ${sec.toFixed(0)} s`, `loft volute di kernel kedua · ${sec.toFixed(0)} s`))) : null;
+        if (!v) { v = passage(0); if (wall > 0) v = passage(wall).cut(v); v = v.translate(+q.x || 0, +q.y || 0, +q.z || 0); }
         apply(v, body ? (q.op || 'add') : 'add');
         ft.volute = { base_radius_mm: r0, section_start_mm: d0, section_end_mm: d1, wall_mm: wall, outlet_mm: Lout, sections: N2 + 1, wrap_deg: 330, flow_checked: false };
         ft.note = L(`Volute: base radius ${dimFmt(r0)} mm, section Ø ${dimFmt(d0)} → ${dimFmt(d1)} mm over 330° (${N2 + 1} sections lofted), outlet ${dimFmt(Lout)} mm${wall ? `, wall ${dimFmt(wall)} mm (casing, open at the outlet)` : ' (the passage as a solid)'}. Geometry only: the area growth is linear, not sized for a flow here.`,
@@ -10281,7 +10308,7 @@ async function buildPart(pArg) {
         if (!body) throw new Error(L('No body yet.', 'Belum ada body.'));
         body = q.kind === 'mirror' ? body.fuse(body.clone().mirror(q.plane, [0, 0, 0])) : body.translate([+q.dx, +q.dy, +q.dz]);
       }
-    } catch (e) { ft.err = (typeof kernelErrText === "function" ? kernelErrText(e) : String((e && e.message) || e)).slice(0, 220) || L('The kernel could not build this feature.', 'Kernel tidak bisa membangun fitur ini.'); }
+    } catch (e) { if (e && e.cancelled) { e.atStep = stepIx; e.steps = steps.length; e.stepName = ft.name || ft.type; throw e; } ft.err = (typeof kernelErrText === "function" ? kernelErrText(e) : String((e && e.message) || e)).slice(0, 220) || L('The kernel could not build this feature.', 'Kernel tidak bisa membangun fitur ini.'); }
   }
   stopCheck(Math.max(0, steps.length - 1));
   finishMiss(curFt);
@@ -10352,7 +10379,8 @@ async function rebuildPart(fit) {
     partShape = out.body; const parts = [];
     /* the part just built in the editor is the solid an assembly will ask for when it is inserted */
     if (!(out.bodies || []).length) try { partShapeRemember(state.part, out.body); } catch (e) { /* the cache is only a shortcut */ }
-    if (out.body) parts.push({ buf: meshToSTL(zUp(out.body.mesh({ tolerance: 0.05, angularTolerance: 0.2 }))), kind: 'part', name: state.part.name });
+    /* 30 Dec: a body made in the second kernel arrives with its view mesh (same tolerance), so the page does not mesh it again */
+    if (out.body) parts.push({ buf: meshToSTL(zUp(out.body.__viewMesh || out.body.mesh({ tolerance: 0.05, angularTolerance: 0.2 }))), kind: 'part', name: state.part.name });
     /* Batch B: a split part holds more than one body, and every one of them is drawn and measured */
     (out.bodies || []).forEach((b, i) => { try { parts.push({ buf: meshToSTL(zUp(b.mesh({ tolerance: 0.05, angularTolerance: 0.2 }))), kind: 'part', name: `${state.part.name} · ${L('body', 'body')} ${i + 2}` }); } catch (e) { /* preview only */ } });
     /* S15: a surface body is drawn too: an engineer must see the shell before it becomes a wall */
@@ -10403,6 +10431,7 @@ async function rebuildPart(fit) {
     if (dm) dm.textContent = L('Rebuild failed', 'Rebuild gagal') + ' · ' + pname + ' · ' + msg.slice(0, 100);
   } finally {
     partBusy = false;
+    { const dm0 = document.querySelector('#doneMark'); if (dm0) dm0.style.pointerEvents = 'none'; }
     /* Only a rebuild with no exception and no failed feature reaches the "Rebuild selesai" toast. */
     if (!rebuildErr) logRebuild(state.part ? state.part.name : 'Part', 1, _t0);
     /* Bagian 4: an edit is a different tree than the one the job was built from. The first build of an opened
@@ -13725,14 +13754,30 @@ function genCall(msg, ms) {
 }
 /* 29 Dec retest: fuse two shapes in the second kernel (worker) so the page keeps answering; null when the worker is
    not available, and the caller then fuses on the page as before. The result is the same OCCT boolean. */
-async function workerFuse(R, a, b, ms) {
-  try { if (typeof Worker === 'undefined' || !$('#genWorkerSrc')) return null;
+/* 30 Dec retest: a heavy kernel call in the second kernel can be stopped in the middle. While it runs the page shows the
+   seconds and Stop terminates the worker at once (its result is never used); the part keeps its last complete build. */
+function genCallStoppable(msg, ms, stopped, onTick) {
+  const t0 = performance.now();
+  return new Promise((res, rej) => { let done = false;
+    const iv = setInterval(() => { if (done) return; try { onTick && onTick((performance.now() - t0) / 1000); } catch (e) { /* progress only */ }
+      if (stopped && stopped()) { done = true; clearInterval(iv); if (genW) { try { genW.terminate(); } catch (e) { /* gone */ } } genW = null;
+        Object.values(genWait).forEach((w) => clearTimeout(w.to)); genWait = {}; const e = new Error('stopped'); e.cancelled = true; rej(e); } }, 100);
+    genCall(msg, ms).then((r) => { if (!done) { done = true; clearInterval(iv); res(r); } }, (e) => { if (!done) { done = true; clearInterval(iv); rej(e); } }); }); }
+const workerReady = () => typeof Worker !== 'undefined' && typeof window !== 'undefined' && !!(typeof $ === 'function' && $('#genWorkerSrc'));
+async function workerFuse(R, a, b, ms, stopped, onTick) {
+  try { if (!workerReady()) return null;
     await genWorker();
-    const [ba, bb] = await Promise.all([a.blobSTEP().arrayBuffer(), b.blobSTEP().arrayBuffer()]);
-    const r = await genCall({ t: 'fuseStep', a: ba, b: bb }, ms || 300000);
-    const sh = await R.importSTEP(new Blob([r.step]));
+    const oc = R.getOC(), r = await genCallStoppable({ t: 'fuseStep', a: oc.BRepToolsWrapper.Write(a.wrapped), b: oc.BRepToolsWrapper.Write(b.wrapped) }, ms || 300000, stopped, onTick);
+    const sh = R.cast(oc.BRepToolsWrapper.Read(r.brep)); if (sh && r.mesh) sh.__viewMesh = r.mesh;
     return sh && typeof sh.mesh === 'function' ? sh : null;
-  } catch (e) { return null; } }
+  } catch (e) { if (e && e.cancelled) throw e; try { window.__idrisWorkerErr = String((e && e.message) || e); } catch (e2) { /* diagnostics only */ } return null; } }
+async function workerVolute(R, q, stopped, onTick) {
+  try { if (!workerReady()) return null;
+    await genWorker();
+    const r = await genCallStoppable({ t: 'volute', q }, 300000, stopped, onTick);
+    const sh = R.cast(R.getOC().BRepToolsWrapper.Read(r.brep)); if (sh && r.mesh) sh.__viewMesh = r.mesh;
+    return sh && typeof sh.mesh === 'function' ? sh : null;
+  } catch (e) { if (e && e.cancelled) throw e; try { window.__idrisWorkerErr = String((e && e.message) || e); } catch (e2) { /* diagnostics only */ } return null; } }
 /* free the second kernel when no generated part has been used for 3 minutes */
 function genTouch() { clearTimeout(genIdle); genIdle = setTimeout(() => { if (genW && !genBusy && !(state.part && state.part.gen)) { genW.terminate(); genW = null; } }, 180000); }
 const genParamVals = (g) => Object.fromEntries(g.params.map((p) => [p.k, +p.v]));

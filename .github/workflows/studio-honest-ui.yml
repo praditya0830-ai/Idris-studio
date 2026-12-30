@@ -91,6 +91,9 @@ jobs:
           if [ -f tests/item1-mate-add-28des.spec.mjs ]; then files+=(tests/item1-mate-add-28des.spec.mjs); fi
           if [ -f tests/designer-29des.spec.mjs ]; then files+=(tests/designer-29des.spec.mjs); fi
           if [ -f tests/categories-29des.spec.mjs ]; then files+=(tests/categories-29des.spec.mjs); fi
+          if [ -f tests/mold-multicavity-30des.spec.mjs ]; then files+=(tests/mold-multicavity-30des.spec.mjs); fi
+          if [ -f tests/sheet2-30des.spec.mjs ]; then files+=(tests/sheet2-30des.spec.mjs); fi
+          if [ -f tests/rebuild-worker-30des.spec.mjs ]; then files+=(tests/rebuild-worker-30des.spec.mjs); fi
           if [ -f tests/sanity-copy.mjs ]; then files+=(tests/sanity-copy.mjs); fi
           if [ ${#files[@]} -eq 0 ]; then echo "no honest-UI specs in this branch"; exit 0; fi
           for f in "${files[@]}"; do
