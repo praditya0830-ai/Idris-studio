@@ -4406,7 +4406,9 @@ async function requestStep(btn, rec) {
 function openSvgDrawing(svg, title) {
   /* 29 Dec retest: "Sheet 2 cannot be scrolled". The sheet opens fitted to the window (the whole A3 visible, nothing to
      scroll), 1:1 shows it at full size in a scrolling box, and Print / PDF prints the sheet alone (A3 landscape). */
-  const box = h('div', { class: 'dwg-svg', id: 'occtDrawing', 'data-fit': '1', style: 'background:#fff;overflow:auto;max-height:70vh;overscroll-behavior:contain;touch-action:pan-x pan-y' }); box.innerHTML = svg;
+  /* 30 Dec: the box no longer scrolls inside the dialog (a wheel over the title or the buttons scrolled nothing); the
+     dialog itself scrolls, so the wheel works anywhere over it, down to the bottom of the sheet */
+  const box = h('div', { class: 'dwg-svg', id: 'occtDrawing', 'data-fit': '1', style: 'background:#fff;overflow:visible' }); box.innerHTML = svg;
   const sv = box.querySelector('svg'), fit = (on) => { box.dataset.fit = on ? '1' : '0'; if (sv) { sv.style.width = on ? '100%' : ''; sv.style.height = on ? 'auto' : ''; sv.style.maxHeight = on ? '66vh' : ''; } };
   fit(true);
   const printIt = () => { const w = window.open('', '_blank'); if (!w) return say(para(L('The browser blocked the print window: allow pop-ups for this page, or use ⬇ SVG.', 'Browser memblokir jendela cetak: izinkan pop-up untuk halaman ini, atau pakai ⬇ SVG.'), 'm'));
@@ -19884,6 +19886,13 @@ async function partSheet2SVG(p, opt = {}) {
   const W0 = 420, H0 = 297, parts = [], info = {};
   const nice = [10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01, 0.005, 0.002, 0.001], pick = (k0) => nice.find((v) => v <= k0) || nice[nice.length - 1];
   const st = (k0) => k0 >= 1 ? `${k0}:1` : `1:${+(1 / k0).toFixed(3)}`;
+  /* 30 Dec retest (designs 67 and 68): the broken-out view was always drawn first, so a flat pattern got "the kernel
+     removed 0.0 mm³ … 0.0 mm²" and a cut list got a hollow-tube window with no cut face, both on top of what the sheet is
+     for. The cut list and the flat pattern are decided first; the broken-out is drawn only when it is wanted (asked, or
+     nothing else is on the sheet) and the kernel says it shows something: material removed and a cut face met. */
+  const cutPre = weldCutList(p.features || []), sheetPre = lastKernelBuild && lastKernelBuild.sheet;
+  const hasFlatPre = !!(sheetPre || (p.features || []).some((x) => x.type === 'smloft' && !x.off && x.sheet && x.sheet.outline));
+  const wantBroken = !!(opt.broken || (p.drawing && p.drawing.broken)) || (!cutPre.length && !hasFlatPre);
   /* ---- broken-out section of the front view (u = X, w = −Z) ---- */
   const bo = Object.assign({ x0: lo[0] + (hi[0] - lo[0]) / 4, x1: hi[0] - (hi[0] - lo[0]) / 4, z0: lo[2] + (hi[2] - lo[2]) / 4, z1: hi[2] - (hi[2] - lo[2]) / 4, y: (lo[1] + hi[1]) / 2 }, (p.drawing && p.drawing.broken) || {}, opt.broken || {});
   if (!(bo.x1 > bo.x0 && bo.z1 > bo.z0 && bo.y > lo[1] && bo.y < hi[1])) throw new Error(L('The broken-out window must lie on the part and its depth inside it.', 'Jendela broken-out harus di atas part dan kedalamannya di dalam part.'));
@@ -19900,18 +19909,25 @@ async function partSheet2SVG(p, opt = {}) {
     const OC = R.getOC(), op = new OC.BRepAlgoAPI_Common(R.makeCompound(lines).wrapped, slab.wrapped); op.Build();
     const res = R.cast(op.Shape()); for (const e of (res.edges || [])) { const a = e.startPoint, b = e.endPoint; segs.push([a.x, -a.z, b.x, -b.z]); } }
   info.broken = { window: [bo.x0, bo.z0, bo.x1, bo.z1], y: bo.y, removed, hatch: segs.length, cutArea: R.measureVolume(slab) / 0.02 };
+  const showBroken = wantBroken && removed > 1e-6 && info.broken.cutArea > 1e-6;
+  info.broken.shown = showBroken;
+  if (!showBroken) info.broken.why = !wantBroken ? 'not asked: the sheet carries the cut list / flat pattern' : removed <= 1e-6 ? 'the window removes no material' : 'the cut plane meets no material (hollow there)';
   const g1 = `<g data-view="broken"><g transform="translate(${ox.toFixed(3)} ${oy.toFixed(3)}) scale(${k})" fill="none" stroke-width="${(0.35 / k).toFixed(4)}"><g stroke="#111">${(vis.flat ? vis.flat() : vis).map((d) => `<path d="${d}"/>`).join('')}</g><g stroke="#777" stroke-dasharray="${(1.5 / k).toFixed(3)} ${(1 / k).toFixed(3)}" stroke-width="${(0.25 / k).toFixed(4)}">${(hid.flat ? hid.flat() : hid).map((d) => `<path d="${d}"/>`).join('')}</g></g>`
     + segs.map((q) => { const [a1, a2] = M(q[0], q[1]), [b1, b2] = M(q[2], q[3]); return `<line data-hatch="1" x1="${a1.toFixed(2)}" y1="${a2.toFixed(2)}" x2="${b1.toFixed(2)}" y2="${b2.toFixed(2)}" stroke="#111" stroke-width="0.18"/>`; }).join('')
     + (() => { /* the break boundary: a freehand (wavy) thin line around the window */ const [X0, Y0] = M(bo.x0, -bo.z1), [X1, Y1] = M(bo.x1, -bo.z0), pts = [];
       const wav = (xa, ya, xb, yb) => { const n = Math.max(4, Math.round(Math.hypot(xb - xa, yb - ya) / 4)); for (let i = 0; i <= n; i++) { const t = i / n, nx = -(yb - ya), ny = xb - xa, l = Math.hypot(nx, ny) || 1, a0 = Math.sin(t * Math.PI * n / 2) * 0.8; pts.push([xa + (xb - xa) * t + nx / l * a0, ya + (yb - ya) * t + ny / l * a0]); } };
       wav(X0, Y0, X1, Y0); wav(X1, Y0, X1, Y1); wav(X1, Y1, X0, Y1); wav(X0, Y1, X0, Y0);
       return `<polyline data-break="1" points="${pts.map((q) => q.map((v) => v.toFixed(2)).join(',')).join(' ')}" fill="none" stroke="#111" stroke-width="0.25"/>`; })() + '</g>';
+  if (showBroken) {
   parts.push(g1, `<text x="${R1.x}" y="${R1.y - 3}" font-family="Arial" font-size="3.2" font-weight="700">${esc(L(`BROKEN-OUT SECTION (front view, cut to Y = ${f(bo.y, 2)} mm) · ${st(k)}`, `POTONGAN BROKEN-OUT (tampak depan, dipotong ke Y = ${f(bo.y, 2)} mm) · ${st(k)}`))}</text>`,
     `<text x="${R1.x}" y="${R1.y + R1.h + 4}" font-family="Arial" font-size="2.5">${esc(L(`Window X ${f(bo.x0, 1)}…${f(bo.x1, 1)}, Z ${f(bo.z0, 1)}…${f(bo.z1, 1)}: the kernel removed ${f(removed, 1)} mm³; hatch only where the cut plane meets material (${f(info.broken.cutArea, 1)} mm²).`, `Jendela X ${f(bo.x0, 1)}…${f(bo.x1, 1)}, Z ${f(bo.z0, 1)}…${f(bo.z1, 1)}: kernel membuang ${f(removed, 1)} mm³; arsir hanya di bidang potong yang mengenai material (${f(info.broken.cutArea, 1)} mm²).`))}</text>`);
+  }
+  const XL = showBroken ? 232 : 28, WL = showBroken ? 170 : 370;
+  if (!showBroken && wantBroken) parts.push(`<text data-broken-omitted="1" x="28" y="${H0 - 16}" font-family="Arial" font-size="2.4" fill="#555">${esc(L(`Broken-out section not drawn: ${info.broken.why}.`, `Potongan broken-out tidak digambar: ${info.broken.why}.`))}</text>`);
   /* ---- weld cut list ---- */
   const cut = weldCutList(p.features || []);
   let y = 22;
-  if (cut.length) { const X = 232, cols = [0, 38, 70, 88, 112], hdr = [L('Profile', 'Profil'), L('Length', 'Panjang'), 'Qty', L('Orient.', 'Orientasi'), L('Mass each', 'Massa/pc')];
+  if (cut.length) { const X = XL, cols = [0, 38, 70, 88, 112], hdr = [L('Profile', 'Profil'), L('Length', 'Panjang'), 'Qty', L('Orient.', 'Orientasi'), L('Mass each', 'Massa/pc')];
     let t = `<g data-cutlist="1" font-family="Arial" font-size="2.8"><text x="${X}" y="${y - 3}" font-size="3.2" font-weight="700">${esc(L('CUT LIST', 'DAFTAR POTONG'))}</text><rect x="${X}" y="${y}" width="170" height="${(cut.length + 1) * 6}" fill="none" stroke="#111" stroke-width="0.4"/>`;
     hdr.forEach((h0, j) => { t += `<text x="${X + cols[j] + 1.2}" y="${y + 4.2}" font-weight="700">${esc(h0)}</text>`; });
     cut.forEach((r, i) => { const yy = y + (i + 1) * 6; t += `<line x1="${X}" y1="${yy}" x2="${X + 170}" y2="${yy}" stroke="#111" stroke-width="0.2"/>`;
@@ -19924,7 +19940,7 @@ async function partSheet2SVG(p, opt = {}) {
     : lf ? { outline: lf.sheet.outline, bends: [], area: lf.sheet.area2, what: L('lofted bend blank (triangulated)', 'blank lofted bend (triangulasi)') }
       : sheet && sheet.flat > 0 ? { outline: [[0, 0], [sheet.flat, 0], [sheet.flat, sheet.W], [0, sheet.W]], bends: (sheet.folds || []).flatMap((fd) => [[fd.at, 0, fd.at, sheet.W], [fd.at + fd.ba, 0, fd.at + fd.ba, sheet.W]]), area: sheet.flat * sheet.W, what: L('developed strip with bend lines', 'strip bentangan dengan garis tekuk') } : null;
   if (flat) { const xs = flat.outline.map((q) => q[0]), ys = flat.outline.map((q) => q[1]), fb = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
-    const R2 = { x: 232, y: y + 4, w: 170, h: Math.max(40, 215 - y) }, k2 = pick(Math.min((R2.w - 6) / Math.max(fb.w, 1e-6), (R2.h - 12) / Math.max(fb.h, 1e-6)));
+    const R2 = { x: XL, y: y + 4, w: WL, h: Math.max(40, 215 - y) }, k2 = pick(Math.min((R2.w - 6) / Math.max(fb.w, 1e-6), (R2.h - 12) / Math.max(fb.h, 1e-6)));
     const MX = (u, w) => [R2.x + 3 + (u - fb.x) * k2, R2.y + 6 + (fb.y + fb.h - w) * k2];
     let t = `<g data-flat="1"><text x="${R2.x}" y="${R2.y}" font-family="Arial" font-size="3.2" font-weight="700">${esc(L('FLAT PATTERN', 'BENTANGAN'))} · ${st(k2)}</text><polygon points="${flat.outline.map((q) => MX(q[0], q[1]).map((v) => v.toFixed(2)).join(',')).join(' ')}" fill="none" stroke="#111" stroke-width="0.35"/>`;
     flat.bends.forEach((q) => { const [a1, a2] = MX(q[0], q[1]), [b1, b2] = MX(q[2], q[3]); t += `<line data-bendline="1" x1="${a1.toFixed(2)}" y1="${a2.toFixed(2)}" x2="${b1.toFixed(2)}" y2="${b2.toFixed(2)}" stroke="#1a5fb4" stroke-width="0.25" stroke-dasharray="2 1"/>`; });

@@ -86,14 +86,14 @@ await page.evaluate(() => { const I = window.__idris; I.asm.leave(); I.asm.start
 await page.waitForFunction(() => { const a = window.__idris.asm.state(); return a.info && a.info.length === 2 && !window.__idris.asm.busy(); }, null, { timeout: 300000 });
 await openTab('Drawing'); await clickTool('Working Drawings');
 await page.waitForFunction(() => !!document.querySelector('#occtDrawing svg'), null, { timeout: 120000 }).catch(() => {});
-const dw = await page.evaluate(() => { const d = document.querySelector('#occtDrawing'); return d ? { fit: d.dataset.fit, w: d.scrollWidth, cw: d.clientWidth, txt: d.textContent.slice(0, 2000) } : null; });
+const dw = await page.evaluate(() => { const d = document.querySelector('#occtDrawing'); if (!d) return null; const dl = d.closest('.lib-in'); return { fit: d.dataset.fit, w: dl.scrollWidth, cw: dl.clientWidth, txt: d.textContent.slice(0, 2000) }; });
 const dmsg = await lastMsgs(2);
 check('the Drawing tab makes the A3 assembly drawing with balloons and a BOM (not "made for one part")', () => ok(dw && !/made for one part/.test(dmsg) && /balloon/i.test(dmsg) && /Base/.test(dw.txt) && /Pin/.test(dw.txt), JSON.stringify({ dw: dw && dw.fit, dmsg })));
 check('…the sheet opens fitted to the window (no scrolling needed)', () => ok(dw && dw.fit === '1' && dw.w <= dw.cw + 2, JSON.stringify(dw && { fit: dw.fit, w: dw.w, cw: dw.cw })));
 await page.click('[data-do="dwg-fit"]'); await page.waitForTimeout(200);
-const big = await page.evaluate(() => { const d = document.querySelector('#occtDrawing'); return { fit: d.dataset.fit, w: d.scrollWidth, cw: d.clientWidth }; });
-const box = await (await page.$('#occtDrawing')).boundingBox(); await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.wheel(0, 300); await page.waitForTimeout(200);
-const top = await page.evaluate(() => document.querySelector('#occtDrawing').scrollTop);
+const big = await page.evaluate(() => { const d = document.querySelector('#occtDrawing'), dl = d.closest('.lib-in'); return { fit: d.dataset.fit, w: dl.scrollWidth, cw: dl.clientWidth }; });
+{ const db = await (await page.$('#occtdwg .lib-in')).boundingBox(); await page.mouse.move(db.x + db.width / 2, db.y + db.height / 2); } await page.mouse.wheel(0, 300); await page.waitForTimeout(200);
+const top = await page.evaluate(() => document.querySelector('#occtDrawing').closest('.lib-in').scrollTop);
 check('…1:1 shows the sheet at full size and the mouse wheel scrolls it', () => ok(big.fit === '0' && big.w > big.cw && top > 0, JSON.stringify({ big, top })));
 await page.keyboard.press('Escape');
 await page.evaluate(() => window.__idris.asm.leave());
