@@ -106,12 +106,22 @@
     panel.replaceChildren();
     panel.append(mk('h3', { text: 'Account' }));
     if (state.error) panel.append(mk('div', { class: 'acc-err', role: 'alert', id: 'accountError', text: state.error }));
+    if (!state.cfg.enabled) {
+      /* 29 Dec 2026: the website's Sign in lands here with ?signin=1; until the server switches accounts on, say so */
+      panel.append(mk('p', { class: 'acc-muted', id: 'accountOff', text: 'Sign-in is not switched on yet on this server. Your designs stay saved in this browser meanwhile.' }));
+      return;
+    }
     if (!state.account) {
-      panel.append(mk('p', { class: 'acc-muted', text: 'Sign in with Clerk to keep your designs with your account.' }));
+      /* 29 Dec 2026 (login queue): the sign-in window is Clerk's own: e-mail + password, Google, and "Forgot
+         password?" appear there when they are switched on in the Clerk dashboard. Create account opens sign-up. */
+      panel.append(mk('p', { class: 'acc-muted', text: 'Sign in to keep your designs with your account: e-mail and password or Google. "Forgot password?" is in the sign-in window.' }));
       panel.append(mk('div', { class: 'acc-row' },
-        mk('button', { class: 'acc-btn', id: 'accountSignInBtn', type: 'button', text: state.busy ? 'Signing in…' : 'Sign in' })));
+        mk('button', { class: 'acc-btn', id: 'accountSignInBtn', type: 'button', text: state.busy ? 'Signing in…' : 'Sign in' }),
+        mk('button', { class: 'acc-btn', id: 'accountSignUpBtn', type: 'button', text: 'Create account' })));
       const signIn = panel.querySelector('#accountSignInBtn');
       if (signIn) signIn.addEventListener('click', () => signInFlow().catch((e) => showError(e)));
+      const signUp = panel.querySelector('#accountSignUpBtn');
+      if (signUp) signUp.addEventListener('click', () => signInFlow('up').catch((e) => showError(e)));
       return;
     }
     const who = state.account.email || state.account.name || state.account.id || 'Signed in';
@@ -119,7 +129,10 @@
     panel.append(mk('div', { class: 'acc-row' },
       mk('button', { class: 'acc-btn', id: 'accountSaveBtn', type: 'button', text: state.busy ? 'Saving…' : 'Save current design' }),
       mk('button', { class: 'acc-btn', id: 'accountRefreshBtn', type: 'button', text: 'Refresh saved designs' }),
+      mk('button', { class: 'acc-btn', id: 'accountManageBtn', type: 'button', text: 'Manage account' }),
       mk('button', { class: 'acc-btn', id: 'accountSignOutBtn', type: 'button', text: 'Sign out' })));
+    const manage = panel.querySelector('#accountManageBtn');
+    if (manage) manage.addEventListener('click', () => { const c = getClerk(); if (c && typeof c.openUserProfile === 'function') c.openUserProfile(); else showError('Account settings are not available from Clerk here.'); });
     const save = panel.querySelector('#accountSaveBtn');
     if (save) save.addEventListener('click', () => saveCurrent().catch((e) => showError(e)));
     const refresh = panel.querySelector('#accountRefreshBtn');
@@ -133,7 +146,9 @@
           mk('b', { text: d.name || 'Untitled' }), mk('span', { class: 'acc-muted', text: ` · ${String(d.updated_at || d.created_at || '').slice(0, 19).replace('T', ' ')}` }),
           mk('button', { class: 'acc-btn', type: 'button', 'data-open-design': d.id || '', text: 'Open' }),
           mk('button', { class: 'acc-btn', type: 'button', 'data-history': d.id || '', text: 'History' }),
-          mk('button', { class: 'acc-btn', type: 'button', 'data-share': d.id || '', text: 'Share for review' })))));
+          mk('button', { class: 'acc-btn', type: 'button', 'data-share': d.id || '', text: 'Share for review' }),
+          mk('button', { class: 'acc-btn', type: 'button', 'data-delete-design': d.id || '', text: state.armed === 'd:' + d.id ? 'Click again to delete' : 'Delete' })))));
+      panel.querySelectorAll('[data-delete-design]').forEach((b) => b.addEventListener('click', () => deleteDesign(b.dataset.deleteDesign).catch((e) => showError(e))));
       panel.querySelectorAll('[data-open-design]').forEach((b) => b.addEventListener('click', () => openDesign(b.dataset.openDesign).catch((e) => showError(e))));
       panel.querySelectorAll('[data-history]').forEach((b) => b.addEventListener('click', () => showHistory(b.dataset.history).catch((e) => showError(e))));
       panel.querySelectorAll('[data-share]').forEach((b) => b.addEventListener('click', () => shareDialog(b.dataset.share)));
@@ -141,6 +156,33 @@
     } else {
       panel.append(mk('p', { class: 'acc-muted', id: 'accountDesignsEmpty', text: 'No saved designs yet.' }));
     }
+    /* 29 Dec 2026: delete the account. Typing DELETE is the confirmation; the server refuses without it too. */
+    const conf = mk('input', { id: 'accountDeleteConfirm', type: 'text', placeholder: 'type DELETE', 'aria-label': 'Type DELETE to confirm', style: 'width:110px' });
+    const del = mk('button', { class: 'acc-btn', id: 'accountDeleteBtn', type: 'button', text: 'Delete account' });
+    panel.append(mk('details', { id: 'accountDanger' }, mk('summary', { class: 'acc-muted', text: 'Delete account' }),
+      mk('p', { class: 'acc-muted', text: 'Deletes your saved designs, their history and review links on the IDRIS server. Your sign-in identity is kept by Clerk: remove it under Manage account.' }),
+      mk('div', { class: 'acc-row' }, conf, del)));
+    del.addEventListener('click', () => deleteAccount(conf.value).catch((e) => showError(e)));
+  }
+
+  async function deleteDesign(id) {
+    if (state.armed !== 'd:' + id) { state.armed = 'd:' + id; paintPanel(); setTimeout(() => { if (state.armed === 'd:' + id) { state.armed = null; paintPanel(); } }, 6000); return false; }
+    state.armed = null;
+    const r = await api('/v1/account/designs/delete', { method: 'POST', auth: true, body: { id: String(id) } });
+    if (!r.ok || !r.d || r.d.success === false) throw new Error((r.d && r.d.error) || `delete failed (HTTP ${r.status})`);
+    state.designs = state.designs.filter((d) => String(d.id) !== String(id)); state.error = '';
+    paintUi(); paintPanel(); return true;
+  }
+
+  async function deleteAccount(typed) {
+    if (String(typed || '').trim() !== 'DELETE') throw new Error('Type DELETE in the box to delete the account.');
+    const r = await api('/v1/account/delete', { method: 'POST', auth: true, body: { confirm: 'DELETE' } });
+    if (!r.ok || !r.d || r.d.success === false) throw new Error((r.d && r.d.error) || `account delete failed (HTTP ${r.status})`);
+    await signOut();
+    state.error = '';
+    const panel = document.getElementById('accountPanel');
+    if (panel) { panel.hidden = false; panel.replaceChildren(mk('h3', { text: 'Account' }), mk('p', { id: 'accountDeleted', text: `Account deleted: ${r.d.deleted_designs || 0} saved design(s) removed from the IDRIS server. ${r.d.note || ''}` })); }
+    return r.d;
   }
 
   async function api(path, opts = {}) {
@@ -243,12 +285,13 @@
     return state.account;
   }
 
-  async function signInFlow() {
+  async function signInFlow(mode) {
     state.busy = true; state.error = '';
     try {
       const c = await ensureClerk();
       if (!c.user) {
-        if (typeof c.openSignIn === 'function') await c.openSignIn();
+        if (mode === 'up' && typeof c.openSignUp === 'function') await c.openSignUp();
+        else if (typeof c.openSignIn === 'function') await c.openSignIn();
         else if (typeof c.redirectToSignIn === 'function') await c.redirectToSignIn();
         else throw new Error('Clerk sign-in is not available');
       }
@@ -494,8 +537,18 @@
     } catch (e) {
       state.cfg = { enabled: false };
     }
-    if (!state.cfg.enabled) { paintUi(); return; }
+    const wantSignIn = qs.get('signin') === '1';
+    if (!state.cfg.enabled) {
+      paintUi();
+      if (wantSignIn) { const panel = document.getElementById('accountPanel'); if (panel) { panel.hidden = false; paintPanel(); } }
+      return;
+    }
     paintUi();
+    if (wantSignIn) {
+      const panel = document.getElementById('accountPanel'); if (panel) { panel.hidden = false; paintPanel(); }
+      try { await ensureClerk(); if (getClerk() && getClerk().user) { await syncFromClerk(); await listDesigns(); paintPanel(); } } catch (e) { showError(e); }
+      return;
+    }
     if (window.Clerk) {
       try {
         await ensureClerk();
@@ -519,6 +572,8 @@
     showHistory,
     makeReviewLink,
     openReview,
+    deleteDesign,
+    deleteAccount,
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { init(); });
