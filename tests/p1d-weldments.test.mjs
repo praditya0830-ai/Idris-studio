@@ -103,9 +103,30 @@ const errsOf = (p) => p.features.filter((x) => x.err).map((x) => `${x.type}: ${x
     { id: 'c', type: 'endcap', p: { sketch: 'one', profile: 'SHS 40x40x3', t: 3, op: 'add' } }] };
   const b = await buildPart(p2); const v2 = R.measureVolume(b.body);
   t('end caps build without an error', !p2.features[2].err, errsOf(p2));
-  const added = v2 - v1, solid = 2 * 40 * 40 * 3, shared = 444 * 3;
-  t('two plates add less than two solid plates and more than two plates minus the wall', added > solid - 2 * shared && added < solid, `${added} between ${solid - 2 * shared} and ${solid}`);
-  console.log(`       end caps add ${added.toFixed(0)} mm3 (two solid plates would be ${solid}, one tube wall is ${shared})`);
+  const added = v2 - v1, solid = 2 * 40 * 40 * 3;
+  /* intentional change, 29 Dec 2026 retest (Arya's queue: "End Cap gagal/mengubah massa"): the cap now sits on the end
+     face outside the member instead of straddling it, so two caps add exactly two solid plates. */
+  near(added, solid, 0.5, 'two caps on the end faces add exactly two solid plates');
+  console.log(`       end caps add ${added.toFixed(0)} mm3 (two solid plates = ${solid})`);
+  /* the same retest: IPE / UPN rows have no w, so the cap sent NaN to the kernel and hung; the plate is b x h */
+  for (const [pr, bb, hh] of [['IPE 100', 55, 100], ['UPN 80', 45, 80]]) {
+    const pa = { features: [one, { id: 'm', type: 'member', p: { profile: pr, trim: 'none', op: 'add' } }] };
+    const pb = { features: [one, { id: 'm', type: 'member', p: { profile: pr, trim: 'none', op: 'add' } }, { id: 'c', type: 'endcap', p: { sketch: 'one', profile: pr, t: 6, op: 'add' } }] };
+    const va = R.measureVolume((await buildPart(pa)).body), vb = R.measureVolume((await buildPart(pb)).body);
+    t(`${pr}: end caps build without an error`, !pb.features[2].err, errsOf(pb));
+    near(vb - va, 2 * bb * hh * 6, 0.5, `${pr}: two caps add two ${bb} x ${hh} x 6 plates`);
+  }
+}
+
+/* 4b. 29 Dec 2026 retest ("Weldments: tangga"): a stair frame, 3000 run, 1800 rise, 10 steps, 900 wide */
+{
+  const p = { features: [{ id: 'st', type: 'stair', p: { run: 3000, rise: 1800, steps: 10, width: 900, profile: 'UPN 80', tprofile: 'SHS 40x40x3', x: 0, y: 0, z: 0 } }] };
+  const out = await buildPart(p), v = R.measureVolume(out.body), Ls = Math.hypot(3000, 1800), tl = 900 - 45;
+  t('stair frame builds without an error', !p.features[0].err, errsOf(p));
+  near(v, 2 * Ls * weldArea(WELD_PROFILES['UPN 80']) + 10 * tl * weldArea(WELD_PROFILES['SHS 40x40x3']), 1, 'stair volume = 2 stringers + 10 treads (kernel sections)');
+  const cl = weldCutList(p.features);
+  t('stair cut list: 2 stringers and 10 treads', cl.some((r) => r.profile === 'UPN 80' && r.qty === 2 && Math.abs(r.len - Ls) < 0.1) && cl.some((r) => r.profile === 'SHS 40x40x3' && r.qty === 10 && Math.abs(r.len - tl) < 0.1), JSON.stringify(cl.map((r) => [r.profile, r.qty, r.len])));
+  near(p.features[0].stair.riser_mm, 180, 1e-9, 'stair riser = rise / steps'); near(p.features[0].stair.going_mm, 300, 1e-9, 'stair going = run / steps');
 }
 
 /* 5. a member with no sketch is refused */

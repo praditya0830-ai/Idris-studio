@@ -2216,6 +2216,13 @@ self.onmessage = async (e) => {
       self.postMessage({ id: m.id, mesh, vol: vp.vol, com: vp.com, area: R.measureArea(shape), bounds: bounds(shape), valid: valid(shape), solids: solids(shape), probes: [] }, [mesh.v.buffer, mesh.t.buffer]);
       return;
     }
+    if (m.t === 'fuseStep') {
+      /* 29 Dec retest: a heavy boolean (the Blade Ring hub + all blades) froze the page for many seconds. It runs here,
+         off the page's thread, on STEP copies of the two shapes, and the result goes back as STEP. */
+      const a = await R.importSTEP(new Blob([m.a])), b = await R.importSTEP(new Blob([m.b]));
+      const out = await a.fuse(b).blobSTEP().arrayBuffer();
+      self.postMessage({ id: m.id, step: out }, [out]); return;
+    }
     if (m.t === 'circles') {
       /* v67: full circles of the last solid, for the holes a DFM check is told about */
       const circles = []; try { const oc = R.getOC(); for (const e of last.edges) { if (e.geomType !== 'CIRCLE') continue;
@@ -2537,7 +2544,14 @@ function chips(list) {
   list.forEach((c) => box.append(h('button', { class: 'chip' + (c.primary ? ' primary' : ''), onclick: () => { c.fn ? (addUser(c.label), c.fn()) : handleText(c.text || c.label, { local: true }); } }, c.label)));
   return box;
 }
-/* G2 action log (display only): last 200 entries {t, action, result, detail}. */ const actionLog = []; function logAction(action, result, detail) { actionLog.push({ t: new Date().toISOString(), action, result, detail: String(detail == null ? '' : detail).slice(0, 200) }); if (actionLog.length > 200) actionLog.splice(0, actionLog.length - 200); } function logSay(b) { try { logAction('say', b.querySelector('.warnbox.bad') ? 'fail' : (b.querySelector('.warnbox') ? 'not_yet' : 'ok'), (b.textContent || '').trim().slice(0, 200)); } catch (e) {} } function setDoneWorking(n, N) { const d = document.querySelector('#doneMark'); if (d) d.textContent = 'working… ' + n + '/' + N; } function logRebuild(name, count, t0) { const secs = ((performance.now() - t0) / 1000).toFixed(1); logAction('rebuild', 'ok', name + ' · ' + count + ' part · ' + secs + ' s'); const d = document.querySelector('#doneMark'); if (d) d.textContent = 'Rebuild selesai · ' + name + ' · ' + secs + ' s'; } { const _ac = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.hasAttribute && this.hasAttribute('download')) logAction('download', 'ok', this.getAttribute('download') || ''); return _ac.call(this); }; const _bl = document.querySelector('#bLog'), _lp = document.querySelector('#logPanel'); const _txt = () => actionLog.map((e) => e.t + ' ' + e.action + ' ' + e.result + ' ' + e.detail).join(String.fromCharCode(10)); if (_bl && _lp) _bl.onclick = () => { _lp.hidden = !_lp.hidden; const l = document.querySelector('#logList'); if (l) l.textContent = _txt(); }; const _cp = document.querySelector('#logCopy'); if (_cp) _cp.onclick = () => { if (navigator.clipboard) navigator.clipboard.writeText(_txt()); }; } function say(...blocks) { const b = aiMsg(); blocks.forEach((x) => { if (x == null || x === false) return; b.append(typeof x === 'string' ? para(x) : x); }); scrollDown(); logSay(b); return b; }
+/* G2 action log (display only): last 200 entries {t, action, result, detail}. */ const actionLog = []; function logAction(action, result, detail) { actionLog.push({ t: new Date().toISOString(), action, result, detail: String(detail == null ? '' : detail).slice(0, 200) }); if (actionLog.length > 200) actionLog.splice(0, actionLog.length - 200); } function logSay(b) { try { logAction('say', b.querySelector('.warnbox.bad') ? 'fail' : (b.querySelector('.warnbox') ? 'not_yet' : 'ok'), (b.textContent || '').trim().slice(0, 200)); } catch (e) {} } function setDoneWorking(n, N, sub) { const d = document.querySelector('#doneMark'); if (!d) return;
+  /* 29 Dec retest: a long rebuild (Blade Ring) showed only "working… 0/1" and could not be stopped. The line now says
+     which step and how far inside it, and a part rebuild carries a Stop button. */
+  d.textContent = 'working… ' + n + '/' + N + (sub ? ' · ' + sub : '');
+  if (typeof partBusy !== 'undefined' && partBusy) { const b = document.createElement('button'); b.className = 'chip'; b.setAttribute('data-idris-action', 'rebuild-cancel');
+    b.style.cssText = 'margin-left:8px;padding:1px 8px;font-size:11px'; b.textContent = (typeof L === 'function' ? L('Stop', 'Hentikan') : 'Stop');
+    b.onclick = () => { partCancelReq = true; b.disabled = true; b.textContent = (typeof L === 'function' ? L('Stopping…', 'Menghentikan…') : 'Stopping…'); }; d.append(b); } }
+let partCancelReq = false; function logRebuild(name, count, t0) { const secs = ((performance.now() - t0) / 1000).toFixed(1); logAction('rebuild', 'ok', name + ' · ' + count + ' part · ' + secs + ' s'); const d = document.querySelector('#doneMark'); if (d) d.textContent = 'Rebuild selesai · ' + name + ' · ' + secs + ' s'; } { const _ac = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.hasAttribute && this.hasAttribute('download')) logAction('download', 'ok', this.getAttribute('download') || ''); return _ac.call(this); }; const _bl = document.querySelector('#bLog'), _lp = document.querySelector('#logPanel'); const _txt = () => actionLog.map((e) => e.t + ' ' + e.action + ' ' + e.result + ' ' + e.detail).join(String.fromCharCode(10)); if (_bl && _lp) _bl.onclick = () => { _lp.hidden = !_lp.hidden; const l = document.querySelector('#logList'); if (l) l.textContent = _txt(); }; const _cp = document.querySelector('#logCopy'); if (_cp) _cp.onclick = () => { if (navigator.clipboard) navigator.clipboard.writeText(_txt()); }; } function say(...blocks) { const b = aiMsg(); blocks.forEach((x) => { if (x == null || x === false) return; b.append(typeof x === 'string' ? para(x) : x); }); scrollDown(); logSay(b); return b; }
 
 function thinking(steps) {
   const lis = steps.map((t) => h('li', { class: 'wait' }, h('span', { class: 'ic' }), t));
@@ -3267,6 +3281,10 @@ function clearViewport() {
   ['#bWire', '#bSection'].forEach((s) => $(s).classList.remove('on')); $('#bSolid').classList.add('on');
 }
 function setToolbar(on) { document.querySelectorAll('.hud button').forEach((b) => { if (b.id !== 'bLog') b.disabled = !on; }); }
+/* uji ulang tombol (29 Dec): a part built by hand or an assembly never enabled the View toolbar (only an AI design
+   did), so Zoom to fit, the four views, shaded / wireframe / section, the envelope and Normal To stayed disabled with
+   a model on screen. Whatever puts a model in the viewer now enables them; an empty viewer disables them. */
+if (viewer && viewer.setParts) { const sp0 = viewer.setParts.bind(viewer); viewer.setParts = function (parts) { const r = sp0(parts); try { setToolbar(!!(parts && parts.length)); } catch (e) { /* toolbar is a UI detail */ } return r; }; }
 function setBusy(b) {
   sendBtn.disabled = b;
   const has = !!state.variants.length;
@@ -3913,7 +3931,10 @@ function syncMotionButtons() {
 }
 $('#bPlay').onclick = () => { state.playing = !state.playing; viewer.setPlaying(state.playing); syncMotionButtons(); };
 $('#bFlow').onclick = () => { state.flowOn = !state.flowOn; if (state.flowOn && (state.hmode || 'glass') === 'solid') setHousingMode('glass'); syncMotionButtons(); renderOverlay(); viewer.dirty = true; };
-$('#bEnv').onclick = () => { state.envOn = !state.envOn; applyEnvelope(); };
+$('#bEnv').onclick = () => {
+  /* the envelope is the size limit of a brief; a model without one says what gives it, instead of a dead button */
+  if (!state.envCheck) { $('#bEnv').classList.remove('on'); return say(para(L('No allowed envelope for this model: it comes from a size limit in the brief (for example "fits in 120 × 80 × 60 mm"). Describe the design with its limits to see the envelope; a hand-built part or an assembly has none.', 'Tidak ada envelope untuk model ini: envelope berasal dari batas ukuran di brief (misalnya "muat di 120 × 80 × 60 mm"). Jelaskan desain dengan batasnya untuk melihat envelope; part buatan tangan atau assembly tidak punya.'), 'm')); }
+  state.envOn = !state.envOn; applyEnvelope(); };
 
 /** Allowed envelope drawn round the housing; axis mapping found by matching the engine's needed size to the housing geometry. */
 /** Does the generated geometry fit the requested envelope? Measured on the housing actually drawn (not on the
@@ -4383,8 +4404,17 @@ async function requestStep(btn, rec) {
 /* G4 (23 Dec 2026): the gearbox as OCCT feature solids on the solver (POST /exchange/gearbox-occt): exact flanks,
    named tapped holes, interference / hole / section checks; refused or unavailable -> said, the faceted STEP stays. */
 function openSvgDrawing(svg, title) {
-  const box = h('div', { class: 'dwg-svg', id: 'occtDrawing', style: 'background:#fff;overflow:auto;max-height:70vh' }); box.innerHTML = svg;
-  toolDlg('occtdwg', title, box, h('div', { class: 'gen-var' }, h('button', { class: 'chip', onclick: () => dlText(svg, fileBase() + '_' + String(title || 'drawing').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40) + '_occt.svg', 'image/svg+xml') }, L('⬇ SVG', '⬇ SVG'))));
+  /* 29 Dec retest: "Sheet 2 cannot be scrolled". The sheet opens fitted to the window (the whole A3 visible, nothing to
+     scroll), 1:1 shows it at full size in a scrolling box, and Print / PDF prints the sheet alone (A3 landscape). */
+  const box = h('div', { class: 'dwg-svg', id: 'occtDrawing', 'data-fit': '1', style: 'background:#fff;overflow:auto;max-height:70vh;overscroll-behavior:contain;touch-action:pan-x pan-y' }); box.innerHTML = svg;
+  const sv = box.querySelector('svg'), fit = (on) => { box.dataset.fit = on ? '1' : '0'; if (sv) { sv.style.width = on ? '100%' : ''; sv.style.height = on ? 'auto' : ''; sv.style.maxHeight = on ? '66vh' : ''; } };
+  fit(true);
+  const printIt = () => { const w = window.open('', '_blank'); if (!w) return say(para(L('The browser blocked the print window: allow pop-ups for this page, or use ⬇ SVG.', 'Browser memblokir jendela cetak: izinkan pop-up untuk halaman ini, atau pakai ⬇ SVG.'), 'm'));
+    w.document.write(`<!doctype html><title>${String(title || 'drawing').replace(/[<&]/g, '')}</title><style>@page{size:A3 landscape;margin:0}html,body{margin:0}svg{width:420mm;height:297mm}</style>${svg}`); w.document.close(); w.focus(); setTimeout(() => w.print(), 300); };
+  toolDlg('occtdwg', title, box, h('div', { class: 'gen-var' },
+    h('button', { class: 'chip', 'data-do': 'dwg-fit', onclick: (e) => { const on = box.dataset.fit !== '1'; fit(on); e.currentTarget.textContent = on ? L('1:1 (scroll)', '1:1 (gulir)') : L('Fit to window', 'Pas jendela'); } }, L('1:1 (scroll)', '1:1 (gulir)')),
+    h('button', { class: 'chip', 'data-do': 'dwg-print', onclick: printIt }, L('Print / PDF', 'Cetak / PDF')),
+    h('button', { class: 'chip', onclick: () => dlText(svg, fileBase() + '_' + String(title || 'drawing').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40) + '_occt.svg', 'image/svg+xml') }, L('⬇ SVG', '⬇ SVG'))));
 }
 async function requestExactStep(btn, quiet) {
   const v = state.variants[state.sel]; const t0 = btn.textContent; btn.disabled = true; btn.textContent = L('Building exact STEP…', 'Membangun STEP eksak…');
@@ -5617,7 +5647,7 @@ function renderAnalysis() {
       h('span', { class: 'st ' + (el > 60 ? 'fail' : 'marg') }, `${mm}:${ss}`)));
     clearTimeout(state._runTick); state._runTick = setTimeout(() => { if (rec.status === 'running' && state.dtab === 'fea' && anRec() === rec) renderAnalysis(); }, 1000);
   } else if (rec && rec.status === 'unavailable') {
-    cards.push(card('Solver not available yet', [para(`The ${AN[kind].label} solver is not deployed on this engine yet (POST ${AN[kind].endpoint}). The panel is ready; it will run as soon as the solver team ships the endpoint.`, 'm')]));
+    cards.push(card(L('Solver did not offer it', 'Solver tidak menyediakannya'), [para(L(`This engine answered that POST ${AN[kind].endpoint} is not there (404), so ${AN[kind].label} gives no number. Check the engine version in the status pill; nothing is estimated in its place.`, `Engine ini menjawab POST ${AN[kind].endpoint} tidak ada (404), jadi ${AN[kind].label} tidak memberi angka. Cek versi engine di pill status; tidak ada angka perkiraan sebagai gantinya.`), 'm')]));
   } else if (rec && rec.status === 'cancelled') {
     cards.push(card('Cancelled', [para(L(`Stopped after ${f(rec.secs, 1)} s. Nothing here is used as a result; run it again when you are ready.`, `Dihentikan setelah ${f(rec.secs, 1)} s. Tidak ada yang dipakai sebagai hasil; jalankan lagi saat siap.`), 'm'),
       h('button', { class: 'chip', onclick: () => runAnalysis(kind) }, L('Run again', 'Jalankan lagi'))]));
@@ -7493,6 +7523,25 @@ const PIPE_DN = {
   DN15: { od: 21.3, t: 2.6 }, DN20: { od: 26.9, t: 2.6 }, DN25: { od: 33.7, t: 3.2 }, DN32: { od: 42.4, t: 3.2 }, DN40: { od: 48.3, t: 3.2 },
   DN50: { od: 60.3, t: 3.6 }, DN65: { od: 76.1, t: 3.6 }, DN80: { od: 88.9, t: 4.0 }, DN100: { od: 114.3, t: 4.5 } };
 const PIPE_SRC = 'EN 10255:2004 medium series (M)';
+/* 29 Dec 2026 retest ("Piping: flange / valve / tee standar"): only rows read from a published table are here; any
+   other size is refused, never scaled. Each table names where its numbers come from.
+   Flange: EN 1092-1 type 11 (weld neck) PN16 — D outside, K bolt circle, n × L bolt holes (bolt size), C flange thickness,
+   d1 raised face Ø, f1 raised face height, H1 overall length, N1 neck Ø at the flange, A neck OD (= pipe OD).
+   Values as tabulated by wermac.org "Dimensions Weld Neck Flanges Type 11 PN16 DIN EN 1092/1" (A, B, G, K, C, H, M, F, E). */
+const FLANGE_PN16 = {
+  DN15: { D: 95, K: 65, n: 4, L: 14, bolt: 'M12', C: 16, d1: 45, f1: 2, H1: 38, N1: 32, A: 21.3 }, DN20: { D: 105, K: 75, n: 4, L: 14, bolt: 'M12', C: 18, d1: 58, f1: 2, H1: 40, N1: 40, A: 26.9 },
+  DN25: { D: 115, K: 85, n: 4, L: 14, bolt: 'M12', C: 18, d1: 68, f1: 2, H1: 40, N1: 46, A: 33.7 }, DN32: { D: 140, K: 100, n: 4, L: 18, bolt: 'M16', C: 18, d1: 78, f1: 2, H1: 42, N1: 56, A: 42.4 },
+  DN40: { D: 150, K: 110, n: 4, L: 18, bolt: 'M16', C: 18, d1: 88, f1: 3, H1: 45, N1: 64, A: 48.3 }, DN50: { D: 165, K: 125, n: 4, L: 18, bolt: 'M16', C: 18, d1: 102, f1: 3, H1: 45, N1: 74, A: 60.3 },
+  DN65: { D: 185, K: 145, n: 8, L: 18, bolt: 'M16', C: 18, d1: 122, f1: 3, H1: 45, N1: 92, A: 76.1 }, DN80: { D: 200, K: 160, n: 8, L: 18, bolt: 'M16', C: 20, d1: 138, f1: 3, H1: 50, N1: 105, A: 88.9 },
+  DN100: { D: 220, K: 180, n: 8, L: 18, bolt: 'M16', C: 20, d1: 158, f1: 3, H1: 52, N1: 131, A: 114.3 } };
+const FLANGE_SRC = 'EN 1092-1 type 11 PN16 (as tabulated by wermac.org, weld neck flanges type 11 PN16)';
+/* Equal tee: EN 10253-2:2007 Table 13, centre-to-end F by DN (D = pipe OD). */
+const TEE_F = { DN15: 25, DN20: 29, DN25: 38, DN32: 48, DN40: 57, DN50: 64, DN65: 76, DN80: 86 };
+const TEE_SRC = 'EN 10253-2:2007 Table 13 (equal tees)';
+/* Flanged valve: face-to-face of EN 558 basic series 1 (as listed for HEROSE type 03080 globe valves, PN16, DIN EN 558-1
+   Reihe 1). Only the face-to-face and the two PN16 flanges are standard; the body between them is a plain envelope. */
+const VALVE_FTF = { DN15: 130, DN20: 150, DN25: 160, DN32: 180, DN40: 200, DN50: 230, DN65: 290, DN80: 310, DN100: 350 };
+const VALVE_SRC = 'EN 558 basic series 1 face-to-face (HEROSE type 03080 data sheet, 2021-09)';
 const WELD_PROFILES = {
   'SHS 40x40x3': { kind: 'shs', w: 40, t: 3, src: 'EN 10219-2 SHS 40×40×3', A: 421, mpm: 3.30, tbl: 'EN 10219-2:2019, A 4.21 cm², 3.30 kg/m' },
   'SHS 50x50x3': { kind: 'shs', w: 50, t: 3, src: 'EN 10219-2 SHS 50×50×3', A: 541, mpm: 4.25, tbl: 'EN 10219-2:2019, A 5.41 cm², 4.25 kg/m' },
@@ -7501,7 +7550,11 @@ const WELD_PROFILES = {
   'UPN 80': { kind: 'upn', h: 80, b: 45, tw: 6, tf: 8, src: 'EN 10365 UPN 80', A: 1100, mpm: 8.64, tbl: 'EN 10365:2017, A 11.0 cm², 8.64 kg/m' },
   'IPE 100': { kind: 'ipe', h: 100, b: 55, tw: 4.1, tf: 5.7, src: 'EN 10365 IPE 100', A: 1032, mpm: 8.1, tbl: 'EN 10365:2017, A 10.3 cm², 8.1 kg/m' },
 };
-const weldWidth = (p) => p.w || p.d;
+/* 29 Dec retest: an IPE / UPN row has h and b, no w or d, so this gave undefined and every step that used it (end cap,
+   trim, gusset, bead) sent NaN to the kernel, which hung (End Cap "fails", a frame of IPE with miter never finished).
+   The width in the sketch plane is the flange width b (weldMemberSolid puts b along y, h along the sketch normal z). */
+const weldWidth = (p) => p.w || p.d || p.b;
+const weldHeight = (p) => p.w || p.d || p.h;
 /* the profile picker; the first entry is a starting point, not a silent choice */
 const weldProfileOptions = () => Object.keys(WELD_PROFILES).map((k) => {
   const lab = `${k} — ${WELD_PROFILES[k].src}${k === 'SHS 40x40x3' ? ` · ${L('default selection — change to your profile', 'pilihan default — ganti ke profilmu')}` : ''}`;
@@ -7529,7 +7582,7 @@ function weldMemberSolid(R, p, len) {
 function weldCutList(features) {
   const rows = new Map();
   for (const f of features || []) {
-    if (!f || f.type !== 'member' || f.off || !Array.isArray(f.cut)) continue;
+    if (!f || (f.type !== 'member' && f.type !== 'stair') || f.off || !Array.isArray(f.cut)) continue;
     for (const c of f.cut) {
       const pr = WELD_PROFILES[c.profile]; if (!pr) continue;
       /* 100-design test (28 Dec): the cut list says which pieces stand vertical or lean, so a vertical frame reads right */
@@ -7546,7 +7599,7 @@ function weldCutList(features) {
 function weldSectionSummary(features) {
   let kernel = 0, table = 0, members = 0;
   for (const f of features || []) {
-    if (!f || f.type !== 'member' || f.off || !Array.isArray(f.cut)) continue;
+    if (!f || (f.type !== 'member' && f.type !== 'stair') || f.off || !Array.isArray(f.cut)) continue;
     for (const c of f.cut) { const pr = WELD_PROFILES[c.profile]; if (!pr) continue; kernel += weldArea(pr); table += pr.A; members++; }
   }
   if (!members) return null;
@@ -7857,6 +7910,12 @@ const FEAT = {
       N('nx', 'Cavities along X', 'Cavity sepanjang X', '', 1, { min: 1, max: 8, step: 1 }), N('ny', 'Cavities along Y', 'Cavity sepanjang Y', '', 1, { min: 1, max: 8, step: 1 }),
       N('gap', 'Steel between cavities', 'Baja antar cavity', 'mm', 15, { min: 1 })],
     label: (p) => `${L('Split at Z =', 'Bagi di Z =')} ${p.parting} mm · ${p.margin} mm ${L('block', 'blok')}${(+p.nx || 1) * (+p.ny || 1) > 1 ? ` · ${p.nx}×${p.ny}` : ''}` },
+  pipefit: { en: 'Pipe Fitting', id: 'Fitting Pipa', get fields() {
+      return [S('kind', 'Fitting', 'Fitting', [['flange', ['Weld-neck flange (EN 1092-1 PN16)', 'Flens weld-neck (EN 1092-1 PN16)']], ['tee', ['Equal tee (EN 10253-2)', 'Tee sama (EN 10253-2)']], ['valve', ['Flanged valve, face-to-face EN 558 series 1', 'Katup berflens, face-to-face EN 558 seri 1']]], 'flange'),
+        S('dn', 'Size', 'Ukuran', Object.keys(PIPE_DN).map((k) => [k, [`${k} — pipe OD ${PIPE_DN[k].od}`, `${k} — OD pipa ${PIPE_DN[k].od}`]]), 'DN50'),
+        S('axis', 'Along', 'Searah', [['X', ['X', 'X']], ['Y', ['Y', 'Y']], ['Z', ['Z', 'Z']]], 'X'),
+        N('x', 'X', 'X', 'mm', 0), N('y', 'Y', 'Y', 'mm', 0), N('z', 'Z', 'Z', 'mm', 0)]; },
+    label: (p) => `${{ flange: L('Flange', 'Flens'), tee: L('Tee', 'Tee'), valve: L('Valve', 'Katup') }[p.kind] || p.kind} ${p.dn}` },
   piperoute: { en: 'Pipe Route', id: 'Jalur Pipa', get fields() {
       const o = sketchOptions();
       return [S('sketch', 'Route (a 3D sketch or lines)', 'Jalur (sketch 3D atau garis)', o, o[o.length - 1][0]),
@@ -7865,17 +7924,31 @@ const FEAT = {
         S('ends', 'Ends', 'Ujung', [['plain', ['Plain (cut square)', 'Polos (potong tegak)']], ['cap', ['Welded caps', 'Tutup las']]], 'plain')]; },
     label: (p) => `${L('Pipe', 'Pipa')} ${p.dn} · R ${p.rf}×OD` },
   moldtool: { en: 'Mould Inserts', id: 'Insert Cetakan', fields: [
-      S('kind', 'Insert', 'Insert', [['ejector', ['Ejector pins', 'Pin ejector']], ['runner', ['Sprue, runner and gates', 'Sprue, runner, dan gate']], ['slider', ['Slider (side action)', 'Slider (aksi samping)']]], 'ejector'),
+      S('kind', 'Insert', 'Insert', [['ejector', ['Ejector pins', 'Pin ejector']], ['runner', ['Sprue, runner and gates', 'Sprue, runner, dan gate']], ['slider', ['Slider (side action)', 'Slider (aksi samping)']], ['cooling', ['Cooling channels (drilled)', 'Saluran pendingin (bor)']]], 'ejector'),
+      /* 29 Dec retest ("Mold: cooling"): straight drilled channels through a half, parallel to the parting plane */
+      S('half', 'Half', 'Belahan', [['both', ['Core and cavity', 'Core dan cavity']], ['core', ['Core', 'Core']], ['cavity', ['Cavity', 'Cavity']]], 'both', { show: (p) => p.kind === 'cooling' }),
+      S('axis', 'Channel direction', 'Arah saluran', [['X', ['Along X', 'Sepanjang X']], ['Y', ['Along Y', 'Sepanjang Y']]], 'X', { show: (p) => p.kind === 'cooling' }),
+      N('cn', 'Channels per half', 'Saluran per belahan', '', 2, { min: 1, max: 12, step: 1, show: (p) => p.kind === 'cooling' }),
+      N('depth', 'Distance from the part (channel wall to part, at least)', 'Jarak dari part (dinding saluran ke part, minimal)', 'mm', 8, { min: 1, show: (p) => p.kind === 'cooling' }),
       N('d', 'Pin / runner diameter', 'Diameter pin / runner', 'mm', 4, { min: 0.5 }),
       N('n', 'Pins per cavity (2 × n grid)', 'Pin per cavity (grid 2 × n)', '', 2, { min: 1, max: 6, step: 1, show: (p) => p.kind === 'ejector' }),
       N('ds', 'Sprue diameter', 'Diameter sprue', 'mm', 5, { min: 1, show: (p) => p.kind === 'runner' }), N('dg', 'Gate diameter', 'Diameter gate', 'mm', 1.5, { min: 0.3, show: (p) => p.kind === 'runner' }),
       S('side', 'Pull direction', 'Arah tarik', [['+X', ['+X', '+X']], ['-X', ['-X', '-X']], ['+Y', ['+Y', '+Y']], ['-Y', ['-Y', '-Y']]], '+X', { show: (p) => p.kind === 'slider' })],
-    label: (p) => p.kind === 'ejector' ? `${L('Ejector pins', 'Pin ejector')} Ø${p.d}` : p.kind === 'runner' ? `${L('Runner', 'Runner')} Ø${p.d} · ${L('sprue', 'sprue')} Ø${p.ds}` : `${L('Slider', 'Slider')} ${p.side}` },
+    label: (p) => p.kind === 'cooling' ? `${L('Cooling', 'Pendingin')} ${p.cn || 2}× Ø${p.d} · ${p.half || 'both'}` : p.kind === 'ejector' ? `${L('Ejector pins', 'Pin ejector')} Ø${p.d}` : p.kind === 'runner' ? `${L('Runner', 'Runner')} Ø${p.d} · ${L('sprue', 'sprue')} Ø${p.ds}` : `${L('Slider', 'Slider')} ${p.side}` },
   member: { en: 'Structural Member', id: 'Structural Member', get fields() {
       return [S('profile', 'Profile', 'Profil', weldProfileOptions(), 'SHS 40x40x3'),
         S('trim', 'Ends', 'Ujung', [['none', ['To the sketch line (no trim)', 'Sampai garis sketch (tanpa potong)']], ['miter', ['Butt joints at shared corners (closed corners)', 'Sambungan butt di sudut bersama (sudut tertutup)']]], 'none'),
         S('op', 'Result', 'Hasil', OPS, 'add')]; },
     label: (p) => `${p.profile}${p.trim === 'miter' ? ' · ' + L('trimmed', 'dipotong') : ''}` },
+  /* 29 Dec retest ("Weldments: tangga"): a stair frame in one step. Two stringers from the bottom to the top of the
+     flight and one tread per step between them, every piece a member of a sourced profile, so the cut list and the
+     mass come from the kernel like any frame. Riser and going are the run and rise divided by the steps. */
+  stair: { en: 'Stair Frame', id: 'Rangka Tangga', get fields() {
+      return [N('run', 'Run (horizontal length)', 'Panjang datar', 'mm', 3000, { min: 100 }), N('rise', 'Rise (height)', 'Tinggi naik', 'mm', 1800, { min: 100 }),
+        N('steps', 'Steps (treads)', 'Jumlah anak tangga', '', 10, { min: 2, max: 60, step: 1 }), N('width', 'Width (stringer centre to centre)', 'Lebar (as ke as stringer)', 'mm', 900, { min: 200 }),
+        S('profile', 'Stringer profile', 'Profil stringer', weldProfileOptions(), 'UPN 80'), S('tprofile', 'Tread profile', 'Profil anak tangga', weldProfileOptions(), 'SHS 40x40x3'),
+        N('x', 'X', 'X', 'mm', 0), N('y', 'Y', 'Y', 'mm', 0), N('z', 'Z', 'Z', 'mm', 0)]; },
+    label: (p) => `${L('Stair', 'Tangga')} ${p.steps} × ${f(p.rise / p.steps, 1)} / ${f(p.run / p.steps, 1)} mm · ${p.profile}` },
   endcap: { en: 'End Cap', id: 'End Cap', get fields() {
       const o = weldSketchOptions();
       return [S('sketch', 'Sketch', 'Sketch', o, o[0][0]), S('profile', 'Profile', 'Profil', weldProfileOptions(), 'SHS 40x40x3'),
@@ -8171,7 +8244,7 @@ const FEAT = {
       S('kind', 'Show', 'Tampilkan', [['curv', ['Curvature map', 'Peta kelengkungan']], ['zebra', ['Isophote bands', 'Pita isophote']]])],
     label: (p) => (p.kind === 'zebra' ? L('Isophote bands', 'Pita isophote') : L('Curvature map', 'Peta kelengkungan')) },
 };
-const PART_TOOLS = ['shape', 'sketch', 'text', 'push', 'hole', 'edge', 'repeat', 'wall', 'boss', 'snapfit', 'bodies', 'revolve', 'sweep', 'loft', 'rib', 'thread', 'member', 'endcap', 'gusset', 'weld', 'mold', 'parting', 'shutoff', 'shrink', 'draft', 'dim', 'scale', 'refplane', 'refaxis', 'csys', 'dome', 'split', 'curvepat', 'fillpat', 'wrap', 'measure',
+const PART_TOOLS = ['shape', 'sketch', 'text', 'push', 'hole', 'edge', 'repeat', 'wall', 'boss', 'snapfit', 'bodies', 'revolve', 'sweep', 'loft', 'rib', 'thread', 'member', 'stair', 'pipefit', 'endcap', 'gusset', 'weld', 'mold', 'parting', 'shutoff', 'shrink', 'draft', 'dim', 'scale', 'refplane', 'refaxis', 'csys', 'dome', 'split', 'curvepat', 'fillpat', 'wrap', 'measure',
   'surfext', 'surfrev', 'surfloft', 'surfsweep', 'surfplane', 'surfoffset', 'surfknit', 'surfthick',
   'smbase', 'smedge', 'smmiter', 'smbend', 'smunfold', 'smflatten', 'smrelief', 'smconvert',
   'surfbound', 'hem', 'jog', 'form', 'weldtrim', 'motion', 'sizes', 'curv']
@@ -8552,7 +8625,7 @@ async function buildPart(pArg) {
   const srfInset = (sk, t) => profile(sk.s).offset(-Math.abs(t), { lineJoinType: 'intersection' }).sketchOnPlane(sk.s.plane, sk.at);
   const srfPrism = (wire, dir, len) => { const m = new OC3.BRepPrimAPI_MakePrism(wire.wrapped, new OC3.gp_Vec(dir[0] * len, dir[1] * len, dir[2] * len)); m.Build(); return R.cast(m.Shape()); };
   const srfThru = (wires, solid) => { const m = new OC3.BRepOffsetAPI_ThruSections(!!solid, false, 1e-6); wires.forEach((w) => m.AddWire(w.wrapped)); m.Build(); if (!m.IsDone() || !m.Shape) throw new Error('thru'); return R.cast(m.Shape()); };
-  const srfRevol = (wire, org, dir, deg) => { const m = new OC3.BRepPrimAPI_MakeRevol(wire.wrapped, new OC3.gp_Ax1(new OC3.gp_Pnt(org[0], org[1], org[2]), new OC3.gp_Dir(dir[0], dir[1], dir[2])), deg * Math.PI / 180); m.Build(); return R.cast(m.Shape()); };
+  const srfRevol = (wire, org, dir, deg) => { /* 29 Dec: with three arguments the binding took the full-turn overload (the angle read as Copy), so 180° gave 360°; the fourth argument picks (S, A, angle, copy) */ const m = new OC3.BRepPrimAPI_MakeRevol(wire.wrapped, new OC3.gp_Ax1(new OC3.gp_Pnt(org[0], org[1], org[2]), new OC3.gp_Dir(dir[0], dir[1], dir[2])), deg * Math.PI / 180, false); m.Build(); return R.cast(m.Shape()); };
   const srfOffsetShape = (sh, d) => { const m = new OC3.BRepOffsetAPI_MakeOffsetShape(); m.PerformByJoin(sh.wrapped, d, 1e-3, OC3.BRepOffset_Mode.BRepOffset_Skin, true, false, OC3.GeomAbs_JoinType.GeomAbs_Arc); if (!m.IsDone()) throw new Error('offset'); return R.cast(m.Shape()); };
   const srfSew = (shapes) => { if (shapes.length === 1) return shapes[0]; const m = new OC3.BRepBuilderAPI_Sewing(1e-4); shapes.forEach((x) => m.Add(x.wrapped)); m.Perform(); return R.cast(m.SewedShape()); };
   const srfBody = () => (surfs.length ? srfSew(surfs.map((x) => x.sh)) : null);
@@ -8657,10 +8730,23 @@ async function buildPart(pArg) {
      caller (partSeq), as before. */
   let lastYield = typeof performance !== 'undefined' ? performance.now() : 0;
   const steps = p.features.slice();
+  /* 29 Dec retest: one heavy step (12 blades fused one by one, a long pattern) held the thread for tens of seconds.
+     Such loops call stepYield between items: the page gets the thread back every ~40 ms with "item k/n" in the
+     progress line, and a Stop pressed meanwhile ends the rebuild at the next step boundary. */
+  let curIx = 0;
+  const stepYield = async (sub) => { if (typeof window === 'undefined' || typeof performance === 'undefined') return false;
+    if (performance.now() - lastYield > 40) {
+      try { if (typeof setDoneWorking === 'function' && state.part === p) setDoneWorking(curIx, steps.length, sub); } catch (e) { /* no progress line */ }
+      await new Promise((r) => setTimeout(r, 0)); lastYield = performance.now(); }
+    return typeof partCancelReq !== 'undefined' && partCancelReq && state.part === p; };
+  const stopCheck = (ix) => { if (typeof partCancelReq !== 'undefined' && partCancelReq && state.part === p) {
+    const e = new Error('stopped'); e.cancelled = true; e.atStep = ix; e.steps = steps.length; e.stepName = steps[ix] ? (steps[ix].name || steps[ix].type) : ''; throw e; } };
   for (const [stepIx, ft] of steps.entries()) {
+    curIx = stepIx;
     if (typeof window !== 'undefined' && typeof performance !== 'undefined' && performance.now() - lastYield > 40) {
       try { if (typeof setDoneWorking === 'function' && state.part === p) setDoneWorking(stepIx, steps.length); } catch (e) { /* no progress line */ }
       await new Promise((r) => setTimeout(r, 0)); lastYield = performance.now(); }
+    stopCheck(stepIx);
     finishMiss(curFt); curFt = ft;
     ft.err = null; ft.note = null; ft.miss = false; ft.warn = null; if (ft.off) continue;
     let q;
@@ -8717,7 +8803,15 @@ async function buildPart(pArg) {
         const r1 = hubR - 1, rootS = outlineSketch(R, foil(c1, +q.b1 || 0), 'YZ', r1), tipS = outlineSketch(R, foil(c2, +q.b2 || 0), 'YZ', tipR);
         const blade = rootS.loftWith(tipS, { ruled: true });
         let ringS = R.makeCylinder(hubR, H, [0, 0, 0], [0, 0, 1]);
-        for (let i = 0; i < n; i++) ringS = ringS.fuse(blade.clone().rotate(360 * i / n, [0, 0, 0], [0, 0, 1]));
+        /* 29 Dec retest: fusing the blades one by one re-processed the growing ring each time (12 blades 34 s, 36 blades
+           286 s, up to 17 s frozen per blade). The blades do not touch one another, so they go to the hub in one
+           boolean with all of them as a compound: one pass instead of n. */
+        const copies = []; let bladeStop = false;
+        for (let i = 0; i < n; i++) { copies.push(blade.clone().rotate(360 * i / n, [0, 0, 0], [0, 0, 1]));
+          if (await stepYield(L(`blade ${i + 1}/${n}`, `bilah ${i + 1}/${n}`))) { bladeStop = true; break; } }
+        if (!bladeStop) { await stepYield(L(`joining ${n} blades to the hub`, `menyatukan ${n} bilah ke hub`));
+          const comp = R.makeCompound(copies), viaW = typeof workerFuse === 'function' && typeof window !== 'undefined' ? await workerFuse(R, ringS, comp) : null;
+          ringS = viaW || ringS.fuse(comp); }
         ringS = ringS.translate(+q.x || 0, +q.y || 0, +q.z || 0);
         apply(ringS, body ? (q.op || 'add') : 'add');
         ft.blades = { count: n, hub_diameter_mm: 2 * hubR, tip_diameter_mm: 2 * tipR, naca: code, chord_root_mm: c1, chord_tip_mm: c2, stagger_root_deg: +q.b1 || 0, stagger_tip_deg: +q.b2 || 0, loft: 'ruled root → tip', aerodynamics_checked: false };
@@ -8959,7 +9053,8 @@ async function buildPart(pArg) {
         else { const n = Math.round(+q.count); if (!(n >= 2 && n <= 200)) throw new Error(L('Count must be 2 to 200.', 'Jumlah harus 2 sampai 200.'));
           const c0 = q.ref && cs[q.ref] ? cs[q.ref].origin : [+q.cx || 0, +q.cy || 0, +q.cz || 0], axd = q.axis === 'X' ? [1, 0, 0] : q.axis === 'Y' ? [0, 1, 0] : [0, 0, 1];
           const v0 = body ? R.measureVolume(body) : 0;
-          for (let i = 1; i < n; i++) apply(q.kind === 'line' ? base.clone().translate([i * +q.dx, i * +q.dy, 0]) : base.clone().rotate(360 * i / n, c0, axd), op);
+          for (let i = 1; i < n; i++) { apply(q.kind === 'line' ? base.clone().translate([i * +q.dx, i * +q.dy, 0]) : base.clone().rotate(360 * i / n, c0, axd), op);
+            if (await stepYield(L(`copy ${i + 1}/${n}`, `salinan ${i + 1}/${n}`))) break; }
           if (q.kind === 'circle') ft.note = L(`${n} copies of the previous step about ${q.axis || 'Z'} through (${f(c0[0], 1)}, ${f(c0[1], 1)}, ${f(c0[2], 1)}): the body changed by ${f((body ? R.measureVolume(body) : 0) - v0, 1)} mm³ (kernel).`, `${n} salinan langkah sebelumnya mengelilingi ${q.axis || 'Z'} lewat (${f(c0[0], 1)}, ${f(c0[1], 1)}, ${f(c0[2], 1)}): body berubah ${f((body ? R.measureVolume(body) : 0) - v0, 1)} mm³ (kernel).`); }
         lastTool = base;
       } else if (ft.type === 'revolve') {
@@ -9028,6 +9123,48 @@ async function buildPart(pArg) {
           + L(`${q.dn} OD ${pd.od} × ${pd.t} (${PIPE_SRC}): ${straights.length} straight pipe(s) ${straights.map((x) => f(x, 1)).join(' + ')} mm and ${elbows.length} elbow(s) ${elbows.map((e) => f(e.deg, 1) + '°').join(', ')} at R ${f(Rb, 1)} mm (assumed ${f(+q.rf || 1.5, 2)} × OD); centreline ${f(lenC, 1)} mm, steel ${f(vol / 1000, 2)} cm³ = ${f(vol * 7.85e-6, 3)} kg at 7.85 kg/dm³ (kernel volume).`,
             `${q.dn} OD ${pd.od} × ${pd.t} (${PIPE_SRC}): ${straights.length} pipa lurus ${straights.map((x) => f(x, 1)).join(' + ')} mm dan ${elbows.length} elbow ${elbows.map((e) => f(e.deg, 1) + '°').join(', ')} pada R ${f(Rb, 1)} mm (asumsi ${f(+q.rf || 1.5, 2)} × OD); garis tengah ${f(lenC, 1)} mm, baja ${f(vol / 1000, 2)} cm³ = ${f(vol * 7.85e-6, 3)} kg pada 7,85 kg/dm³ (volume kernel).`);
         void A;
+      } else if (ft.type === 'pipefit') {
+        const pd = PIPE_DN[q.dn], ax = q.axis === 'Y' ? [0, 1, 0] : q.axis === 'Z' ? [0, 0, 1] : [1, 0, 0], o = [+q.x || 0, +q.y || 0, +q.z || 0];
+        if (!pd) throw new Error(L('Pick a size from the EN 10255 table.', 'Pilih ukuran dari tabel EN 10255.'));
+        const tube = (r0, ri, len, at, dir) => { const c = R.makeCylinder(r0, len, at, dir); return ri > 0 ? c.cut(R.makeCylinder(ri, len + 2, at.map((v, k) => v - dir[k]), dir)) : c; };
+        const along = (d) => o.map((v, k) => v + ax[k] * d);
+        /* a weld-neck flange: the face at `at`, the neck running along `dir` from the back of the flange to the weld end */
+        const flangeAt = (fl, at, dir) => { const bore = pd.od / 2 - pd.t;
+          let s0 = R.makeCylinder(fl.D / 2, fl.C, at, dir).fuse(R.makeCylinder(fl.d1 / 2, fl.f1, at.map((v, k) => v - dir[k] * fl.f1), dir));
+          const neckL = fl.H1 - fl.C, n0 = at.map((v, k) => v + dir[k] * fl.C);
+          const Fn = memberFrame(dir, null), circ = (r, at2) => R.drawCircle(r).sketchOnPlane(new R.Plane(at2, Fn.ey, dir));
+          const cone = circ(fl.N1 / 2, n0).loftWith(circ(fl.A / 2, n0.map((v, k) => v + dir[k] * neckL)), { ruled: true });
+          s0 = s0.fuse(cone).cut(R.makeCylinder(bore, fl.H1 + fl.f1 + 2, at.map((v, k) => v - dir[k] * (fl.f1 + 1)), dir));
+          const F = memberFrame(dir, null);
+          for (let i = 0; i < fl.n; i++) { const t = 2 * Math.PI * (i + 0.5) / fl.n, c = at.map((v, k) => v + (F.ey[k] * Math.cos(t) + F.ez[k] * Math.sin(t)) * fl.K / 2 - dir[k] * (fl.f1 + 1));
+            s0 = s0.cut(R.makeCylinder(fl.L / 2, fl.C + fl.f1 + 2, c, dir)); }
+          return s0; };
+        let shape, rec, src;
+        if (q.kind === 'flange') {
+          const fl = FLANGE_PN16[q.dn]; if (!fl) throw new Error(L(`${q.dn} is not in the sourced EN 1092-1 PN16 table here (not_checked): no flange is drawn rather than a scaled one.`, `${q.dn} tidak ada di tabel EN 1092-1 PN16 bersumber (not_checked): flens tidak digambar daripada diskalakan.`));
+          shape = flangeAt(fl, o, ax); rec = { ...fl }; src = FLANGE_SRC;
+        } else if (q.kind === 'tee') {
+          const F0 = TEE_F[q.dn]; if (!F0) throw new Error(L(`${q.dn} is not in the sourced EN 10253-2 equal-tee table here (DN15–DN80); not_checked.`, `${q.dn} tidak ada di tabel tee sama EN 10253-2 bersumber (DN15–DN80); not_checked.`));
+          const r0 = pd.od / 2, ri = r0 - pd.t, br = memberFrame(ax, null).ez;
+          const run = R.makeCylinder(r0, 2 * F0, along(-F0), ax).fuse(R.makeCylinder(r0, F0, o, br));
+          shape = run.cut(R.makeCylinder(ri, 2 * F0 + 2, along(-F0 - 1), ax)).cut(R.makeCylinder(ri, F0 + 1, o, br));
+          rec = { F: F0, D: pd.od, T: pd.t, branch: br.map((x) => +x.toFixed(6)) }; src = TEE_SRC + '; wall ' + PIPE_SRC;
+        } else {
+          const ftf = VALVE_FTF[q.dn], fl = FLANGE_PN16[q.dn]; if (!ftf || !fl) throw new Error(L(`${q.dn} is not in the sourced EN 558 series 1 table here; not_checked.`, `${q.dn} tidak ada di tabel EN 558 seri 1 bersumber; not_checked.`));
+          /* two flange discs on the faces (raised face outward), a plain body between them: body Ø = flange D × 0.8 is an envelope, assumed */
+          const disc = (at, dir) => { let d0 = R.makeCylinder(fl.D / 2, fl.C, at, dir).fuse(R.makeCylinder(fl.d1 / 2, fl.f1, at.map((v, k) => v - dir[k] * fl.f1), dir)); const F = memberFrame(dir, null);
+            for (let i = 0; i < fl.n; i++) { const t = 2 * Math.PI * (i + 0.5) / fl.n, c = at.map((v, k) => v + (F.ey[k] * Math.cos(t) + F.ez[k] * Math.sin(t)) * fl.K / 2 - dir[k] * (fl.f1 + 1)); d0 = d0.cut(R.makeCylinder(fl.L / 2, fl.C + fl.f1 + 2, c, dir)); } return d0; };
+          const a0 = along(-ftf / 2 + fl.f1), a1 = along(ftf / 2 - fl.f1), nax = ax.map((x) => -x), bodyR = fl.D * 0.4;
+          shape = disc(a0, ax).fuse(disc(a1, nax)).fuse(R.makeCylinder(bodyR, ftf - 2 * (fl.f1 + fl.C), along(-ftf / 2 + fl.f1 + fl.C), ax));
+          shape = shape.cut(R.makeCylinder(pd.od / 2 - pd.t, ftf + 2, along(-ftf / 2 - 1), ax));
+          rec = { FTF: ftf, flange: { D: fl.D, K: fl.K, n: fl.n, L: fl.L, bolt: fl.bolt, C: fl.C }, body_d_assumed: 2 * bodyR }; src = VALVE_SRC + '; flanges ' + FLANGE_SRC;
+        }
+        apply(shape, 'add');
+        const vol = R.measureVolume(shape), bbv = shape.boundingBox.bounds, len = Math.max(...[0, 1, 2].map((k) => (bbv[1][k] - bbv[0][k]) * Math.abs(ax[k])));
+        ft.fitting = { kind: q.kind, dn: q.dn, ...rec, source: src, vol, length_along_mm: len, origin: 'catalog' };
+        ft.note = q.kind === 'flange' ? L(`Weld-neck flange ${q.dn} PN16: D ${rec.D}, bolt circle ${rec.K}, ${rec.n} × Ø${rec.L} (${rec.bolt}), thickness ${rec.C}, raised face Ø${rec.d1} × ${rec.f1}, length ${rec.H1} mm (${src}). Kernel volume ${f(vol / 1000, 1)} cm³.`, `Flens weld-neck ${q.dn} PN16: D ${rec.D}, lingkar baut ${rec.K}, ${rec.n} × Ø${rec.L} (${rec.bolt}), tebal ${rec.C}, raised face Ø${rec.d1} × ${rec.f1}, panjang ${rec.H1} mm (${src}). Volume kernel ${f(vol / 1000, 1)} cm³.`)
+          : q.kind === 'tee' ? L(`Equal tee ${q.dn}: centre-to-end ${rec.F} mm on the run and the branch, OD ${rec.D} × ${rec.T} (${src}). Kernel volume ${f(vol / 1000, 1)} cm³.`, `Tee sama ${q.dn}: pusat-ke-ujung ${rec.F} mm di run dan cabang, OD ${rec.D} × ${rec.T} (${src}). Volume kernel ${f(vol / 1000, 1)} cm³.`)
+          : L(`Flanged valve ${q.dn} PN16: face-to-face ${rec.FTF} mm (${VALVE_SRC}), flanges D ${rec.flange.D}, ${rec.flange.n} × ${rec.flange.bolt} on Ø${rec.flange.K}. The body between the flanges is a plain envelope Ø${f(rec.body_d_assumed, 0)} (assumed, not a valve design): use it for space and the flange interface, not for the valve itself.`, `Katup berflens ${q.dn} PN16: face-to-face ${rec.FTF} mm (${VALVE_SRC}), flens D ${rec.flange.D}, ${rec.flange.n} × ${rec.flange.bolt} pada Ø${rec.flange.K}. Body di antara flens adalah selubung polos Ø${f(rec.body_d_assumed, 0)} (asumsi, bukan desain katup): pakai untuk ruang dan antarmuka flens, bukan untuk katupnya.`);
       } else if (ft.type === 'moldtool') {
         /* 100-design test (28 Dec): the inserts a real mould needs, cut from the halves in the kernel. Every insert is a
            separate solid; what it takes out of the core or cavity is put in it, so the steel is conserved and checked. */
@@ -9047,6 +9184,28 @@ async function buildPart(pArg) {
           ft.mold = { kind: 'ejector', pins: pins.length, vol: vp, before, after };
           ft.note = L(`${pins.length} ejector pins Ø${f(d, 2)} through the core (2 × ${n} per cavity), each ending on the part's core-side face: ${f(vp, 1)} mm³ of pins; core + cavity + pins = ${f(after + vp, 1)} mm³ vs the halves before ${f(before, 1)} mm³ (Δ ${f(after + vp - before, 1)} mm³, kernel).`,
             `${pins.length} pin ejector Ø${f(d, 2)} menembus core (2 × ${n} per cavity), masing-masing berakhir di muka part sisi core: ${f(vp, 1)} mm³ pin; core + cavity + pin = ${f(after + vp, 1)} mm³ vs belahan sebelumnya ${f(before, 1)} mm³ (Δ ${f(after + vp - before, 1)} mm³, kernel).`);
+        } else if (q.kind === 'cooling') {
+          /* every channel runs right through the block (both ends open for the fittings), parallel to the parting plane,
+             at the typed distance beyond the part's extent in Z on that side; the steel left between each channel and
+             the part is measured by the kernel (BRepExtrema), never assumed */
+          const n = Math.round(+q.cn) || 2, dep = pos(q.depth), ax = q.axis === 'Y' ? 1 : 0, ot = 1 - ax, halves = q.half === 'core' ? ['core'] : q.half === 'cavity' ? ['cavity'] : ['core', 'cavity'];
+          if (!(n >= 1 && n <= 12)) throw new Error(L('Channels per half: 1 to 12.', 'Saluran per belahan: 1 sampai 12.'));
+          /* the channels are spread over the parts' footprint across the flow direction (that is where the heat is) */
+          const PB = mold.parts.boundingBox.bounds, before = R.measureVolume(mold.core) + R.measureVolume(mold.cavity);
+          const lo = Math.max(B[0][ot] + d, PB[0][ot]), hi = Math.min(B[1][ot] - d, PB[1][ot]), Lb = B[1][ax] - B[0][ax] + 2, chans = [], oc0 = R.getOC();
+          if (!(hi >= lo)) throw new Error(L('The block is too narrow for a channel of that diameter.', 'Blok terlalu sempit untuk saluran sebesar itu.'));
+          for (const hf of halves) {
+            const zc = hf === 'cavity' ? PB[1][2] + dep + d / 2 : PB[0][2] - dep - d / 2;
+            if (zc + d / 2 > B[1][2] || zc - d / 2 < B[0][2]) throw new Error(L(`A channel ${f(dep, 1)} mm from the part does not fit in the ${hf} block: lower the distance or raise the block margin.`, `Saluran ${f(dep, 1)} mm dari part tidak muat di blok ${hf}: kurangi jaraknya atau besarkan margin blok.`));
+            for (let i = 0; i < n; i++) { const u = n === 1 ? (lo + hi) / 2 : lo + (hi - lo) * i / (n - 1), o3 = [0, 0, zc]; o3[ax] = B[0][ax] - 1; o3[ot] = u;
+              const dir = ax === 0 ? [1, 0, 0] : [0, 1, 0], cyl = R.makeCylinder(d / 2, Lb, o3, dir);
+              let gap = NaN; try { const dd = new oc0.BRepExtrema_DistShapeShape(); dd.LoadS1(cyl.wrapped); dd.LoadS2(mold.parts.wrapped); dd.Perform(); gap = dd.IsDone() ? dd.Value() : NaN; } catch (e) { gap = NaN; }
+              mold[hf] = mold[hf].cut(cyl); chans.push({ half: hf, at: +u.toFixed(3), z: +zc.toFixed(3), gap: Number.isFinite(gap) ? +gap.toFixed(3) : null, len: Lb - 2 }); } }
+          const after = R.measureVolume(mold.core) + R.measureVolume(mold.cavity), gmin = Math.min(...chans.map((c) => c.gap == null ? Infinity : c.gap));
+          ft.mold = { kind: 'cooling', channels: chans.length, d, removed: before - after, min_gap_mm: Number.isFinite(gmin) ? gmin : null, list: chans, rule_checked: false };
+          if (Number.isFinite(gmin) && gmin < d) ft.warn = true;
+          ft.note = L(`${chans.length} cooling channel(s) Ø${f(d, 2)} along ${q.axis}, ${f(Lb - 2, 1)} mm long (through the block), in ${halves.join(' and ')}: ${f(before - after, 1)} mm³ drilled. Steel between channel and part, measured: ${Number.isFinite(gmin) ? f(gmin, 2) + ' mm at the closest' : 'not measured'}${Number.isFinite(gmin) && gmin < d ? ' — less than one channel diameter, thin steel there' : ''}. Geometry only: no thermal or cycle-time calculation, and no mould standard is checked.`,
+            `${chans.length} saluran pendingin Ø${f(d, 2)} sepanjang ${q.axis}, panjang ${f(Lb - 2, 1)} mm (menembus blok), di ${halves.join(' dan ')}: ${f(before - after, 1)} mm³ dibor. Baja antara saluran dan part, terukur: ${Number.isFinite(gmin) ? f(gmin, 2) + ' mm di titik terdekat' : 'tidak terukur'}${Number.isFinite(gmin) && gmin < d ? ' — kurang dari satu diameter saluran, baja tipis di sana' : ''}. Hanya geometri: tidak ada hitungan termal atau waktu siklus, dan tidak ada standar cetakan yang dicek.`);
         } else if (q.kind === 'runner') {
           const ds = pos(q.ds), dg = pos(q.dg), cx = (B[0][0] + B[1][0]) / 2, cy = (B[0][1] + B[1][1]) / 2;
           const sprue = R.makeCylinder(ds / 2, B[1][2] - z, [cx, cy, z], [0, 0, 1]);
@@ -9133,6 +9292,30 @@ async function buildPart(pArg) {
         if (!made) throw new Error(L('No member was built from this sketch.', 'Tidak ada member yang terbangun dari sketch ini.'));
         ft.cut = cut; ft.note = L(`${made} member(s) from ${q.profile} (${prof.src}; table A ${prof.A} mm², ${prof.mpm} kg/m)${sketch.s.prof === '3d' ? ' along the 3D sketch' : sketch.s.plane !== 'XY' ? ' on ' + sketch.s.plane : ''}${nv ? `, ${nv} vertical` : ''}${ni ? `, ${ni} inclined` : ''}.`, `${made} member dari ${q.profile} (${prof.src}; A tabel ${prof.A} mm², ${prof.mpm} kg/m)${sketch.s.prof === '3d' ? ' sepanjang sketch 3D' : sketch.s.plane !== 'XY' ? ' di ' + sketch.s.plane : ''}${nv ? `, ${nv} vertikal` : ''}${ni ? `, ${ni} miring` : ''}.`);
         sketch.used = true; sketch = null;
+      } else if (ft.type === 'stair') {
+        const sp = WELD_PROFILES[q.profile], tp = WELD_PROFILES[q.tprofile];
+        if (!sp || !tp) throw new Error(L('Pick a stringer and a tread profile from the table.', 'Pilih profil stringer dan anak tangga dari tabel.'));
+        const run = pos(q.run), rise = pos(q.rise), W = pos(q.width), n = Math.round(+q.steps);
+        if (!(n >= 2 && n <= 60)) throw new Error(L('Steps: 2 to 60.', 'Jumlah langkah: 2 sampai 60.'));
+        const sw = weldWidth(sp), tl = W - sw;
+        if (!(tl > 10)) throw new Error(L(`The width (${f(W, 1)} mm) leaves no room for a tread between stringers ${f(sw, 1)} mm wide.`, `Lebar (${f(W, 1)} mm) tidak menyisakan ruang anak tangga di antara stringer selebar ${f(sw, 1)} mm.`));
+        const o = [+q.x || 0, +q.y || 0, +q.z || 0], dv = [run, 0, rise], Ls = v3len(dv), u = v3unit(dv), cut = [];
+        /* the stringer's web stands in the plane of the flight (h square to the slope, b across the width) */
+        const upS = v3unit(v3cross([0, 1, 0], u)), incl = +(Math.atan2(rise, run) * 180 / Math.PI).toFixed(2);
+        let frameS = null; const add = (x) => { frameS = frameS ? frameS.fuse(x) : x; };
+        for (const yy of [0, W]) { const a = [o[0], o[1] + yy, o[2]], F = memberFrame(dv, upS);
+          add(placeInFrame(weldMemberSolid(R, sp, Ls), F.ex, F.ey, F.ez, a));
+          cut.push({ profile: q.profile, len: Ls, dir: u.map((x) => +x.toFixed(6)), incl, a, b: [a[0] + dv[0], a[1] + dv[1], a[2] + dv[2]] });
+          if (await stepYield(L('stringers', 'stringer'))) break; }
+        /* treads square to the width, between the stringers' inner faces, centred on the slope at (k - 0.5)/n */
+        for (let k = 1; k <= n; k++) { const t0 = (k - 0.5) / n, a = [o[0] + run * t0, o[1] + sw / 2, o[2] + rise * t0], F = memberFrame([0, 1, 0], [0, 0, 1]);
+          add(placeInFrame(weldMemberSolid(R, tp, tl), F.ex, F.ey, F.ez, a));
+          cut.push({ profile: q.tprofile, len: tl, dir: [0, 1, 0], incl: 0, a, b: [a[0], a[1] + tl, a[2]] });
+          if (await stepYield(L(`tread ${k}/${n}`, `anak tangga ${k}/${n}`))) break; }
+        apply(frameS, 'add'); ft.cut = cut;
+        ft.stair = { steps: n, riser_mm: rise / n, going_mm: run / n, pitch_deg: incl, stringer_mm: Ls, tread_mm: tl, code_checked: false };
+        ft.note = L(`Stair: ${n} treads, riser ${f(rise / n, 1)} mm, going ${f(run / n, 1)} mm, pitch ${f(incl, 1)}°; 2 stringers ${q.profile} × ${f(Ls, 1)} mm, ${n} treads ${q.tprofile} × ${f(tl, 1)} mm (between the stringers' faces). Geometry only: riser/going limits of a stair code are not checked here; the treads have no plates or grating.`,
+          `Tangga: ${n} anak tangga, tinggi ${f(rise / n, 1)} mm, langkah ${f(run / n, 1)} mm, kemiringan ${f(incl, 1)}°; 2 stringer ${q.profile} × ${f(Ls, 1)} mm, ${n} anak tangga ${q.tprofile} × ${f(tl, 1)} mm (di antara muka stringer). Hanya geometri: batas aturan tangga tidak dicek; anak tangga tanpa pelat atau grating.`);
       } else if (ft.type === 'endcap') {
         /* P1d: a plate of the profile's own size at both ends of every member in the named sketch */
         const prof = WELD_PROFILES[q.profile];
@@ -9151,12 +9334,17 @@ async function buildPart(pArg) {
           const F = memberFrame(v3sub(e0.b, e0.a), G.up);
           for (const end of [e0.a, e0.b]) {
             if (ends.filter((o) => same(o, end)).length > 1) { joints++; continue; }
-            const plate = prof.kind === 'chs' ? R.makeCylinder(prof.d / 2, tMm, [-tMm / 2, 0, 0], [1, 0, 0]) : R.makeBox([-tMm / 2, -w / 2, -w / 2], [tMm / 2, w / 2, w / 2]);
+            /* 29 Dec retest: the plate straddled the end (half inside the member). Against an IPE or UPN that left faces
+               partly coplanar with the flanges and the boolean hung, or changed the mass (39,537 → 31,568 g). The cap
+               now sits on the end face, outside the member, as an end plate is welded: the member gets t longer. */
+            const out = end === e0.a ? -1 : 1, x0 = out < 0 ? -tMm : 0;
+            const hz = weldHeight(prof);
+            const plate = prof.kind === 'chs' ? R.makeCylinder(prof.d / 2, tMm, [x0, 0, 0], [1, 0, 0]) : R.makeBox([x0, -w / 2, -hz / 2], [x0 + tMm, w / 2, hz / 2]);
             apply(placeInFrame(plate, F.ex, F.ey, F.ez, end), q.op || 'add'); n++;
           }
         }
         if (!n) throw new Error(L(`Every end of that sketch is shared by two members (${joints / 2} joints): there is no open end to cap.`, `Setiap ujung sketch itu dipakai dua member (${joints / 2} sambungan): tidak ada ujung terbuka untuk ditutup.`));
-        ft.note = L(`${n} end cap(s), ${q.t} mm plate, ${q.profile}.`, `${n} tutup ujung, pelat ${q.t} mm, ${q.profile}.`);
+        ft.note = L(`${n} end cap(s), ${q.t} mm plate, ${q.profile}, on the end face (each capped end ${q.t} mm longer).`, `${n} tutup ujung, pelat ${q.t} mm, ${q.profile}, di muka ujung (tiap ujung bertutup ${q.t} mm lebih panjang).`);
       } else if (ft.type === 'shrink') {
         /* S18: the cavity is cut from an oversized part: the kernel scales the body by (1 + s) about a point, so the
            volume grows by that factor cubed. The part is then the cavity size, not the nominal part; the note says so. */
@@ -9437,7 +9625,8 @@ async function buildPart(pArg) {
         if (A.s.plane !== 'XY') throw new Error(L('The path sketch has to be on XY: the pattern offsets are X and Y. Put the path on XY, or use Repeat.', 'Sketch lintasan harus di XY: offset polanya X dan Y. Taruh lintasan di XY, atau pakai Repeat.'));
         const { pts, length } = s22PathPoints(A.s.ents || [], +q.count);
         const base = lastTool, op = lastOp, p0 = pts[0];
-        for (let i = 1; i < pts.length; i++) apply(base.clone().translate([pts[i][0] - p0[0], pts[i][1] - p0[1], 0]), op);
+        for (let i = 1; i < pts.length; i++) { apply(base.clone().translate([pts[i][0] - p0[0], pts[i][1] - p0[1], 0]), op);
+          if (await stepYield(L(`copy ${i + 1}/${pts.length}`, `salinan ${i + 1}/${pts.length}`))) break; }
         lastTool = base;
         ft.note = L(`${pts.length} instances along ${f(length, 1)} mm of path, ${f(length / (pts.length - 1), 1)} mm apart (kernel length).`,
           `${pts.length} instance sepanjang ${f(length, 1)} mm lintasan, jarak ${f(length / (pts.length - 1), 1)} mm (panjang dari kernel).`);
@@ -9449,7 +9638,9 @@ async function buildPart(pArg) {
         if (!(cols >= 1 && rows >= 1 && sx > 0 && sy > 0)) throw new Error(L('Columns and rows must be 1 or more and the spacings above 0 mm.', 'Kolom dan baris minimal 1 dan jaraknya di atas 0 mm.'));
         if (cols * rows > 400) throw new Error(L('At most 400 instances in one fill: that is already 400 kernel copies.', 'Paling banyak 400 instance dalam satu isi: itu sudah 400 salinan kernel.'));
         const base = lastTool, op = lastOp;
-        for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) { if (!i && !j) continue; apply(base.clone().translate([i * sx, j * sy, 0]), op); }
+        let gridStop = false;
+        for (let i = 0; i < cols && !gridStop; i++) for (let j = 0; j < rows; j++) { if (!i && !j) continue; apply(base.clone().translate([i * sx, j * sy, 0]), op);
+          if (await stepYield(L(`copy ${i * rows + j + 1}/${cols * rows}`, `salinan ${i * rows + j + 1}/${cols * rows}`))) { gridStop = true; break; } }
         lastTool = base;
         ft.note = L(`${cols} \u00d7 ${rows} = ${cols * rows} instances, ${f(sx, 1)} mm apart in X and ${f(sy, 1)} mm in Y (rectangular fill).`,
           `${cols} \u00d7 ${rows} = ${cols * rows} instance, jarak ${f(sx, 1)} mm di X dan ${f(sy, 1)} mm di Y (isi persegi).`);
@@ -9509,12 +9700,17 @@ async function buildPart(pArg) {
       } else if (ft.type === 'surfext') {
         /* S15: the profile wire is pushed along the sketch normal, so the kernel gives a real shell (four side faces
            for a rectangle). The wall is the full prism minus the same prism on the profile offset by the thickness. */
-        const A = pickSketch(q.sketch), len = pos(q.len), P = srfOn(A);
-        const sh = srfPrism(P.wire, P.dir, len);
+        const A = pickSketch(q.sketch), len = pos(q.len);
+        /* 29 Dec retest ("Surface: thicken rapuh"): an open chain (an L, an arc) is the usual profile of an extruded
+           surface, and it was refused as "no closed loop". It is pushed as an open wire; Thicken then offsets the sheet
+           by the kernel (no profile inset, which only a closed loop has). */
+        let P = null, openSk = null; try { P = srfOn(A); } catch (e) {
+          const od = A.s.prof === 'ents' ? p1PathDrawing(R, A.s.ents || []) : null; if (!od) throw e; openSk = od.sketchOnPlane(...plArg(A.s.plane, A.at)); }
+        const sh = P ? srfPrism(P.wire, P.dir, len) : srfPrism(openSk.wire, v3(openSk.defaultDirection), len);
         const area = R.measureArea(sh);
         if (!(area > 0)) throw new Error(L('That profile made an empty surface: pick a closed sketch.', 'Profil itu menghasilkan surface kosong: pilih sketch tertutup.'));
-        surfs.push({ sh, wall: (t) => P.sk.extrude(len).cut(srfInset(A, t).extrude(len)) });
-        ft.surf = { kind: 'ext', area, len };
+        surfs.push(P ? { sh, wall: (t) => P.sk.extrude(len).cut(srfInset(A, t).extrude(len)) } : { sh });
+        ft.surf = { kind: 'ext', area, len, open: !P };
         ft.note = L(`Extruded surface ${f(len, 2)} mm: area ${f(area, 1)} mm² (kernel). Thicken turns it into a wall.`, `Surface tarik ${f(len, 2)} mm: luas ${f(area, 1)} mm² (kernel). Thicken mengubahnya jadi dinding.`);
         A.f.note = L(`Surface for step ${p.features.indexOf(ft) + 1}.`, `Surface untuk langkah ${p.features.indexOf(ft) + 1}.`);
         if (sketch && sketch.s === A.s) { sketch.used = true; sketch = null; }
@@ -9576,11 +9772,12 @@ async function buildPart(pArg) {
         if (!(ang > 0 && ang <= 360)) throw new Error(L('The angle must be above 0\u00b0 and at most 360\u00b0.', 'Sudut harus di atas 0\u00b0 dan paling besar 360\u00b0.'));
         const pl = A.s.plane, at = A.at, org = pl === 'XY' ? [0, 0, at] : pl === 'XZ' ? [0, at, 0] : [at, 0, 0];
         const dir = q.axis === 'X' ? [1, 0, 0] : q.axis === 'Y' ? [0, 1, 0] : [0, 0, 1];
-        const P = srfOn(A);
+        /* 29 Dec retest: an open chain (a vase or bowl wall) is the usual revolved-surface profile; it was refused. */
+        let P = null; try { P = srfOn(A); } catch (e) { const od = A.s.prof === 'ents' ? p1PathDrawing(R, A.s.ents || []) : null; if (!od) throw e; P = { wire: od.sketchOnPlane(...plArg(A.s.plane, A.at)).wire, open: true }; }
         let sh; try { sh = srfRevol(P.wire, org, dir, ang); } catch (e) { throw new Error(L(`The kernel could not revolve this profile around ${q.axis}: keep it clear of the axis.`, `Kernel tidak bisa memutar profil ini mengelilingi ${q.axis}: jaga jarak dari sumbunya.`)); }
         const one = (x) => (Array.isArray(x) ? (x.length === 1 ? x[0] : x.reduce((a, b) => a.fuse(b))) : x);
-        surfs.push({ sh, wall: (t) => one(P.sk.revolve(dir, { origin: org, angle: ang })).cut(one(srfInset(A, t).revolve(dir, { origin: org, angle: ang }))) });
-        ft.surf = { kind: 'rev', area: R.measureArea(sh), angle: ang, axis: q.axis };
+        surfs.push(P.open ? { sh } : { sh, wall: (t) => one(P.sk.revolve(dir, { origin: org, angle: ang })).cut(one(srfInset(A, t).revolve(dir, { origin: org, angle: ang }))) });
+        ft.surf = { kind: 'rev', area: R.measureArea(sh), angle: ang, axis: q.axis, open: !!P.open };
         ft.note = L(`Revolved surface ${f(ang, 0)}\u00b0 about ${q.axis}: area ${f(R.measureArea(sh), 1)} mm² (kernel).`, `Surface putar ${f(ang, 0)}\u00b0 atas ${q.axis}: luas ${f(R.measureArea(sh), 1)} mm² (kernel).`);
         if (sketch && sketch.s === A.s) { sketch.used = true; sketch = null; }
       } else if (ft.type === 'surfloft') {
@@ -10083,6 +10280,7 @@ async function buildPart(pArg) {
       }
     } catch (e) { ft.err = (typeof kernelErrText === "function" ? kernelErrText(e) : String((e && e.message) || e)).slice(0, 220) || L('The kernel could not build this feature.', 'Kernel tidak bisa membangun fitur ini.'); }
   }
+  stopCheck(Math.max(0, steps.length - 1));
   finishMiss(curFt);
   const open = sketches.filter((x) => !x.used);
   const sheet = sm.t > 0 ? { t: sm.t, R: sm.R, k: sm.k, mat: sm.mat, L: sm.L, W: sm.W, flat: sm.flat, folds: sm.folds.slice() } : null;
@@ -10113,7 +10311,7 @@ async function rebuildPart(fit) {
     /* Same test: a frame of EN 10219 SHS members weighed 3.16 kg in the default Aluminium 6061 while the profile table
        says 3.3 kg/m of steel. Every profile in the member table is a steel section standard (EN 10219, EN 10056,
        EN 10365), so a part built from members is steel unless the engineer picked a material. */
-    else if (!sb && !sp.materialPicked && (sp.features || []).some((x) => x.type === 'member' && !x.off) && sp.material !== 'steel') { sp.material = 'steel'; sp.materialFromSheet = 'member'; } }
+    else if (!sb && !sp.materialPicked && (sp.features || []).some((x) => (x.type === 'member' || x.type === 'stair') && !x.off) && sp.material !== 'steel') { sp.material = 'steel'; sp.materialFromSheet = 'member'; } }
   /* D4: deterministic pre-build sanity from the recipe + origins before the kernel is called. A conflict/fail blocks
    * the kernel; warnings pass through and stay visible in Checks and the contract panel. */
   /* PR S brief-first: with a brief on record the interface guard runs before a manual build,
@@ -10141,7 +10339,7 @@ async function rebuildPart(fit) {
     if (EXECUTOR_MODE) execSet('conflict', L('conflict: sanity pre-build refused the feature values; the kernel was not run.', 'konflik: cek kewajaran pra-bangun menolak nilai fitur; kernel tidak dijalankan.'), []);
     renderCad(); renderTree(); judgeAfterBuild(); return;
   }
-  partBusy = true; renderCad(); const seq = ++partSeq; const _t0 = performance.now(); setDoneWorking(0, (state.part.features || []).length || 1);
+  partBusy = true; partCancelReq = false; renderCad(); const seq = ++partSeq; const _t0 = performance.now(); setDoneWorking(0, (state.part.features || []).length || 1);
   /* S3-5 of 15 Dec 2026: a rebuild that throws must never be logged or toasted as done. The kernel's real
      exception is shown and logged, and the misleading "kernel could not load" message is gone. */
   let rebuildErr = null;
@@ -10182,6 +10380,17 @@ async function rebuildPart(fit) {
     rebuildErr = e;
     lastKernelBuild = null; /* a failed rebuild has no measurement; never judge the previous part */
     partInfo = null;
+    if (e && e.cancelled) {
+      /* 29 Dec retest: Stop ends the rebuild between steps. The view keeps the last complete build so the engineer
+         is not left with an empty screen, but its numbers are cleared: they belong to a tree that has changed. */
+      const pname = state.part ? state.part.name : 'Part', at = (e.atStep || 0) + 1;
+      say(h('div', { class: 'warnbox', id: 'rebuildStopped', 'data-idris-rebuild': 'stopped' }, h('b', null, L('Rebuild stopped', 'Rebuild dihentikan')),
+        para(L(`Stopped at step ${at} of ${e.steps} (${e.stepName}). The view still shows the last complete build; mass and checks are cleared because they no longer match the tree. Rebuild (or edit the step) to measure again.`,
+          `Berhenti di langkah ${at} dari ${e.steps} (${e.stepName}). Tampilan masih menunjukkan build lengkap terakhir; massa dan cek dikosongkan karena tidak lagi cocok dengan pohon fitur. Rebuild (atau ubah langkahnya) untuk mengukur lagi.`))));
+      logAction('rebuild', 'stopped', `${pname} · step ${at}/${e.steps}`);
+      const dm = document.querySelector('#doneMark'); if (dm) dm.textContent = L('Rebuild stopped', 'Rebuild dihentikan') + ' · ' + pname + ' · ' + L('step', 'langkah') + ' ' + at + '/' + e.steps;
+      return;
+    }
     const msg = kernelErrText(e);
     const pname = state.part ? state.part.name : 'Part';
     say(h('div', { class: 'warnbox bad', id: 'rebuildError' }, h('b', null, L('The rebuild failed', 'Rebuild gagal')),
@@ -10290,10 +10499,10 @@ function partTool(k, preset, label) {
   /* Manual test 21 Dec 2026: on a sheet-metal part (Base Flange + Edge Flange) Hole Wizard said "needs a body first"
    * and opened New Shape: only Box/Cylinder and Extrude counted as a body. Any step that made a solid counts, and so
    * does a part the kernel has already measured with a volume. */
-  const BODY_STEPS = ['shape', 'push', 'revolve', 'sweep', 'loft', 'gear', 'blades', 'volute', 'smbase', 'smconvert', 'member', 'surfthick', 'text', 'boss'];
+  const BODY_STEPS = ['shape', 'push', 'revolve', 'sweep', 'loft', 'gear', 'blades', 'volute', 'smbase', 'smconvert', 'member', 'stair', 'pipefit', 'piperoute', 'surfthick', 'text', 'boss'];
   const first = !(state.part.features.some((f) => BODY_STEPS.includes(f.type) && !f.off) || (typeof partInfo !== 'undefined' && partInfo && partInfo.vol > 0));
   /* Push/Pull, Revolve and Smart Dimension all work on a sketch before there is a body */
-  if (first && !['shape', 'gear', 'blades', 'volute', 'sketch', 'text', 'push', 'revolve', 'refplane', 'refaxis', 'csys', 'sweep', 'loft', 'rib', 'dim', 'surfext', 'surfrev', 'surfloft', 'surfsweep', 'surfplane', 'surfoffset', 'surfknit', 'surfthick', 'member', 'gusset', 'weld',
+  if (first && !['shape', 'gear', 'blades', 'volute', 'sketch', 'text', 'push', 'revolve', 'refplane', 'refaxis', 'csys', 'sweep', 'loft', 'rib', 'dim', 'surfext', 'surfrev', 'surfloft', 'surfsweep', 'surfplane', 'surfoffset', 'surfknit', 'surfthick', 'member', 'stair', 'pipefit', 'piperoute', 'gusset', 'weld',
     'smbase', 'smedge', 'smmiter', 'smbend', 'smunfold', 'smflatten', 'smrelief', 'smconvert'].includes(k)) { say(para(L(`${FEAT[k].en} needs a body first. Start with a primitive (Box, Cylinder…) or Sketch → Extruded Boss.`, `${FEAT[k].id} butuh body dulu. Mulai dengan primitive (Box, Cylinder…) atau Sketch → Extruded Boss.`), 'm')); k = 'shape'; preset = null; label = null; }
   if (k === 'push' && !state.part.features.some((f) => f.type === 'sketch')) { say(para(L('Extrude needs a sketch: draw one first.', 'Extrude butuh sketch: buat sketch dulu.'), 'm')); k = 'sketch'; preset = null; label = null; }
   if (k === 'revolve' && !state.part.features.some((f) => f.type === 'sketch')) { say(para(L('Revolve needs a sketch: draw the profile first.', 'Revolve butuh sketch: buat profilnya dulu.'), 'm')); k = 'sketch'; preset = null; label = null; }
@@ -10844,6 +11053,30 @@ function p1Pattern(ents, ids, cfg, nextId) {
   const dx = +cfg.dx || 0, dy = +cfg.dy || 0;
   if (!dx && !dy) return null;
   for (let i = 1; i < n; i++) for (const e of sel) out.push(p1MapEnt(e, (p) => [p[0] + dx * i, p[1] + dy * i], nextId()));
+  return out;
+}
+/* 29 Dec 2026 retest ("Sketch: blocks"): a block is a named group of sketch entities kept relative to its base point.
+ * Make Block stores the definition and tags the picked entities as its first instance; Insert Block places a copy
+ * (rotated about the base point, then moved); Update re-places every instance from the definition, so an edited
+ * block changes everywhere; Explode turns an instance back into plain entities. Pure maths on entity lists. */
+function p1BlockBounds(sel) { const P = [];
+  for (const e of sel) { if (e.t === 'line') P.push(e.a, e.b); else if (e.t === 'arc') P.push(e.s, e.e, e.m); else if (e.t === 'circle') P.push([e.o[0] - e.r, e.o[1] - e.r], [e.o[0] + e.r, e.o[1] + e.r]); else if (e.t === 'spline') P.push(...e.pts); else if (e.p) P.push(e.p); }
+  if (!P.length) return null; return [[Math.min(...P.map((q) => q[0])), Math.min(...P.map((q) => q[1]))], [Math.max(...P.map((q) => q[0])), Math.max(...P.map((q) => q[1]))]]; }
+function p1BlockMake(ents, ids, name, base, inst) {
+  const sel = (ents || []).filter((e) => (ids || []).includes(e.id)); if (!sel.length || !String(name || '').trim()) return null;
+  const bb = p1BlockBounds(sel), b0 = base || [(bb[0][0] + bb[1][0]) / 2, (bb[0][1] + bb[1][1]) / 2], r6 = (v) => Math.round(v * 1e6) / 1e6;
+  const def = { name: String(name).trim(), base: b0, ents: sel.map((e, i) => ({ ...p1MapEnt(e, (q) => [r6(q[0] - b0[0]), r6(q[1] - b0[1])], 'k' + i), c: e.c || 0 })) };
+  const tagged = (ents || []).map((e) => (ids.includes(e.id) ? { ...e, blk: { n: def.name, i: inst } } : e));
+  return { def, ents: tagged, place: { n: def.name, x: b0[0], y: b0[1], ang: 0 } };
+}
+function p1BlockPlace(def, place, inst, nextId) {
+  const a = (+place.ang || 0) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a), x = +place.x || 0, y = +place.y || 0, r6 = (v) => Math.round(v * 1e6) / 1e6;
+  const fn = (q) => [r6(x + q[0] * c - q[1] * sn), r6(y + q[0] * sn + q[1] * c)];
+  return def.ents.map((e) => ({ ...p1MapEnt(e, fn, nextId()), c: e.c || 0, blk: { n: def.name, i: inst } }));
+}
+function p1BlockUpdate(ents, defs, insts, nextId) {
+  const keep = (ents || []).filter((e) => !(e.blk && defs[e.blk.n] && insts[e.blk.i]));
+  const out = [...keep]; for (const [i, pl] of Object.entries(insts || {})) { const d = defs[pl.n]; if (d) out.push(...p1BlockPlace(d, pl, i, nextId)); }
   return out;
 }
 /* ---- end P1a helpers */
@@ -12051,7 +12284,7 @@ function skClick(pt) {
   const a = skSession(); if (!a) return; const p = a.p;
   const ents = p.ents || [];
   /* S21b: with Mirror or Pattern open a click is a selection, not a new entity */
-  if (a.tool === 'smirror' || a.tool === 'spat') {
+  if (a.tool === 'smirror' || a.tool === 'spat' || a.tool === 'sblock') {
     const hit = p1Hit(pt, ents, 2.5);
     if (hit) skSel = skSel.includes(hit.id) ? skSel.filter((x) => x !== hit.id) : [...skSel, hit.id].slice(-20);
     renderCad(); return;
@@ -12218,7 +12451,10 @@ function sketchViewExit() {
 }
 /* the Normal To button in the view bar: straight at the sketch plane, or back to the view you came from */
 { const b = document.getElementById('bNormal');
-  if (b) b.onclick = () => { if (skViewSaved && normalAngle() < 1) return sketchViewExit(); sketchView(); }; }
+  if (b) b.onclick = () => {
+    /* outside a sketch Normal To has no plane: it says how to get one instead of doing nothing */
+    if (!skSession()) return say(para(L('Normal To looks straight at a sketch plane: open a sketch first (Sketch, or Edit on a sketch step in the tree), then press ⊥. For a standard view use Front, Top or Right.', 'Normal To melihat tegak lurus ke bidang sketch: buka sketch dulu (Sketch, atau Edit pada langkah sketch di tree), lalu tekan ⊥. Untuk tampak standar pakai Front, Top, atau Right.'), 'm'));
+    if (skViewSaved && normalAngle() < 1) return sketchViewExit(); sketchView(); }; }
 /* Esc leaves the sketch: the first Esc ends the running chain, the next one cancels the session and restores the view */
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || !skSession()) return;
@@ -12315,6 +12551,37 @@ function skPatternApply() {
   const n = Math.round(+cfg.count);
   return skCommit([...ents, ...copies], L(`${copies.length} copies in a ${cfg.kind === 'circle' ? `circular (${Math.abs(+cfg.angle) > 1e-9 ? cfg.angle + '°' : (360 / n).toFixed(2) + '°'})` : `linear (${cfg.dx || 0}, ${cfg.dy || 0})`} pattern of ${n}. A copy carries no relations of its own.`, `${copies.length} salinan pada pola ${cfg.kind === 'circle' ? `melingkar (${Math.abs(+cfg.angle) > 1e-9 ? cfg.angle + '°' : (360 / n).toFixed(2) + '°'})` : `linear (${cfg.dx || 0}, ${cfg.dy || 0})`} sebanyak ${n}. Salinan tidak membawa relasi sendiri.`));
 }
+function skBlockMake() {
+  const a = skSession(); if (!a) return; const cfg = a.blk || {}, part = state.part, defs = (part.blocks = part.blocks || {}), insts = (a.p.binst = a.p.binst || {});
+  if (!skSel.length) { a.note = L('Select the entities for the block first (click them in the view or the list).', 'Pilih dulu entitas untuk blok (klik di view atau daftar).'); return renderCad(); }
+  const name = String(cfg.name || '').trim(); if (!name) { a.note = L('Type a block name.', 'Ketik nama blok.'); return renderCad(); }
+  /* the selection may be an instance already (editing a block): it keeps its own placement */
+  const sel = (a.p.ents || []).filter((e) => skSel.includes(e.id)), was = sel.find((e) => e.blk) && sel.find((e) => e.blk).blk.i;
+  const inst = was || ('b' + Date.now().toString(36)), r = p1BlockMake(a.p.ents, skSel, name, was && insts[was] ? [insts[was].x, insts[was].y] : null, inst);
+  if (!r) { a.note = L('Nothing to make a block from.', 'Tidak ada yang bisa dijadikan blok.'); return renderCad(); }
+  if (was && insts[was] && +insts[was].ang) { const t = -(+insts[was].ang) * Math.PI / 180, c = Math.cos(t), sn = Math.sin(t); r.def.ents = r.def.ents.map((e) => ({ ...p1MapEnt(e, (q) => [q[0] * c - q[1] * sn, q[0] * sn + q[1] * c], e.id), c: e.c || 0 })); r.place.ang = insts[was].ang; }
+  const existed = !!defs[name]; defs[name] = r.def; insts[inst] = { ...r.place, n: name }; cfg.pick = name; savePart();
+  skCommit(r.ents, existed ? L(`Block "${name}" redefined from ${r.def.ents.length} entities: press Update instances to apply it everywhere.`, `Blok "${name}" didefinisikan ulang dari ${r.def.ents.length} entitas: tekan Perbarui instance untuk menerapkan ke semua.`)
+    : L(`Block "${name}": ${r.def.ents.length} entities, base point (${f(r.def.base[0], 2)}, ${f(r.def.base[1], 2)}) mm. The selection is its first instance.`, `Blok "${name}": ${r.def.ents.length} entitas, titik dasar (${f(r.def.base[0], 2)}, ${f(r.def.base[1], 2)}) mm. Pilihan ini instance pertamanya.`));
+}
+function skBlockInsert() {
+  const a = skSession(); if (!a) return; const cfg = a.blk || {}, defs = (state.part.blocks || {}), d = defs[cfg.pick], insts = (a.p.binst = a.p.binst || {});
+  if (!d) { a.note = L('Pick a block to insert.', 'Pilih blok untuk disisipkan.'); return renderCad(); }
+  const pl = { n: d.name, x: +cfg.x || 0, y: +cfg.y || 0, ang: +cfg.ang || 0 }; if (![pl.x, pl.y, pl.ang].every(Number.isFinite)) { a.note = L('X, Y and the angle must be numbers.', 'X, Y dan sudut harus angka.'); return renderCad(); }
+  const inst = 'b' + Date.now().toString(36) + Math.floor(Math.random() * 1e3), add = p1BlockPlace(d, pl, inst, skNextId); insts[inst] = pl; skSel = add.map((e) => e.id);
+  skCommit([...(a.p.ents || []), ...add], L(`Inserted "${d.name}" at (${f(pl.x, 2)}, ${f(pl.y, 2)}) mm, ${f(pl.ang, 1)}°: ${add.length} entities.`, `"${d.name}" disisipkan di (${f(pl.x, 2)}, ${f(pl.y, 2)}) mm, ${f(pl.ang, 1)}°: ${add.length} entitas.`));
+}
+function skBlockUpdate() {
+  const a = skSession(); if (!a) return; const defs = state.part.blocks || {}, insts = a.p.binst || {}, n = Object.keys(insts).length;
+  if (!n) { a.note = L('This sketch has no block instance to update.', 'Sketch ini tidak punya instance blok untuk diperbarui.'); return renderCad(); }
+  skSel = []; skCommit(p1BlockUpdate(a.p.ents, defs, insts, skNextId), L(`${n} block instance(s) re-placed from their definitions.`, `${n} instance blok ditempatkan ulang dari definisinya.`));
+}
+function skBlockExplode() {
+  const a = skSession(); if (!a) return; const insts = a.p.binst || {}, hit = new Set((a.p.ents || []).filter((e) => skSel.includes(e.id) && e.blk).map((e) => e.blk.i));
+  if (!hit.size) { a.note = L('Select an entity of a block instance to explode it.', 'Pilih entitas dari instance blok untuk memecahnya.'); return renderCad(); }
+  hit.forEach((i) => delete insts[i]);
+  skCommit((a.p.ents || []).map((e) => (e.blk && hit.has(e.blk.i) ? (({ blk, ...r }) => r)(e) : e)), L(`${hit.size} instance(s) exploded into plain entities.`, `${hit.size} instance dipecah jadi entitas biasa.`));
+}
 /* P1b: accept, reject and undo the corrections; the undo stack keeps the entity list before each fix */
 function skCorrectOne(prop) { const a = skSession(); if (!a) return; const p = a.p;
   const before = JSON.parse(JSON.stringify(p.ents || []));
@@ -12338,7 +12605,7 @@ function renderSketchPanel(pr) {
     ['arcCenter', L('Arc centre', 'Busur pusat')], ['arcTangent', L('Tangent arc', 'Busur tangen')], ['point', L('Point', 'Titik')],
     ['fillet', L('Sketch Fillet', 'Fillet sketch')], ['offset', L('Offset', 'Offset')], ['trim', L('Trim', 'Trim')], ['extend', L('Extend', 'Extend')],
     ['dim', L('Smart Dimension', 'Smart Dimension')], ['rel', L('Add Relation', 'Tambah relasi')], ['fix', L('Sketch Correction', 'Koreksi sketch')],
-    ['smirror', L('Mirror Entities', 'Cermin entitas')], ['spat', L('Sketch Pattern', 'Pola sketch')], ['sconvert', L('Convert Entities', 'Konversi entitas')], ['sdxf', L('Import DXF', 'Impor DXF')]];
+    ['smirror', L('Mirror Entities', 'Cermin entitas')], ['spat', L('Sketch Pattern', 'Pola sketch')], ['sconvert', L('Convert Entities', 'Konversi entitas')], ['sdxf', L('Import DXF', 'Impor DXF')], ['sblock', L('Blocks', 'Blok')]];
   pr.append(h('h2', null, h('span', null, a.n || L('Sketch', 'Sketch')), h('span', { class: 'phd' }, h('small', null, 'P1a'))));
   pr.append(h('div', { class: 'sktools', role: 'toolbar', 'aria-label': L('Sketch tools', 'Alat sketch') },
     tools.map(([k, label]) => h('button', { class: 'chip' + (a.tool === k ? ' primary' : ''), 'aria-pressed': a.tool === k ? 'true' : 'false', onclick: () => { a.tool = k; a.pend = []; a.pen = []; skSel = []; a.note = null; renderCad(); requestAnimationFrame(skOverlay); } }, label))));
@@ -12367,6 +12634,21 @@ function renderSketchPanel(pr) {
     pr.append(h('h3', null, L('Import DXF', 'Impor DXF')),
       h('p', { class: 'hint' }, L('LINE, CIRCLE, ARC and LWPOLYLINE / POLYLINE (with bulge arcs) become sketch lines, circles and three-point arcs at their own coordinates; a SPLINE with fit points becomes a spline through them. Units from $INSUNITS (inch × 25.4). Anything else is counted and named, never approximated.', 'LINE, CIRCLE, ARC, dan LWPOLYLINE / POLYLINE (dengan busur bulge) menjadi garis, lingkaran, dan busur tiga titik di koordinatnya sendiri; SPLINE dengan fit point menjadi spline lewat titik itu. Satuan dari $INSUNITS (inci × 25,4). Selain itu dihitung dan disebut, tidak didekati.')),
       h('div', { class: 'sktools' }, fi));
+  }
+  if (a.tool === 'sblock') {
+    const part = state.part, defs = (part.blocks = part.blocks || {}), insts = (p.binst = p.binst || {}), names = Object.keys(defs), cfg = a.blk || (a.blk = { name: 'Block ' + (names.length + 1), pick: names[0] || '', x: 0, y: 0, ang: 0 });
+    const inp = (k, label, type) => h('label', { class: 'skrow' }, h('span', null, label), h('input', { type: type || 'number', step: 'any', 'data-sk': 'blk-' + k, value: cfg[k], oninput: (e) => { cfg[k] = e.target.value; } }));
+    const nInst = (n) => Object.values(insts).filter((x) => x.n === n).length;
+    pr.append(h('h3', null, L('Blocks', 'Blok')),
+      h('p', { class: 'hint' }, L('Make Block keeps the selected entities as a named group, relative to the centre of their box. Insert places a copy at X, Y turned by the angle. Edit the definition by changing one instance and pressing Make Block with the same name, then Update: every instance follows. Explode makes the selected instance plain entities again.', 'Make Block menyimpan entitas terpilih sebagai grup bernama, relatif terhadap pusat kotaknya. Insert menaruh salinan di X, Y diputar sudutnya. Ubah definisi dengan mengubah satu instance lalu Make Block dengan nama sama, lalu Update: semua instance ikut. Explode membuat instance terpilih jadi entitas biasa lagi.')),
+      inp('name', L('Block name', 'Nama blok'), 'text'),
+      h('div', { class: 'sktools' }, h('button', { class: 'chip primary', 'data-sk': 'blk-make', onclick: skBlockMake }, L('Make Block from selection', 'Buat blok dari pilihan') + ` (${skSel.length})`)),
+      names.length ? h('label', { class: 'skrow' }, h('span', null, L('Block', 'Blok')), h('select', { 'data-sk': 'blk-pick', onchange: (e) => { cfg.pick = e.target.value; } },
+        names.map((n) => h('option', { value: n, selected: cfg.pick === n }, `${n} · ${defs[n].ents.length} ${L('entities', 'entitas')} · ${nInst(n)} ${L('here', 'di sini')}`)))) : h('p', { class: 'hint' }, L('No block yet: select entities and press Make Block.', 'Belum ada blok: pilih entitas lalu tekan Make Block.')),
+      names.length ? inp('x', 'X (mm)') : null, names.length ? inp('y', 'Y (mm)') : null, names.length ? inp('ang', L('Angle (°)', 'Sudut (°)')) : null,
+      names.length ? h('div', { class: 'sktools' }, h('button', { class: 'chip primary', 'data-sk': 'blk-insert', onclick: skBlockInsert }, L('Insert Block', 'Sisipkan blok')),
+        h('button', { class: 'chip', 'data-sk': 'blk-update', onclick: skBlockUpdate }, L('Update instances', 'Perbarui instance')),
+        h('button', { class: 'chip', 'data-sk': 'blk-explode', onclick: skBlockExplode }, L('Explode selection', 'Pecah pilihan'))) : null);
   }
   if (a.tool === 'smirror') {
     const lines = ents.filter((e) => e.t === 'line' && e.c);
@@ -12416,11 +12698,11 @@ function renderSketchPanel(pr) {
   if ((a.undo || []).length) pr.append(h('div', { class: 'sktools' }, h('button', { class: 'chip', onclick: skCorrectUndo }, L('Undo correction', 'Batalkan koreksi') + ` (${(a.undo || []).length})`)));
   pr.append(h('h3', null, L('Sketch entities', 'Entitas sketch')));
   const skItem = (e) => {
-    const kind = e.t === 'line' ? (e.c ? L('Centerline', 'Centerline') : L('Line', 'Garis')) : e.t === 'arc' ? L('Arc', 'Busur') : L('Point', 'Titik');
-    const size = e.t === 'point' ? `${f(e.p[0], 1)}, ${f(e.p[1], 1)}` : `${f(p1Length(e), 1)} mm${e.t === 'arc' ? ' · R' + f(p1Radius(e), 1) : ''}`;
-    return h('li', { class: skSel.includes(e.id) ? 'on' : '', onclick: () => { const cap = (a.tool === 'smirror' || a.tool === 'spat') ? 200 : 2;
+    const kind = e.t === 'line' ? (e.c ? L('Centerline', 'Centerline') : L('Line', 'Garis')) : e.t === 'arc' ? L('Arc', 'Busur') : e.t === 'circle' ? L('Circle', 'Lingkaran') : e.t === 'spline' ? 'Spline' : L('Point', 'Titik');
+    const size = e.t === 'point' ? `${f(e.p[0], 1)}, ${f(e.p[1], 1)}` : e.t === 'circle' ? `Ø${f(2 * e.r, 1)} mm` : e.t === 'spline' ? `${(e.pts || []).length} ${L('points', 'titik')}` : `${f(p1Length(e), 1)} mm${e.t === 'arc' ? ' · R' + f(p1Radius(e), 1) : ''}`;
+    return h('li', { class: skSel.includes(e.id) ? 'on' : '', 'data-sk-ent': e.id, onclick: () => { const cap = (a.tool === 'smirror' || a.tool === 'spat' || a.tool === 'sblock') ? 200 : 2;
       skSel = skSel.includes(e.id) ? skSel.filter((x) => x !== e.id) : [...skSel, e.id].slice(-cap); renderCad(); requestAnimationFrame(skOverlay); } },
-      h('b', null, kind), h('span', null, size));
+      h('b', null, kind + (e.blk ? ' · ' + e.blk.n : '')), h('span', null, size));
   };
   pr.append(h('ol', { class: 'sklist' }, ...(ents.length ? ents.map(skItem) : [h('li', { class: 'pempty' }, L('Nothing yet: pick Line and click two points.', 'Belum ada: pilih Line lalu klik dua titik.'))])));
   if ((p.dims || []).length) pr.append(h('p', { class: 'hint' }, L('Dimensions: ', 'Dimensi: ') + p.dims.map((d) => `${d.t} ${d.value}`).join(' · ')));
@@ -12940,6 +13222,7 @@ const RIBBON = [
   ['weld', 'Weldments', 'Weldment', [
     ['Frame', [T('Structural Member', 'member', 'on', 'Standard profiles along straight sketch lines: SHS and CHS (EN 10219), L (EN 10056), UPN and IPE (EN 10365), each row naming its standard. Ends are cut at shared corners on request.', 'Profil standar sepanjang garis sketch lurus: SHS dan CHS (EN 10219), L (EN 10056), UPN dan IPE (EN 10365), tiap baris menyebut standarnya. Ujung dipotong di sudut bersama bila diminta.', 'Frame Generator', P('member')),
       T('Trim/Extend', 'trim', 'on', 'Cut a member back where another one runs through it: the cutter is the other profile along a straight sketch line, extended past the body by the distance you give. The kernel measures what it removed, and the step refuses when that cut would leave more than one solid — a cut through both walls of a hollow section splits it, and that is reported instead of being passed off as a part.', 'Potong member di tempat member lain menembusnya: pemotongnya profil member lain sepanjang garis sketch lurus, diperpanjang melewati body sejauh yang kamu beri. Kernel mengukur yang dibuang, dan langkahnya menolak bila potongan menyisakan lebih dari satu solid — potongan menembus kedua dinding penampang berongga memecahnya, dan itu dilaporkan, bukan dianggap part jadi.', 'Notch, Miter, Cope', { part: 'weldtrim' }), T('End Cap', 'endcap', 'on', 'A plate of the profile size at both ends of every member in the sketch.', 'Pelat seukuran profil di kedua ujung tiap member pada sketch.', '', P('endcap')),
+      T('Stair Frame', 'member', 'on', 'Two stringers and one tread per step from the run, rise, step count and width, every piece a sourced profile; riser and going are measured, the cut list and mass come from the kernel. Geometry only: no stair code (riser/going limits) is checked.', 'Dua stringer dan satu anak tangga per langkah dari panjang datar, tinggi, jumlah langkah dan lebar; tiap batang profil bersumber. Hanya geometri: aturan tangga tidak dicek.', 'stairs tangga', P('stair')),
       T('Gusset', 'gusset', 'on', 'A triangular plate on the top face of a corner: two legs along the faces and the thickness you type, extruded by the kernel and measured. The corner is read from two sketch lines that share an end at the X, Y you type.', 'Pelat segitiga di muka atas sebuah sudut: dua kaki sepanjang muka dan tebal yang kamu ketik, ditarik oleh kernel dan diukur. Sudutnya dibaca dari dua garis sketch yang berbagi ujung di X, Y yang kamu ketik.', '', P('gusset')), T('Weld Bead', 'weld', 'on', 'A fillet weld bead along the inside of a corner: leg length on both faces, the profile\'s own section height along the joint, extruded by the kernel and measured. Built on SHS, whose two faces meet at a right angle.', 'Bead las fillet di sepanjang sisi dalam sebuah sudut: panjang kaki di kedua muka, setinggi penampang profil sepanjang sambungan, ditarik oleh kernel dan diukur. Dibangun pada SHS, yang dua mukanya bertemu siku.', 'Fillet Weld', P('weld')),
       T('Cut List', 'list', 'on', 'Profile, length, quantity and mass for the shop, read from the members the kernel built.', 'Profil, panjang, jumlah, dan massa untuk bengkel, dibaca dari member yang dibangun kernel.', '', 'weldCutListShow')]]]],
   ['mold', 'Mold', 'Mold', [
@@ -12951,6 +13234,7 @@ const RIBBON = [
       T('Shrinkage Scale', 'scale', 'on', 'Scale the part by the mould shrinkage: the kernel scales the body by (1 + s) about a point you choose, and the step reports the volume and the size before and after. The factor comes from the material table (marked typical, with its range) or from what you type.', 'Skala part dengan susut cetak: kernel menskalakan body sebesar (1 + s) terhadap titik yang kamu pilih, dan langkahnya melaporkan volume serta ukuran sebelum dan sesudah. Faktornya dari tabel material (ditandai tipikal, dengan rentangnya) atau dari angka yang kamu ketik.', '', P('shrink'))]]]],
   ['pipe', 'Piping', 'Perpipaan', [
     ['Route', [T('3D Sketch', 'sketch', 'on', 'A path through points x, y, z typed in world coordinates: the route of a pipe, a frame or a sweep.', 'Lintasan lewat titik x, y, z dalam koordinat dunia: jalur pipa, rangka, atau sweep.', '3d sketch path route', P('sketch', { prof: '3d' })),
+      T('Pipe Fitting', 'member', 'on', 'A standard fitting at a point: weld-neck flange (EN 1092-1 PN16), equal tee (EN 10253-2) or a flanged valve envelope (face-to-face EN 558 series 1). Only sizes in the sourced tables; any other is refused as not_checked.', 'Fitting standar di satu titik: flens weld-neck (EN 1092-1 PN16), tee sama (EN 10253-2) atau selubung katup berflens (face-to-face EN 558 seri 1). Hanya ukuran di tabel bersumber.', 'flange valve tee fitting flens katup', P('pipefit')),
       T('Pipe Route', 'member', 'on', 'A steel pipe along a route: EN 10255 sizes by DN, a real elbow at every bend (radius you set, 1.5 × OD assumed), straight pipes between; clashes with earlier routes are measured by the kernel.', 'Pipa baja sepanjang jalur: ukuran EN 10255 per DN, elbow nyata di setiap tekukan (radius yang kamu atur, asumsi 1,5 × OD), pipa lurus di antaranya; tabrakan dengan jalur sebelumnya diukur kernel.', 'pipe route elbow DN', P('piperoute')),
       T('Spool BOM', 'list', 'on', 'The pipe pieces, elbows, lengths and mass of every route, for the shop.', 'Potongan pipa, elbow, panjang, dan massa setiap jalur, untuk bengkel.', 'spool bom pipe list', 'pipeBom')]]]],
   ['asm', 'Assembly', 'Assembly', [
@@ -13435,6 +13719,16 @@ function genCall(msg, ms) {
     genWait[id] = { res, rej, to: setTimeout(() => { delete genWait[id]; if (genW === w) { w.terminate(); genW = null; } rej(new Error(L(`stopped after ${ms / 1000} s: the code took too long`, `dihentikan setelah ${ms / 1000} detik: kodenya terlalu lama`))); }, ms) };
     w.postMessage({ ...msg, id }); });
 }
+/* 29 Dec retest: fuse two shapes in the second kernel (worker) so the page keeps answering; null when the worker is
+   not available, and the caller then fuses on the page as before. The result is the same OCCT boolean. */
+async function workerFuse(R, a, b, ms) {
+  try { if (typeof Worker === 'undefined' || !$('#genWorkerSrc')) return null;
+    await genWorker();
+    const [ba, bb] = await Promise.all([a.blobSTEP().arrayBuffer(), b.blobSTEP().arrayBuffer()]);
+    const r = await genCall({ t: 'fuseStep', a: ba, b: bb }, ms || 300000);
+    const sh = await R.importSTEP(new Blob([r.step]));
+    return sh && typeof sh.mesh === 'function' ? sh : null;
+  } catch (e) { return null; } }
 /* free the second kernel when no generated part has been used for 3 minutes */
 function genTouch() { clearTimeout(genIdle); genIdle = setTimeout(() => { if (genW && !genBusy && !(state.part && state.part.gen)) { genW.terminate(); genW = null; } }, 180000); }
 const genParamVals = (g) => Object.fromEntries(g.params.map((p) => [p.k, +p.v]));
@@ -13930,6 +14224,9 @@ function assyStart() {
   state.part = null; genRes = null;
   state.assy2 = { id: Date.now().toString(36) + 'a', name: L('Assembly', 'Assembly') + ' ' + (loadAssys().length + 1), comps: [], mates: [], findings: [], log: [] };
   if (first) state.assy2.comps.push({ cid: 'c1', src: 'part', part: first, name: first.name, t: [0, 0, 0], rz: 0, ...(first.id ? { link: first.id } : {}) });
+  /* uji ulang (29 Dec): the part that was open became component 1 without a word, so a designer who then inserted it
+     again had two and thought the assembly had merged them */
+  if (first) say(para(L(`${first.name} (the part that was open) is component 1. Insert the other parts; if you did not want it, select it and delete it.`, `${first.name} (part yang sedang terbuka) menjadi komponen 1. Masukkan part lain; kalau tidak diinginkan, pilih lalu hapus.`), 'm'));
   say(para(L('Assembly started. Insert parts (saved parts or the Library), then press Auto Assembly: IDRIS stacks them, lines up the holes, adds ISO bolts from the solver catalog, checks every bolt and looks for clashes. Every change it wants is asked first.',
     'Assembly dimulai. Masukkan part (part tersimpan atau Library), lalu tekan Auto Assembly: IDRIS menumpuknya, menyejajarkan lubang, menambah baut ISO dari katalog solver, mengecek setiap baut, dan mencari tabrakan. Setiap perubahan yang diusulkan ditanyakan dulu.')));
   assyRebuild(true);
@@ -13957,19 +14254,24 @@ async function asmAfterInsert(c, pr) {
   if (!inf.ok) { c.buildErr = inf.err; say(h('div', { class: 'warnbox bad', 'data-asm-add': 'failed' }, L(`${c.name} was added but did not build: ${inf.err}. It stays in the tree marked failed (not removed); open the part to fix it, or delete it.`, `${c.name} sudah ditambahkan tapi tidak terbangun: ${inf.err}. Tetap ada di tree dengan tanda gagal (tidak dihapus); buka part-nya untuk memperbaiki, atau hapus.`))); return; }
   if (inf.failed && inf.failed.length) say(h('div', { class: 'warnbox', 'data-asm-add': 'partial' }, L(`${c.name} was added, but ${inf.failed.length} step(s) of it did not build: ${inf.failed.map((x) => `${x.label}: ${x.err}`).join('; ')}. The rest of the part is shown.`, `${c.name} sudah ditambahkan, tapi ${inf.failed.length} langkahnya tidak terbangun: ${inf.failed.map((x) => `${x.label}: ${x.err}`).join('; ')}. Bagian lain part ditampilkan.`)));
   if (c.placed || c.manual) return;
-  const R = await kernel(), others = (a.info || []).filter((x) => x.ok && x.cid !== c.cid);
+  /* only the components that were there before this one: several inserted in a row are checked in their order, so the
+     first one is never pushed out by one that arrived after it */
+  const ci = a.comps.indexOf(c), before = new Set(a.comps.slice(0, ci < 0 ? a.comps.length : ci).map((x) => x.cid));
+  const R = await kernel(), others = (a.info || []).filter((x) => x.ok && x.cid !== c.cid && before.has(x.cid));
   const over = (p0, q0) => !(p0[1][0] < q0[0][0] || q0[1][0] < p0[0][0] || p0[1][1] < q0[0][1] || q0[1][1] < p0[0][1] || p0[1][2] < q0[0][2] || q0[1][2] < p0[0][2]);
   let hidden = 0, by = null;
   for (const o of others) { if (!over(inf.bounds, o.bounds)) continue;
     let v = 0; try { v = R.measureVolume(inf.shape.clone().intersect(o.shape.clone())); } catch (e) { v = 0; }
     if (v > hidden) { hidden = v; by = o; } }
-  if (!(inf.vol > 0) || hidden < 0.5 * inf.vol) return;
-  const mx = Math.max(...others.map((x) => x.bounds[1][0])), y0 = Math.min(...others.map((x) => x.bounds[0][1])), y1 = Math.max(...others.map((x) => x.bounds[1][1])), z0 = Math.min(...others.map((x) => x.bounds[0][2]));
+  /* uji ulang (29 Dec): a part half inside another looked "merged" into it; any overlap above 2 % of its volume now
+     puts it beside the assembly, said */
+  if (!(inf.vol > 0) || hidden < 0.02 * inf.vol) { say(para(L(`Added ${c.name} (${a.comps.length} components): built, at X ${f(c.t[0], 1)}, Y ${f(c.t[1], 1)}, Z ${f(c.t[2], 1)}, clear of the others.`, `${c.name} ditambahkan (${a.comps.length} komponen): terbangun, di X ${f(c.t[0], 1)}, Y ${f(c.t[1], 1)}, Z ${f(c.t[2], 1)}, tidak menembus yang lain.`), 'm')); return; }
+  const all = (a.info || []).filter((x) => x.ok && x.cid !== c.cid), mx = Math.max(...all.map((x) => x.bounds[1][0])), y0 = Math.min(...all.map((x) => x.bounds[0][1])), y1 = Math.max(...all.map((x) => x.bounds[1][1])), z0 = Math.min(...all.map((x) => x.bounds[0][2]));
   const b = inf.bounds, from = [...c.t];
   c.t = [+(c.t[0] + (mx + 30 - b[0][0])).toFixed(3), +(c.t[1] + ((y0 + y1) / 2 - (b[0][1] + b[1][1]) / 2)).toFixed(3), +(c.t[2] + (z0 - b[0][2])).toFixed(3)];
   const byName = (a.comps.find((x) => x.cid === by.cid) || {}).name || '?';
   await assyRebuild(false);
-  say(para(L(`${c.name} was ${f(100 * hidden / inf.vol, 0)} % inside ${byName} where it landed, so it could not be seen: it is now beside the assembly at X ${f(c.t[0], 1)}, Y ${f(c.t[1], 1)}, Z ${f(c.t[2], 1)} (was ${from.map((x) => f(x, 1)).join(', ')}). Mate or Move it into place.`, `${c.name} ${f(100 * hidden / inf.vol, 0)} % berada di dalam ${byName} di tempat jatuhnya, jadi tidak terlihat: sekarang di samping assembly di X ${f(c.t[0], 1)}, Y ${f(c.t[1], 1)}, Z ${f(c.t[2], 1)} (sebelumnya ${from.map((x) => f(x, 1)).join(', ')}). Mate atau Move ke tempatnya.`), 'm'));
+  say(para(L(`${c.name} was ${f(100 * hidden / inf.vol, 0)} % inside ${byName} where it landed, so it could not be seen as its own part: it is now beside the assembly at X ${f(c.t[0], 1)}, Y ${f(c.t[1], 1)}, Z ${f(c.t[2], 1)} (was ${from.map((x) => f(x, 1)).join(', ')}). Mate or Move it into place.`, `${c.name} ${f(100 * hidden / inf.vol, 0)} % berada di dalam ${byName} di tempat jatuhnya, jadi tidak terlihat: sekarang di samping assembly di X ${f(c.t[0], 1)}, Y ${f(c.t[1], 1)}, Z ${f(c.t[2], 1)} (sebelumnya ${from.map((x) => f(x, 1)).join(', ')}). Mate atau Move ke tempatnya.`), 'm'));
 }
 /* Manual test 1–10 (25 Dec): standard parts used to drop at the origin, inside the housing (21 clashes in one test).
    A new bolt, nut or washer now goes beside the assembly, clear of every built component, and is selected so its
@@ -14025,7 +14327,9 @@ async function assyRebuildNow(fit) {
   const parts = [], info = [], viewCids = []; let relinked = false;
   /* Manual test 1–10 v2 (25 Dec): the build caption is for a new or grown assembly; a move, mate or drag of the
      same components rebuilds without the 3 s caption. */
-  assyLiveSkip = liveReduced() || document.body.classList.contains('executor') || (Array.isArray(a.info) && a.info.length === a.comps.length);
+  /* uji ulang (29 Dec): the 3 s caption replayed over the whole assembly on every insert, so adding 30 bolts and nuts
+     cost 90 s of waiting and looked like a hang (design 10). It plays only when an assembly is first built. */
+  assyLiveSkip = liveReduced() || document.body.classList.contains('executor') || (Array.isArray(a.info) && a.info.length > 0);
   /* E2 (13 Dec 2026): the caption used to hold every component for 350 ms, so 164 components waited 57 s for the
      animation alone (Muse's V8 test: rebuild > 60 s from ~164 components). The caption now shares a 3 s budget. */
   const t0 = performance.now(), hold = a.comps.length ? Math.min(350, 3000 / a.comps.length) : 0;
@@ -15619,7 +15923,26 @@ async function asmClickMateRun(movingPick, targetPick) {
   if (!mi || !mi.ok || !ti || !ti.ok) return say(para(L(`${!mi || !mi.ok ? mc.name : tc.name} did not build, so it has no faces to mate.`, `${!mi || !mi.ok ? mc.name : tc.name} tidak terbangun, jadi tidak punya muka untuk di-mate.`), 'm'));
   const R = await kernel(), fm = movingPick.rec || assyFaceAt(R, mi.shape, movingPick.pt, mi), ft = targetPick.rec || assyFaceAt(R, ti.shape, targetPick.pt, ti);
   if (!fm || !ft) return say(para(L('The kernel found no face at the picked point. Click directly on a face.', 'Kernel tidak menemukan muka di titik yang diklik. Klik tepat di sebuah muka.'), 'm'));
-  const res = assyMateDelta(fm, ft, asmClickOpt);
+  /* uji ulang 100 design (29 Dec): a designer clicks the face that is in view — the flat end of a gear, a tooth flank,
+     a chamfer — and the mate was refused as "a flat face and a round face do not mate". When one pick is round and
+     the other is not, the other component's own round face on a parallel axis nearest the click is used (its bore or
+     its outside); when one is flat and the other is neither, the other component's flat face facing it. The message
+     names the face that was used, so nothing is hidden. */
+  const subst = [];
+  const roundOf = (inf, pt, dir) => { const tab = assyFaceTable(R, inf).all.filter((r) => r.type === 'CYLINDRE' && (!dir || Math.abs(v3dot(r.d, dir)) > 0.9998));
+    let best = null, bd = Infinity; for (const r of tab) { const d = assyFaceDist(r, pt); if (d < bd) { bd = d; best = r; } } return best ? { ...best, dist: bd } : null; };
+  const flatOf = (inf, pt, n) => { const tab = assyFaceTable(R, inf).all.filter((r) => r.type === 'PLANE' && v3dot(r.n, n) < -0.9999);
+    let best = null, bd = Infinity; for (const r of tab) { const d = assyFaceDist(r, pt); if (d < bd) { bd = d; best = r; } } return best ? { ...best, dist: bd } : null; };
+  let fmU = fm, ftU = ft;
+  const R0 = (x) => x.type === 'CYLINDRE', F0 = (x) => x.type === 'PLANE';
+  if (R0(ft) && !R0(fm)) { const alt = roundOf(mi, movingPick.pt, ft.d); if (alt) { subst.push(L(`${mc.name}: the ${NMf(fm)} you clicked has no axis, so its round face Ø ${f(2 * alt.r, 3)} mm on a parallel axis was used`, `${mc.name}: ${NMf(fm)} yang diklik tidak punya sumbu, jadi muka bulatnya Ø ${f(2 * alt.r, 3)} mm pada sumbu sejajar yang dipakai`)); fmU = alt; } }
+  else if (R0(fm) && !R0(ft)) { const alt = roundOf(ti, targetPick.pt, fm.d); if (alt) { subst.push(L(`${tc.name}: the ${NMf(ft)} you clicked has no axis, so its round face Ø ${f(2 * alt.r, 3)} mm on a parallel axis was used`, `${tc.name}: ${NMf(ft)} yang diklik tidak punya sumbu, jadi muka bulatnya Ø ${f(2 * alt.r, 3)} mm pada sumbu sejajar yang dipakai`)); ftU = alt; } }
+  else if (F0(ft) && !F0(fm)) { const alt = flatOf(mi, movingPick.pt, ft.n); if (alt) { subst.push(L(`${mc.name}: its flat face facing the target was used`, `${mc.name}: muka datarnya yang menghadap tujuan dipakai`)); fmU = alt; } }
+  else if (F0(fm) && !F0(ft)) { const alt = flatOf(ti, targetPick.pt, fm.n); if (alt) { subst.push(L(`${tc.name}: its flat face facing the moving part was used`, `${tc.name}: muka datarnya yang menghadap part yang digerakkan dipakai`)); ftU = alt; } }
+  else if (!R0(fm) && !F0(fm) && !R0(ft) && !F0(ft)) { const a1 = roundOf(mi, movingPick.pt, null), a2 = a1 && roundOf(ti, targetPick.pt, a1.d);
+    if (a1 && a2) { subst.push(L(`neither clicked face has an axis, so the round faces nearest the clicks were used (${mc.name} Ø ${f(2 * a1.r, 3)}, ${tc.name} Ø ${f(2 * a2.r, 3)})`, `kedua muka yang diklik tidak punya sumbu, jadi muka bulat terdekat yang dipakai (${mc.name} Ø ${f(2 * a1.r, 3)}, ${tc.name} Ø ${f(2 * a2.r, 3)})`)); fmU = a1; ftU = a2; } }
+  const res = assyMateDelta(fmU, ftU, asmClickOpt);
+  if (subst.length && !res.refuse) res.subst = subst.join('; ');
   if (res.refuse) {
     const nm = (t) => t === 'PLANE' ? L('flat', 'datar') : t === 'CYLINDRE' ? L('round (cylinder)', 'bulat (silinder)') : String(t || '?').toLowerCase();
     const why = { angle: L(`the two flat faces are ${f(res.angle, 1)}° apart, not parallel. Rotate ${mc.name} first (Move / Rotate), then mate.`, `kedua muka datar berselisih ${f(res.angle, 1)}°, tidak sejajar. Putar ${mc.name} dulu (Move / Rotate), lalu mate.`),
@@ -15632,7 +15955,7 @@ async function asmClickMateRun(movingPick, targetPick) {
   asmSnapshot(L(`mate of ${mc.name}`, `mate ${mc.name}`));
   asmMateRelease(mc);   // a new mate of this component replaces its old one
   const old = [...mc.t]; mc.t = mc.t.map((x, k) => +(x + res.delta[k]).toFixed(4)); mc.manual = true; mc.placed = true; a.clashDone = false;
-  const fit = res.kind === 'concentric' ? (() => { const dD = 2 * res.rt - 2 * res.rm;
+  const fit = res.kind === 'concentric' ? (() => { const dD0 = 2 * res.rt - 2 * res.rm, dD = Math.abs(dD0) < 5e-4 ? 0 : dD0;
     return res.tHole && !res.mHole ? (dD >= 0 ? L(`clearance ${f(dD, 3)} mm on diameter`, `celah ${f(dD, 3)} mm di diameter`) : L(`interference ${f(-dD, 3)} mm on diameter (press fit)`, `interferensi ${f(-dD, 3)} mm di diameter (press fit)`))
       : !res.tHole && res.mHole ? (dD <= 0 ? L(`clearance ${f(-dD, 3)} mm on diameter`, `celah ${f(-dD, 3)} mm di diameter`) : L(`interference ${f(dD, 3)} mm on diameter (press fit)`, `interferensi ${f(dD, 3)} mm di diameter (press fit)`))
         : L(`diameter difference ${f(Math.abs(dD), 3)} mm`, `selisih diameter ${f(Math.abs(dD), 3)} mm`); })() : '';
@@ -15640,14 +15963,14 @@ async function asmClickMateRun(movingPick, targetPick) {
     ? L(`concentric: ${mc.name} Ø ${f(2 * res.rm, 3)} mm on the axis of ${tc.name} Ø ${f(2 * res.rt, 3)} mm (moved ${f(res.gap, 3)} mm sideways${res.slide ? `, ${f(Math.abs(res.slide), 3)} mm along the axis to sit in the middle` : ''}; ${fit})`, `konsentris: ${mc.name} Ø ${f(2 * res.rm, 3)} mm di sumbu ${tc.name} Ø ${f(2 * res.rt, 3)} mm (digeser ${f(res.gap, 3)} mm ke samping${res.slide ? `, ${f(Math.abs(res.slide), 3)} mm searah sumbu ke tengah` : ''}; ${fit})`)
     : res.kind === 'coincident' ? L(`coincident: the flat face of ${mc.name} now touches the flat face of ${tc.name} (moved ${f(res.gap, 3)} mm along the normal)`, `coincident: muka datar ${mc.name} kini menempel di muka datar ${tc.name} (digeser ${f(res.gap, 3)} mm searah normal)`)
       : L(`aligned: the two flat faces point the same way, so ${mc.name}'s face is now in the plane of ${tc.name}'s face (flush, moved ${f(res.gap, 3)} mm). For touching faces pick a face that faces the target`, `sejajar: kedua muka datar menghadap arah yang sama, jadi muka ${mc.name} kini satu bidang dengan muka ${tc.name} (rata, digeser ${f(res.gap, 3)} mm). Untuk muka yang bersentuhan pilih muka yang menghadap tujuan`);
-  a.clickMates = a.clickMates || []; a.clickMates.push({ kind: res.kind, moving: mc.cid, target: tc.cid, faces: [fm.i, ft.i], delta: res.delta.map((x) => +x.toFixed(4)), rm: fm.r, rt: ft.r, mHole: !!fm.hole, tHole: !!ft.hole });
+  a.clickMates = a.clickMates || []; a.clickMates.push({ kind: res.kind, moving: mc.cid, target: tc.cid, faces: [fmU.i, ftU.i], ...(res.subst ? { subst: res.subst } : {}), delta: res.delta.map((x) => +x.toFixed(4)), rm: fmU.r, rt: ftU.r, mHole: !!fmU.hole, tHole: !!ftU.hole });
   a.log = [...(a.log || []), L(`Mate by click — ${what}.`, `Mate dengan klik — ${what}.`)];
   asmClick = { step: 1, last: { kind: res.kind, moving: mc.cid, target: tc.cid, delta: res.delta, from: old } };
   viewer.setFaceSel(null, null); viewer.setHoverFace(null);
   await assyRebuild(false);
   const clash = (a.clash || []).filter((x) => x.a === mc.name || x.b === mc.name);
-  say(para(L(`Mated, ${what}.${a.clashDone ? (clash.length ? ` Interference: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3`).join('; ')}.` : ' Interference: none (OpenCascade common volume).') : ' Run Interference Detection to check overlaps.'}`,
-    `Ter-mate, ${what}.${a.clashDone ? (clash.length ? ` Interferensi: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3`).join('; ')}.` : ' Interferensi: tidak ada (volume irisan OpenCascade).') : ' Jalankan Interference Detection untuk cek tumpang.'}`), 'm'));
+  say(para(L(`Mated, ${what}.${res.subst ? ` (${res.subst}.)` : ''}${a.clashDone ? (clash.length ? ` Interference: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3`).join('; ')}.` : ' Interference: none (OpenCascade common volume).') : ' Run Interference Detection to check overlaps.'}`,
+    `Ter-mate, ${what}.${res.subst ? ` (${res.subst}.)` : ''}${a.clashDone ? (clash.length ? ` Interferensi: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3`).join('; ')}.` : ' Interferensi: tidak ada (volume irisan OpenCascade).') : ' Jalankan Interference Detection untuk cek tumpang.'}`), 'm'));
   renderCad();
 }
 function asmClickMatePanel() {
@@ -16277,20 +16600,35 @@ function feaCompression(sm, loads, bounds) {
 function buckPrefill(p, mm) {
   p.buck = { ...(p.buck || {}), L: String(+mm.toFixed(3)), mat: p.material, pre: 'part' }; savePart(); bucklingTool();
 }
-async function feaPoll(endpoint, body, onStage) {
-  let r = await fetch(API + endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+/* uji ulang 100 design (29 Dec): Static Stress waited 300 s with no answer. Every request now has a time limit, the
+   elapsed seconds show with the stage, Cancel stops it, and a limit that is hit says so (the job is not resent). */
+const FEA_LIMIT_S = 240;
+async function feaPoll(endpoint, body, onStage, ctl) {
+  const t0 = performance.now(), sig = ctl && ctl.signal, left = () => Math.max(1000, FEA_LIMIT_S * 1000 - (performance.now() - t0));
+  const timed = (url, opt) => { const c = new AbortController(), tm = setTimeout(() => c.abort(), left()); if (sig) sig.addEventListener('abort', () => c.abort(), { once: true });
+    return fetch(url, { ...opt, signal: c.signal }).finally(() => clearTimeout(tm)); };
+  const why = (e) => { if (sig && sig.aborted) { const x = new Error(L('stopped', 'dihentikan')); x.cancelled = true; return x; }
+    return e && e.name === 'AbortError' ? new Error(L(`no answer within ${FEA_LIMIT_S} s (the solver or its FEA worker is busy or asleep); nothing was shown as a result — run again`, `tidak ada jawaban dalam ${FEA_LIMIT_S} s (solver atau worker FEA-nya sibuk atau tidur); tidak ada yang ditampilkan sebagai hasil — jalankan lagi`)) : e; };
+  let r, d;
+  try { r = await timed(API + endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); } catch (e) { throw why(e); }
   if (r.status === 404) { const e = new Error('not available'); e.notReady = true; throw e; }
-  let d = await r.json().catch(() => null); if (!r.ok || !d || d.success === false) throw new Error((d && (d.error || d.detail)) || 'HTTP ' + r.status);
-  const t0 = performance.now();
-  while (d.status && d.status !== 'done' && d.job_id) { onStage && onStage(d.stage || d.status, d.progress); await new Promise((ok) => setTimeout(ok, 2000));
-    r = await fetch(API + endpoint + '/' + encodeURIComponent(d.job_id)); d = await r.json().catch(() => null);
-    if (!r.ok || !d || d.success === false || d.status === 'failed') throw new Error((d && (d.error || d.detail)) || 'HTTP ' + r.status);
-    if (performance.now() - t0 > 10 * 60000) throw new Error(L('more than 10 minutes', 'lebih dari 10 menit')); }
-  return d.result || d;
+  d = await r.json().catch(() => null); if (!r.ok || !d || d.success === false) throw new Error((d && (d.error || d.detail)) || 'HTTP ' + r.status);
+  while (d.status && d.status !== 'done' && d.job_id) { onStage && onStage(`${d.stage || d.status} · ${Math.round((performance.now() - t0) / 1000)} s`, d.progress);
+    await new Promise((ok) => setTimeout(ok, 2000));
+    if (sig && sig.aborted) throw why(null);
+    if (performance.now() - t0 > FEA_LIMIT_S * 1000) { const e = new Error('limit'); e.name = 'AbortError'; throw why(e); }
+    try { r = await timed(API + endpoint + '/' + encodeURIComponent(d.job_id)); } catch (e) { throw why(e); }
+    d = await r.json().catch(() => null);
+    if (!r.ok || !d || d.success === false || d.status === 'failed') throw new Error((d && (d.error || d.detail)) || 'HTTP ' + r.status); }
+  const out = d.result || d;
+  /* a finished job that is not a result: the CalculiX worker was starting (waking) or the request was refused */
+  if (out && out.ok === false) { const o = out.outputs || {}, e = new Error(o.state === 'waking' ? L('the CalculiX worker is starting (cold start)', 'worker CalculiX sedang mulai (cold start)') : [].concat(out.errors || []).join('; ') || L('the solver gave no result', 'solver tidak memberi hasil'));
+    e.waking = o.state === 'waking'; e.retryAfter = +o.retry_after_s || 30; throw e; }
+  return out;
 }
-async function feaSolve(p, mesh, s, onStage) {
+async function feaSolve(p, mesh, s, onStage, ctl) {
   if (!mesh.map) mesh.map = feaTriFace(mesh);
-  const res = await feaPoll('/part-check', feaBody(p, mesh, s), onStage);
+  const res = await feaPoll('/part-check', feaBody(p, mesh, s), onStage, ctl);
   const surf = await fetchSurface(res, ['von_mises']), n = surf.positions.length / 3, D = surf.displacement;
   const vm = Float32Array.from(surf.von_mises), dm = new Float32Array(n); for (let i = 0; i < n; i++) dm[i] = D ? Math.hypot(D[i * 3], D[i * 3 + 1], D[i * 3 + 2]) : 0;
   const sm = res.summary || res, mat = res.material || {}, num = (o, ks) => catNum(o, ks);
@@ -16345,14 +16683,23 @@ async function feaGo() {
   const rqG = typeof feaReq === 'function' ? feaReq(p) : { supports: [], loads: [] };
   if ((!s.supports.length && !rqG.supports.length) || (!s.loads.length && !rqG.loads.length)) return say(para(L('Pick at least one support face and one load face first.', 'Pilih minimal satu muka tumpuan dan satu muka beban dulu.'), 'm'));
   const noF = s.loads.find((x) => !(+x.fx || +x.fy || +x.fz)); if (noF) return say(para(L('Every load face needs a force (N). IDRIS does not guess loads.', 'Setiap muka beban butuh gaya (N). IDRIS tidak menebak beban.'), 'm'));
-  feaRun = { status: 'running', stage: L('Sending to the solver', 'Mengirim ke solver'), t0: performance.now() }; renderCad();
-  try { const out = await feaSolve(p, feaMesh, s, (st) => { feaRun.stage = st; renderCad(); }); if (state.part !== p) return;
+  const ctl = new AbortController();
+  feaRun = { status: 'running', stage: L('Sending to the solver', 'Mengirim ke solver'), t0: performance.now(), ctl }; renderCad();
+  const tick = setInterval(() => { if (feaRun && feaRun.status === 'running') renderCad(); else clearInterval(tick); }, 1000);
+  try { let out;
+    for (let attempt = 0; ; attempt++) {
+      try { out = await feaSolve(p, feaMesh, s, (st) => { if (feaRun) feaRun.stage = st; renderCad(); }, ctl); break; }
+      catch (e) { if (!e.waking || attempt >= 2 || ctl.signal.aborted) throw e;
+        /* the worker said it is starting: wait as it asks, at most twice, then run once more */
+        feaRun.stage = L(`the CalculiX worker is starting; running again in ${e.retryAfter} s (try ${attempt + 2} of 3)`, `worker CalculiX sedang mulai; dijalankan lagi dalam ${e.retryAfter} s (percobaan ${attempt + 2} dari 3)`); renderCad();
+        await new Promise((ok) => setTimeout(ok, e.retryAfter * 1000)); if (ctl.signal.aborted) throw e; } }
+    clearInterval(tick); if (state.part !== p) return;
     const secs = (performance.now() - feaRun.t0) / 1000;
     feaRun = { status: 'done', out, secs }; feaShow = true; feaContour(out);
     s.last = { sf: out.sf, p995: out.p995, vmax: out.vmax, dmax: out.dmax, df: +s.sf || 2, key: feaKey(p), label: out.res.label || 'screening',
       screening: out.screening, screeningReason: out.screeningReason, engine: out.engine,
       at: Date.now(), secs, src: 'POST /part-check', loads: feaLoadKey(s) }; savePart(); }
-  catch (e) { feaRun = { status: e.notReady ? 'notready' : 'error', err: e.message }; }
+  catch (e) { clearInterval(tick); feaRun = { status: e.cancelled ? 'cancelled' : e.notReady ? 'notready' : 'error', err: e.message, secs: (performance.now() - (feaRun && feaRun.t0 || performance.now())) / 1000 }; }
   renderCad();
 }
 /** IDRIS Glance: POST /v1/solve/glance with the same supports and loads as the FEA setup. The answer is a preview:
@@ -16421,7 +16768,9 @@ function feaPanel() {
         h('button', { class: 'chip', onclick: () => { feaOpen = false; feaPick = null; feaShow = false; feaHideContour(); rebuildPart(false); } }, L('Close', 'Tutup')))),
     h('p', { class: 'hint', 'data-sim-honest': '1' }, L('Static stress and natural frequencies come from the solver. 3D thermal, CFD and drop test are not benchmarked yet, so IDRIS gives no number for them.', 'Tegangan statik dan frekuensi alami dari solver. Termal 3D, CFD, dan drop test belum lolos benchmark, jadi IDRIS tidak memberi angka untuknya.')));
   if (feaRun) { const r = feaRun;
-    if (r.status === 'running') pr.append(para(L('Solving: ', 'Menghitung: ') + (r.stage || ''), 'm'));
+    if (r.status === 'running') pr.append(h('div', { 'data-fea': 'running' }, para(L(`Solving (${Math.round((performance.now() - (r.t0 || performance.now())) / 1000)} s of at most ${FEA_LIMIT_S} s): `, `Menghitung (${Math.round((performance.now() - (r.t0 || performance.now())) / 1000)} s dari maks ${FEA_LIMIT_S} s): `) + (r.stage || ''), 'm'),
+      h('button', { class: 'chip', 'data-do': 'feaCancel', onclick: () => { if (r.ctl) r.ctl.abort(); } }, L('Cancel', 'Batal'))));
+    else if (r.status === 'cancelled') pr.append(h('div', { class: 'warnbox', 'data-fea': 'cancelled' }, L(`Stopped after ${f(r.secs || 0, 1)} s. Nothing here is a result.`, `Dihentikan setelah ${f(r.secs || 0, 1)} s. Tidak ada hasil di sini.`)));
     else if (r.status === 'notready') pr.append(h('div', { class: 'warnbox' }, L('The solver did not answer part FEA (POST /part-check) just now (asleep, deploying or out of reach). The setup is saved with the part: press Run again in a minute.', 'Solver belum punya FEA part (POST /part-check). Setup tersimpan bersama part dan akan jalan begitu solver merilisnya.')));
     else if (r.status === 'error') pr.append(h('div', { class: 'warnbox bad' }, L('FEA failed: ', 'FEA gagal: ') + r.err));
     else { const o = r.out, R = o.res, ss = feaScreenState({ sf: o.sf, df: +s.sf || 2, screening: o.screening }), ok = ss.key === 'pass', cv = R.mesh_convergence || R.convergence, vol = R.volume || {}, mat = R.material || {}, prov = feaProvenance(R, mat);
@@ -21294,7 +21643,7 @@ async function visRead(card) {
         region: VIS.mode === 'missing_part' ? VIS.region : null }) });
     const d = await res.json().catch(() => null);
     out.innerHTML = '';
-    if (!res.ok || !d || !d.success) { out.append(para(res.status === 404 ? L('This solver has no /vision/read yet (needs solver 0.37).', 'Solver ini belum punya /vision/read (perlu solver 0.37).') : res.status === 413 ? L('The picture is too large for the solver; use a smaller one.', 'Gambar terlalu besar untuk solver; pakai yang lebih kecil.') : String((d && (d.error || d.answer)) || ('HTTP ' + res.status)), 'm')); return; }
+    if (!res.ok || !d || !d.success) { out.append(para(res.status === 404 ? L('The engine answered that /vision/read is not there (404); check the engine version in the status pill.', 'Engine menjawab /vision/read tidak ada (404); cek versi engine di pill status.') : res.status === 413 ? L('The picture is too large for the solver; use a smaller one.', 'Gambar terlalu besar untuk solver; pakai yang lebih kecil.') : String((d && (d.error || d.answer)) || ('HTTP ' + res.status)), 'm')); return; }
     VIS.read = d;
     visResult(out, d);
   } catch (e) {
@@ -21465,7 +21814,7 @@ async function visShapeMatch() {
   if (!ink) return visSay(para(L('No dark lines found in the picture to compare.', 'Tidak ada garis gelap di gambar untuk dibandingkan.'), 'm'));
   let r, j; try { r = await fetch(API + '/vision/similarity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model_silhouette: model, image_silhouette: ink, size: n }) }); j = await r.json().catch(() => null); }
   catch (e) { return visSay(para(L('The solver did not answer: ', 'Solver tidak menjawab: ') + e.message, 'm')); }
-  if (!r.ok || !j || !j.success) return visSay(para(r.status === 404 ? L('This solver has no /vision/similarity yet (needs solver 0.37).', 'Solver ini belum punya /vision/similarity (perlu solver 0.37).') : String((j && j.error) || ('HTTP ' + r.status)), 'm'));
+  if (!r.ok || !j || !j.success) return visSay(para(r.status === 404 ? L('The engine answered that /vision/similarity is not there (404); check the engine version in the status pill.', 'Engine menjawab /vision/similarity tidak ada (404); cek versi engine di pill status.') : String((j && j.error) || ('HTTP ' + r.status)), 'm'));
   visSay(para(`Shape match: ${j.iou_percent}% · ${L('only in the model', 'hanya di model')} ${j.only_model_percent ?? '—'}% · ${L('only in the picture', 'hanya di gambar')} ${j.only_image_percent ?? '—'}%` + (j.biggest_region ? ` · ${L('biggest difference', 'perbedaan terbesar')} ${j.biggest_region.w_percent}% × ${j.biggest_region.h_percent}%` : '')),
     para(L(`Measured by the solver from two ${n} px silhouettes: the model seen from the ${view} and the picture's outline filled in, both cropped to their outline. A 2D comparison, not a 3D shape claim; a photo with a busy background lowers it.`, `Diukur solver dari dua siluet ${n} px: model dilihat dari ${view} dan garis luar gambar yang diisi, keduanya dipotong ke garis luarnya. Perbandingan 2D, bukan klaim bentuk 3D; foto berlatar ramai menurunkannya.`), 'm'));
 }
@@ -21560,7 +21909,7 @@ function fieldLegend(title, lo, hi, sub, reverse) {
 const swapYZ = (A) => { if (!A) return A; for (let i = 0; i < A.length; i += 3) { const y = A[i + 1]; A[i + 1] = A[i + 2]; A[i + 2] = -y; } return A; };
 function partMeshOrSay() { const m = feaMeshNow(); if (!m || !m.v || !m.v.length) { say(para(L('Build the part first.', 'Bangun part dulu.'), 'm')); return null; } return m; }
 const sourceLine = (t) => h('p', { class: 'm tool-src' }, t);
-const solverErr = (res, what) => res.status === 404 ? L(`This solver has no ${what} yet (needs solver 0.39).`, `Solver ini belum punya ${what} (perlu solver 0.39).`) : budgetHit(res.status, res.d) ? String((res.d || {}).error || 'Daily AI budget reached') : String(((res.d || {}).errors || []).join('; ') || (res.d || {}).error || (res.d || {}).detail || `HTTP ${res.status}`);
+const solverErr = (res, what) => res.status === 404 ? L(`The engine answered that ${what} is not there (404); check the engine version in the status pill.`, `Engine menjawab ${what} tidak ada (404); cek versi engine di pill status.`) : res.status === 0 && /stopped|dihentikan/.test(String((res.d || {}).error || '')) ? L('Stopped.', 'Dihentikan.') : res.status === 0 ? L(`No answer from ${what}: ${String((res.d || {}).error || 'network error')}. It may be busy or asleep; run again.`, `Tidak ada jawaban dari ${what}: ${String((res.d || {}).error || 'galat jaringan')}. Mungkin sibuk atau tidur; jalankan lagi.`) : budgetHit(res.status, res.d) ? String((res.d || {}).error || 'Daily AI budget reached') : String(((res.d || {}).errors || []).join('; ') || (res.d || {}).error || (res.d || {}).detail || `HTTP ${res.status}`);
 const verdictDot = (st) => st === 'pass' ? 'ok' : st === 'fail' ? 'bad' : st === 'warn' ? 'warn' : 'muted';
 /* ---- S9 helpers: what the DFM and AP242 answers say about themselves, reduced to data so a test can check
    them without a browser. Nothing here formats for the screen. */
@@ -21780,7 +22129,9 @@ async function modalPart() {
     const sm = solverMat(p, 'fea'); if (sm.refuse) { rec.status = 'failed'; rec.err = sm.refuse; paint(); return out.append(h('div', { class: 'warnbox bad' }, sm.refuse)); }
     Object.assign(rec, { status: 'running', t0: performance.now(), secs: null, err: null });
     ctrl = new AbortController(); paint(); tick = setInterval(paint, 1000);
-    const body = { positions: Array.from(mesh.v, (x) => +x.toFixed(4)), indices: Array.from(mesh.t), material: sm.mat, supports: s.supports.map((x) => ({ where: feaWhere(mesh, mesh.map, x.face) })), n_modes: +nm.value };
+    /* uji ulang (29 Dec): modal failed on the free engine: 20 000 voxels took 45 s on a fast machine and timed out
+       there. 8 000 elements (12 s, first mode within 3 % on a cantilever plate) is the default; Fine asks 20 000. */
+    const body = { positions: Array.from(mesh.v, (x) => +x.toFixed(4)), indices: Array.from(mesh.t), material: sm.mat, supports: s.supports.map((x) => ({ where: feaWhere(mesh, mesh.map, x.face) })), n_modes: +nm.value, target_elements: p.modalFine ? 20000 : 8000 };
     if (+minF.value > 0) body.min_frequency_hz = +minF.value;
     let res;
     try { res = await apiJSON('/solve/modal_part_3d', body, 240000, ctrl.signal); }
@@ -21805,7 +22156,7 @@ async function modalPart() {
   };
   const dlg = toolDlg('modaldlg', L('Natural frequencies of the part', 'Frekuensi alami part'),
     h('p', { class: 'hint' }, L(`Solver modal analysis on this part’s mesh, held at the ${s.supports.length} support face(s) picked in Part Stress (fully clamped). Only the structure’s own frequencies: no damping, no forced response.`, `Analisis modal solver pada mesh part ini, ditahan di ${s.supports.length} muka tumpuan yang dipilih di Part Stress (jepit penuh). Hanya frekuensi struktur sendiri: tanpa redaman, tanpa respons paksa.`)),
-    h('div', { class: 'gen-var' }, h('label', { class: 'visov' }, L('Modes', 'Mode'), nm), h('label', { class: 'visov' }, L('Minimum Hz', 'Hz minimum'), minF), runBtn, cancelBtn), status, out);
+    h('div', { class: 'gen-var' }, h('label', { class: 'visov' }, L('Modes', 'Mode'), nm), h('label', { class: 'visov' }, L('Minimum Hz', 'Hz minimum'), minF), h('label', { class: 'visov' }, L('Mesh', 'Mesh'), h('select', { class: 'visin', 'data-k': 'modalMesh', onchange: (e) => { p.modalFine = e.target.value === 'fine'; savePart(); } }, h('option', { value: 'std', selected: !p.modalFine }, L('Standard (8 000 elements)', 'Standar (8 000 elemen)')), h('option', { value: 'fine', selected: !!p.modalFine }, L('Fine (20 000, slower)', 'Halus (20 000, lebih lama)')))), runBtn, cancelBtn), status, out);
   /* Closing the panel ends the request: a solver call must not outlive the window that asked for it. */
   const mo = new MutationObserver(() => { if (!dlg.isConnected) { cancel(); mo.disconnect(); } });
   mo.observe(document.body, { childList: true, subtree: true });
@@ -24363,7 +24714,9 @@ function assyMass() {
     if (state.assy2 && !state.part) {
       if (act === 'mass') return assyMass();
       if (act === 'sectionAny' || act === 'dwgSection') return say(h('div', { class: 'warnbox' }, L('Section View cuts one part, not an assembly yet. Open the part from the Library (or Close assembly) to cut it; for the assembly use Interference Detection or Exploded View.', 'Section View memotong satu part, belum assembly. Buka part-nya dari Library (atau Tutup assembly) untuk memotongnya; untuk assembly pakai Interference Detection atau Exploded View.')));
-      if (act === 'expPdf' || act === 'drawingAny' || act === 'drawing') return say(h('div', { class: 'warnbox' }, L('Drawings (A3 sheet, PDF / DXF) are made for one part, not an assembly yet. Open the part from the Library to draw it; the assembly exports as STEP or STL (Manage).', 'Gambar kerja (lembar A3, PDF / DXF) dibuat untuk satu part, belum assembly. Buka part-nya dari Library untuk digambar; assembly bisa diekspor sebagai STEP atau STL (Manage).')));
+      /* 29 Dec retest ("assembly drawing + balloons tetap ditolak"): the Drawing tab refused an open assembly while the
+         Assembly tab already makes its A3 drawing with balloons and BOM. The Drawing tab now makes that same sheet. */
+      if (act === 'expPdf' || act === 'drawingAny' || act === 'drawing') return asmDrawingOpen();
       if (act === 'rename') { return assyRenameDialog(state.assy2 && state.assy2.comps.some((x) => x.cid === assySel) ? 'comp' : 'asm'); }
     }
     return rf.apply(this, arguments); }; }
@@ -24995,7 +25348,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
       return asmSnap(assyFaceTable(R, inf), a.info.filter((x) => x.ok && x.cid !== cid).map((x) => ({ cid: x.cid, name: (a.comps.find((q) => q.cid === x.cid) || {}).name, tab: assyFaceTable(R, x) })), d, Math.max(1.5, diag * 0.04)); },
     dragMode: (on) => { asmDrag = on ? { on: false } : null; asmClick = null; renderCad(); }, hoverAt: async (x, y) => { const hv = await assyHoverAt(x, y); return hv ? { cid: hv.cid, name: hv.name, type: hv.rec && hv.rec.type, r: hv.rec && hv.rec.r, rec: hv.rec ? { n: hv.rec.n || null } : null } : null; }, busy: () => assyBusy,
     viewer: () => viewer, undo: () => asmUndoPlacement(), undoDepth: () => ((state.assy2 && state.assy2._undo) || []).length, patternArgs: () => ASM_ARGS.pattern, insertBolt: (M, len) => assyInsertBolt(M, len), autoMate: (m, t, type) => asmMateRun({ moving: m, target: t, type }), clashStats: () => state.assy2 && state.assy2.clashStats, pairCacheClear: () => ASM_PAIR_CACHE.clear(), turnAbout: (c, o, d, deg) => assyTurnAbout(c, o, d, deg), clickOpt: asmClickOpt,
-    nutWasher: (k, M) => assyInsertNutWasher(k, M), keyPart: (i) => stdKeyPart(i), sealPart: (i) => stdSealPart(i), clashFeatures: (x, y) => asmClashFeatures(state.assy2, x, y), drawing: () => asmDrawingSVG(state.assy2), STD_KEYS, STD_SEALS }, vis: { VIS, visModal, visShapeMatch }, tools: { dxfToEnts: (t) => { let n = 0; return dxfToEnts(t, () => 'd' + (++n)); }, skImportDxf: (t, n) => skImportDxf(t, n), feaPressure: (x, v) => feaPressure(x, v), ribWhyOf: (n) => { for (const tab of RIBBON) for (const g of (tab[3] || [])) for (const t of ((g && g[1]) || [])) if (t && t.n === n) return ribWhy(t); return null; }, pipeBom: () => pipeBomShow(), pipeSpool: () => pipeSpool(state.part && state.part.features), mouldTools: () => ((lastKernelBuild && lastKernelBuild.tools) || []).map((x) => ({ name: x.name, vol: lastKernelBuild.R.measureVolume(x.shape) })), exportMould: () => exportMould(), sheet2: (o) => partSheet2SVG(state.part, o), partBusy: () => partBusy, partSeq: () => partSeq, p1Solve: (e, r, d) => p1Solve(e, r, d), p1Conflicts: (e, r, d) => p1Conflicts(e, r, d), p1TryAdd: (a, x) => p1TryAdd(a, x), splineSegs: (pts) => p1SplineSegs({ pts }), formFields: () => FEAT.form.fields, openPartFea: () => ribAct('partFea'), autoFixBox, libPart, LIB_PARTS, requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
+    nutWasher: (k, M) => assyInsertNutWasher(k, M), keyPart: (i) => stdKeyPart(i), sealPart: (i) => stdSealPart(i), clashFeatures: (x, y) => asmClashFeatures(state.assy2, x, y), drawing: () => asmDrawingSVG(state.assy2), STD_KEYS, STD_SEALS }, vis: { VIS, visModal, visShapeMatch }, tools: { feaFaces: () => { const m = feaMeshNow(); if (!m) return []; const map = feaTriFace(m); return [...new Set(Array.from(map))].filter((x) => x >= 0).map((id) => ({ face: id, desc: feaFaceDesc(m, map, id) })); }, featDefaults: (t) => Object.fromEntries(((typeof FEAT[t].fields === "function" ? FEAT[t].fields() : FEAT[t].fields) || []).map((x) => [x.k, x.def])), dxfToEnts: (t) => { let n = 0; return dxfToEnts(t, () => 'd' + (++n)); }, skImportDxf: (t, n) => skImportDxf(t, n), feaPressure: (x, v) => feaPressure(x, v), ribWhyOf: (n) => { for (const tab of RIBBON) for (const g of (tab[3] || [])) for (const t of ((g && g[1]) || [])) if (t && t.n === n) return ribWhy(t); return null; }, pipeBom: () => pipeBomShow(), pipeSpool: () => pipeSpool(state.part && state.part.features), mouldTools: () => ((lastKernelBuild && lastKernelBuild.tools) || []).map((x) => ({ name: x.name, vol: lastKernelBuild.R.measureVolume(x.shape) })), exportMould: () => exportMould(), sheet2: (o) => partSheet2SVG(state.part, o), partBusy: () => partBusy, partSeq: () => partSeq, p1Solve: (e, r, d) => p1Solve(e, r, d), p1Conflicts: (e, r, d) => p1Conflicts(e, r, d), p1TryAdd: (a, x) => p1TryAdd(a, x), splineSegs: (pts) => p1SplineSegs({ pts }), formFields: () => FEAT.form.fields, openPartFea: () => ribAct('partFea'), autoFixBox, libPart, LIB_PARTS, requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
 /* D4: expose the API only after kernel/sanity.mjs (and its hashed catalog) has loaded, so every spec and door sees
  * the same shared judge from the first call. */

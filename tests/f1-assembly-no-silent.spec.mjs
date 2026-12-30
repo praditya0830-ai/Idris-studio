@@ -71,7 +71,9 @@ check('Mass Properties weighs the assembly with the kernel volume', () => { ok(/
 const sect = await run('Evaluate', 'Section View');
 check('Section View says it cuts one part, not an assembly', () => ok(/one part|satu part/.test(sect.msg), sect.msg.slice(0, 160)));
 const pdf = await run('Drawing', 'Export PDF / DXF');
-check('Export PDF / DXF says drawings are per part', () => ok(pdf.found && /Drawings|Gambar kerja/.test(pdf.msg), `found ${pdf.found} "${pdf.msg.slice(0, 160)}"`));
+/* intentional change, 29 Dec 2026 retest (Arya's queue: "assembly drawing + balloons tetap ditolak"): with an assembly
+   open, the Drawing tab now makes the A3 assembly drawing (balloons + BOM) instead of refusing; it is still never silent */
+check('Export PDF / DXF with an assembly open makes the assembly drawing and says so', () => ok(pdf.found && /Assembly drawing|Gambar assembly/.test(pdf.msg), `found ${pdf.found} "${pdf.msg.slice(0, 160)}"`));
 
 const ap = await run('Manage', 'Export STEP AP242');
 check('AP242 answers (a download, or the solver reason), never silence', () => ok(ap.dl.length === 1 || /AP242|step-ap242|solver|Solver|HTTP|fetch/i.test(ap.msg), `"${ap.msg.slice(0, 160)}"`));

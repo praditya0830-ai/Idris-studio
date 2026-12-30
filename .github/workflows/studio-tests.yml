@@ -75,6 +75,9 @@ jobs:
           node tests/draft-inner-22des.test.mjs
           # 28 Dec 2026 (100-design test): weldments on XZ / YZ / a 3D sketch, gussets on the plane, caps square to members
           node tests/weld3d-28des.test.mjs
+          node tests/sanity-ring-gear-29des.test.mjs
+          node tests/surface-open-29des.test.mjs
+          node tests/sketch-blocks-29des.test.mjs
 
       - name: Serve the Studio and the feed fixture
         run: |
