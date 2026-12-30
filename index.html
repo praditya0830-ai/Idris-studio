@@ -1107,7 +1107,9 @@ body.cad .lp-track{display:flex;height:100%;width:100%;transition:transform .3s 
 body.cad .lppage{flex:0 0 100%;width:100%;min-width:0;height:100%;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
 body.cad .lppage>*{max-width:100%}
 @media (prefers-reduced-motion:reduce){body.cad .lp-track{transition:none}}
-body.sketching .lp-track{display:block;transform:none!important;height:auto;min-height:0}
+/* Muse 30 Dec: with the track at height:auto the Edit page grew to its content and the clipped panel could not scroll, so the
+   sketch entity list (and Blocks' selection) sat unreachable below the fold; the page now scrolls inside the panel */
+body.sketching .lp-track{display:block;transform:none!important;height:100%;min-height:0}
 body.sketching .lppage{display:none}
 body.sketching #lppEdit{display:block;height:100%;overflow-y:auto}
 #lppVar .conc-row{flex-direction:column;overflow:visible;gap:6px;padding:0}
@@ -2248,6 +2250,13 @@ self.onmessage = async (e) => {
       for (const c of m.cams) { const cam = c === '__iso' ? new R.ProjectionCamera([0, 0, 0], [1, -1, 1], [1, 1, 0]) : c, pr = R.drawProjection(sh, cam);
         views.push({ vis: pr.visible && pr.visible.toSVGPaths ? pr.visible.toSVGPaths() : [], hid: pr.hidden && pr.hidden.toSVGPaths ? pr.hidden.toSVGPaths() : [], vb: box(pr.visible), hb: pr.hidden ? box(pr.hidden) : null }); }
       self.postMessage({ id: m.id, views }); return;
+    }
+    if (m.t === 'pdraw') {
+      /* 30 Dec: a part drawing's projections, edges, faces, section and detail (partDrawData), on a body sent once */
+      await ensureBuilder(); if (!self.__PD) self.__PD = new Map();
+      if (m.brep) { self.__PD.clear(); self.__PD.set(m.k, R.cast(R.getOC().BRepToolsWrapper.Read(m.brep))); }
+      const sh = self.__PD.get(m.k); if (!sh) throw new Error('drawing: the body was not sent');
+      self.postMessage({ id: m.id, out: BUILDER.partDrawData(R, sh, m.o) }); return;
     }
     if (m.t === 'common') {
       /* 30 Dec: one interference pair, in the second kernel; each placed component is sent once per run */
@@ -7551,9 +7560,19 @@ let partSel = null, partArm = null, partBusy = false, partInfo = null, partSeq =
 const PARTS_KEY = 'idris-parts';
 const loadParts = () => { try { const l = JSON.parse(localStorage.getItem(PARTS_KEY) || '[]'); return Array.isArray(l) ? l.filter((x) => x && Array.isArray(x.features)) : []; } catch (e) { return []; } };
 /** the open part is kept as "last part" and in a small library (newest first, 20 max) so a new part never overwrites an older one */
+/* Muse 30 Dec (51cdd35), design 09: her browser holds weeks of saved designs, so a save hit the storage quota and was
+   dropped without a word; the next step read the assembly back from storage and found nothing ("no longer saved", the
+   assembly reset, rows 0/1). A refused save is now said once per kind, with what still works. */
+const storeWarned = {};
+function storeFull(kind, e) {
+  if (storeWarned[kind]) return; storeWarned[kind] = true;
+  let used = 0; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); used += (k.length + (localStorage.getItem(k) || '').length) * 2; } } catch (x) { /* unreadable */ }
+  try { say(h('div', { class: 'warnbox bad', 'data-storage': 'full' }, L(`This browser refused to save the ${kind} (its storage is full: ${(used / 1048576).toFixed(1)} MB used${e && e.name ? `, ${e.name}` : ''}). Your work stays open in this tab and keeps working, but it is not saved here: delete old parts or assemblies in the Library, or export it (STEP / JSON) before closing the tab.`,
+    `Browser menolak menyimpan ${kind} (penyimpanannya penuh: ${(used / 1048576).toFixed(1)} MB terpakai${e && e.name ? `, ${e.name}` : ''}). Pekerjaan tetap terbuka di tab ini dan tetap jalan, tetapi tidak tersimpan di sini: hapus part atau assembly lama di Library, atau ekspor (STEP / JSON) sebelum menutup tab.`))); } catch (x) { /* no chat yet */ }
+}
 const savePart = () => { if (!state.part) return; if (!state.part.id) state.part.id = Date.now().toString(36);
   try { localStorage.setItem(PART_KEY, JSON.stringify(state.part));
-    if (state.part.features.length || (state.part.gen && !state.part.gen.err)) { const l = loadParts().filter((x) => x.id !== state.part.id); l.unshift({ ...state.part, t: Date.now() }); localStorage.setItem(PARTS_KEY, JSON.stringify(l.slice(0, 20))); } } catch (e) { /* storage unavailable */ } };
+    if (state.part.features.length || (state.part.gen && !state.part.gen.err)) { const l = loadParts().filter((x) => x.id !== state.part.id); l.unshift({ ...state.part, t: Date.now() }); localStorage.setItem(PARTS_KEY, JSON.stringify(l.slice(0, 20))); } } catch (e) { storeFull(L('part', 'part'), e); } };
 const loadSavedPart = () => { try { const p = JSON.parse(localStorage.getItem(PART_KEY) || 'null'); return p && Array.isArray(p.features) ? p : null; } catch (e) { return null; } };
 
 /* feature definitions: fields for the form, a label for the tree, and the build step */
@@ -9973,7 +9992,11 @@ async function buildPart(pArg) {
         /* 100-design test (28 Dec): an offset, filled or boundary surface (no profile of its own) is thickened like
            Boundary Boss: the kernel offsets the patch by t along its normal, walls every boundary curve to the offset,
            sews and makes the solid (s21kSolid); the other side is tried if that one does not close. */
-        for (const x of surfs) if (!x.wall) { const sh0 = x.sh; x.wall = (tt) => {
+        /* Muse 30 Dec (51cdd35), blade twist: a loft through 5 closed airfoil splines failed at 2 and 1 mm ("could not close
+           a … mm wall"): its wall came only from insetting each spline profile, which the kernel's 2D offset does not do
+           for these splines. Every surface now also has the patch way (simple thickening / offset + walls), tried when the
+           profile way fails. */
+        for (const x of surfs) { const sh0 = x.sh; x.gen = (tt) => {
           /* a smooth patch: the kernel's simple thickening (BRepOffset simple offset), accepted only when its volume is
              the patch area × t within 15 %; otherwise offset + walls + sewing */
           try { const mk = new OC3.BRepOffsetAPI_MakeThickSolid(); mk.MakeThickSolidBySimple(sh0.wrapped, tt); if (mk.IsDone()) { let sol = R.cast(mk.Shape()), v = R.measureVolume(sol);
@@ -9984,11 +10007,11 @@ async function buildPart(pArg) {
                         keeps a t × t notch, said in the note */
             const fs = sh0.faces || []; if (!fs.length || fs.some((fc) => fc.geomType !== 'PLANE')) throw new Error('no wall');
             let acc = null; for (const fc of fs) { const nn = fc.normalAt(); const mk = new OC3.BRepPrimAPI_MakePrism(fc.wrapped, new OC3.gp_Vec(nn.x * tt, nn.y * tt, nn.z * tt), false, true); mk.Build(); const pz = R.cast(mk.Shape()); acc = acc ? acc.fuse(pz) : pz; }
-            x.side = { perFace: true }; return acc; } x.side = r1; return r1.solid; }; }
+            x.side = { perFace: true }; return acc; } x.side = r1; return r1.solid; }; if (!x.wall) x.wall = x.gen; }
         if (false) throw new Error(L('This surface body cannot be thickened in this build: an Offset Surface copy has no profile of its own to offset. Thicken the Extruded, Revolved, Lofted, Swept or Planar surface instead.', 'Body surface ini tidak bisa ditebalkan di build ini: salinan Offset Surface tidak punya profil sendiri untuk di-offset. Tebalkan surface Extruded, Revolved, Lofted, Swept, atau Planar.'));
         let solid = null, n = 0;
         for (const x of surfs) {
-          let w; try { w = x.wall(t); } catch (e) { throw new Error(L(`The kernel could not close a ${f(t, 2)} mm wall for this surface: use a smaller thickness.`, `Kernel tidak bisa menutup dinding ${f(t, 2)} mm untuk surface ini: pakai tebal lebih kecil.`)); }
+          let w; try { try { w = x.wall(t); if (!(R.measureVolume(w) > 0)) throw new Error('empty'); } catch (e0) { if (x.wall === x.gen) throw e0; x.side = null; w = x.gen(t); } } catch (e) { throw new Error(L(`The kernel could not close a ${f(t, 2)} mm wall for this surface: use a smaller thickness.`, `Kernel tidak bisa menutup dinding ${f(t, 2)} mm untuk surface ini: pakai tebal lebih kecil.`)); }
           if (!(R.measureVolume(w) > 0)) throw new Error(L(`A ${f(t, 2)} mm wall came out empty: use a smaller thickness.`, `Dinding ${f(t, 2)} mm kosong: pakai tebal lebih kecil.`));
           solid = solid ? solid.fuse(w) : w; n++;
         }
@@ -9996,11 +10019,13 @@ async function buildPart(pArg) {
         const vol = R.measureVolume(solid), area = R.measureArea(solid);
         ft.thick = { t, vol, area, pieces: n };
         const perFace = surfs.some((x) => x.side && x.side.perFace), simple = surfs.some((x) => x.side && x.side.simple);
+        const surfsSide = surfs.some((x) => x.side && !x.side.perFace && !x.side.simple);   /* offset + walls + sewing (s21kSolid) */
         surfs.length = 0;
-        ft.note = L(`Solid from ${n} surface piece(s): wall ${f(t, 2)} mm, volume ${f(vol / 1000, 2)} cm³, area ${f(area, 1)} mm² (kernel). The wall is the surface profile offset by the thickness in its own plane, so the volume is the kernel's own difference, not an area times a number. The surface body became this solid.`,
-          `Solid dari ${n} potongan surface: dinding ${f(t, 2)} mm, volume ${f(vol / 1000, 2)} cm³, luas ${f(area, 1)} mm² (kernel). Dindingnya adalah profil surface yang di-offset setebal itu di bidangnya sendiri, jadi volumenya selisih dari kernel, bukan luas kali angka. Body surface menjadi solid ini.`);
+        ft.note = L(`Solid from ${n} surface piece(s): wall ${f(t, 2)} mm, volume ${f(vol / 1000, 2)} cm³, area ${f(area, 1)} mm² (kernel).${perFace || simple || surfsSide ? '' : ' The wall is the surface profile offset by the thickness in its own plane, so the volume is the kernel\'s own difference, not an area times a number.'} The surface body became this solid.`,
+          `Solid dari ${n} potongan surface: dinding ${f(t, 2)} mm, volume ${f(vol / 1000, 2)} cm³, luas ${f(area, 1)} mm² (kernel).${perFace || simple || surfsSide ? '' : ' Dindingnya adalah profil surface yang di-offset setebal itu di bidangnya sendiri, jadi volumenya selisih dari kernel, bukan luas kali angka.'} Body surface menjadi solid ini.`);
         if (perFace) ft.note += L(' A piece with flat faces only was walled face by face along each normal: a convex corner keeps a t × t notch.', ' Potongan dengan muka datar saja diberi dinding per muka sepanjang normalnya: sudut cembung menyisakan takik t × t.');
         if (simple) ft.note += L(' A smooth patch was thickened by the kernel offset along its normal (volume = area × t within 15 %, checked).', ' Patch halus ditebalkan dengan offset kernel sepanjang normalnya (volume = luas × t dalam 15 %, dicek).');
+        if (surfsSide) ft.note += L(' The patch was offset by the thickness along its normal, walled to the offset at every boundary curve and sewn into a solid (kernel).', ' Patch di-offset setebal itu sepanjang normalnya, diberi dinding ke offset di setiap kurva batas dan dijahit menjadi solid (kernel).');
       } else if (ft.type === 'hem') {
         /* S19: a hem is a 180° fold at an edge. With inside radius R the material leaves the plate, turns through
            180° and comes back at 2R + t above it, so the two layers never touch: the sheet does not merge with
@@ -12051,6 +12076,14 @@ function skOverlay() {
   }
 }
 function openSketchSession(tool, editId) {
+  /* Muse 30 Dec (51cdd35): Blocks (or Mirror, Pattern…) pressed on the ribbon while a sketch was open started a new empty
+     sketch, so the drawn entities vanished ("reset sketch"). A tool picked during an open sketch session is a tool of that
+     sketch: the session, its entities and the selection stay. */
+  if (!editId && state.part && partArm && partArm.type === 'sketch' && partArm.p && partArm.p.prof === 'ents') {
+    partArm.tool = tool || 'line'; partArm.pend = []; partArm.pen = []; partArm.note = '';
+    setLpTab('edit'); renderCad(); requestAnimationFrame(() => { skOverlay(); const pane = document.querySelector('#cadProps'); if (pane) pane.scrollTop = 0; });
+    return;
+  }
   if (!state.part) startPart();
   const base = editId ? (state.part.features.find((f) => f.id === editId) || {}).p : null;
   const p = base ? JSON.parse(JSON.stringify(base)) : { prof: 'ents', plane: 'XY', at: 'top', off: 0, ents: [], rels: [], dims: [], u: 0, v: 0 };
@@ -12058,6 +12091,9 @@ function openSketchSession(tool, editId) {
   partArm = { type: 'sketch', p, n: L('Sketch (lines & arcs)', 'Sketch (garis & busur)'), editId: editId || null, tool: tool || 'line', pend: [], pen: [], rad: 5, dist: 5, val: 30,
     mir: null, pat: { kind: 'line', count: 3, dx: 20, dy: 0, angle: 0, cx: 0, cy: 0 } };
   partSel = null; skSel = []; skPtr = null; cadTab = 'design';
+  /* Muse 30 Dec: the session panel is the Edit page; when another left tab was active that page stayed inert, so every
+     button and field of the sketch (Make Block, the entity list…) ignored the mouse. The Edit tab is made active. */
+  setLpTab('edit');
   /* on a wide screen the session panel takes the left column; on a phone/tablet the tree stays a drawer */
   if (!narrow()) document.body.classList.add('sketching');
   /* S13: the session panel lives in the left column, so on a tablet the chat must not open over the canvas you draw
@@ -12782,10 +12818,12 @@ function renderSketchPanel(pr) {
       h('div', { class: 'sktools' }, h('button', { class: 'chip primary', 'data-sk': 'blk-make', onclick: skBlockMake }, L('Make Block from selection', 'Buat blok dari pilihan') + ` (${skSel.length})`)),
       names.length ? h('label', { class: 'skrow' }, h('span', null, L('Block', 'Blok')), h('select', { 'data-sk': 'blk-pick', onchange: (e) => { cfg.pick = e.target.value; } },
         names.map((n) => h('option', { value: n, selected: cfg.pick === n }, `${n} · ${defs[n].ents.length} ${L('entities', 'entitas')} · ${nInst(n)} ${L('here', 'di sini')}`)))) : h('p', { class: 'hint' }, L('No block yet: select entities and press Make Block.', 'Belum ada blok: pilih entitas lalu tekan Make Block.')),
-      names.length ? inp('x', 'X (mm)') : null, names.length ? inp('y', 'Y (mm)') : null, names.length ? inp('ang', L('Angle (°)', 'Sudut (°)')) : null,
+      /* Muse 30 Dec: with no block yet these were null, and append() writes null as the text "null" (the panel said
+         "nullnullnullnull"); an empty string adds nothing */
+      names.length ? inp('x', 'X (mm)') : '', names.length ? inp('y', 'Y (mm)') : '', names.length ? inp('ang', L('Angle (°)', 'Sudut (°)')) : '',
       names.length ? h('div', { class: 'sktools' }, h('button', { class: 'chip primary', 'data-sk': 'blk-insert', onclick: skBlockInsert }, L('Insert Block', 'Sisipkan blok')),
         h('button', { class: 'chip', 'data-sk': 'blk-update', onclick: skBlockUpdate }, L('Update instances', 'Perbarui instance')),
-        h('button', { class: 'chip', 'data-sk': 'blk-explode', onclick: skBlockExplode }, L('Explode selection', 'Pecah pilihan'))) : null);
+        h('button', { class: 'chip', 'data-sk': 'blk-explode', onclick: skBlockExplode }, L('Explode selection', 'Pecah pilihan'))) : '');
   }
   if (a.tool === 'smirror') {
     const lines = ents.filter((e) => e.t === 'line' && e.c);
@@ -13951,7 +13989,7 @@ async function buildPartAuto(pArg, opt = {}) {
     for (const k of Object.keys(r.part || {})) if (k !== 'features' && JSON.stringify(p[k]) !== JSON.stringify(r.part[k])) p[k] = r.part[k]; };
   if (!opt.deferFeat) applyFeat();
   const oc = R.getOC(), gap = () => new Promise((res) => setTimeout(res, 0));
-  const un = async (x) => { if (!x) return null; await gap(); const sh = R.cast(oc.BRepToolsWrapper.Read(x.brep)); if (sh && x.mesh) sh.__viewMesh = x.mesh; if (sh && x.bounds) sh.__bounds = x.bounds; if (sh && x.vol != null) sh.__vol = x.vol; if (sh && Array.isArray(x.holes)) sh.__holes = x.holes; if (sh && x.area != null) sh.__area = x.area; return sh; };
+  const un = async (x) => { if (!x) return null; await gap(); const sh = R.cast(oc.BRepToolsWrapper.Read(x.brep)); if (sh && x.mesh) sh.__viewMesh = x.mesh; if (sh && x.bounds) sh.__bounds = x.bounds; if (sh && x.vol != null) sh.__vol = x.vol; if (sh) sh.__brep = x.brep; if (sh && Array.isArray(x.holes)) sh.__holes = x.holes; if (sh && x.area != null) sh.__area = x.area; return sh; };
   const unAll = async (xs) => { const o = []; for (const x of xs || []) o.push(await un(x)); return o; };
   const body = await un(r.body), bodies = await unAll(r.bodies), surfs = await unAll(r.surfs), tools = [];
   for (const t of r.tools || []) tools.push({ ...t, shape: await un(t.shape) });
@@ -14469,14 +14507,14 @@ const rotXY = (x, y, deg) => { const a = deg * Math.PI / 180; return [x * Math.c
 const ASSY_KEY = 'idris-assys';
 let assySel = null, assyBusy = false, assyMesh = null;
 const loadAssys = () => { try { const l = JSON.parse(localStorage.getItem(ASSY_KEY) || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; } };
-function saveAssy() { const a = state.assy2; if (!a) return; const l = loadAssys().filter((x) => x.id !== a.id); l.unshift(JSON.parse(JSON.stringify({ ...a, info: undefined }, function (k, v) { /* 30 Dec: the viewer's parts (typed arrays, GL buffers) kept on a._viewParts were serialised on every save (11 s on a 4-part assembly with a perforated sheet); transient '_' keys and typed arrays are not saved */ if (this && this.comps === a.comps && k && k[0] === '_') return undefined; return ArrayBuffer.isView(v) ? undefined : v; }))); try { localStorage.setItem(ASSY_KEY, JSON.stringify(l.slice(0, 10))); } catch (e) { /* storage full */ } }
+function saveAssy() { const a = state.assy2; if (!a) return; const l = loadAssys().filter((x) => x.id !== a.id); l.unshift(JSON.parse(JSON.stringify({ ...a, info: undefined }, function (k, v) { /* 30 Dec: the viewer's parts (typed arrays, GL buffers) kept on a._viewParts were serialised on every save (11 s on a 4-part assembly with a perforated sheet); transient '_' keys and typed arrays are not saved */ if (this && this.comps === a.comps && k && k[0] === '_') return undefined; return ArrayBuffer.isView(v) ? undefined : v; }))); try { localStorage.setItem(ASSY_KEY, JSON.stringify(l.slice(0, 10))); } catch (e) { storeFull(L('assembly', 'assembly'), e); } }
 function assyStart() {
   if (state.assy2) return;
   if (state.part) savePart();
   const first = state.part && (state.part.features.length || state.part.gen) ? JSON.parse(JSON.stringify(state.part)) : null;
   state.part = null; genRes = null;
   state.assy2 = { id: Date.now().toString(36) + 'a', name: L('Assembly', 'Assembly') + ' ' + (loadAssys().length + 1), comps: [], mates: [], findings: [], log: [] };
-  if (first) state.assy2.comps.push({ cid: 'c1', src: 'part', part: first, name: first.name, t: [0, 0, 0], rz: 0, ...(first.id ? { link: first.id } : {}) });
+  if (first) state.assy2.comps.push({ cid: 'c1', src: 'part', part: first, name: first.name, t: [0, 0, 0], rz: 0, ...(first.id ? { link: first.id, linkT: Date.now() } : {}) });
   /* uji ulang (29 Dec): the part that was open became component 1 without a word, so a designer who then inserted it
      again had two and thought the assembly had merged them */
   if (first) say(para(L(`${first.name} (the part that was open) is component 1. Insert the other parts; if you did not want it, select it and delete it.`, `${first.name} (part yang sedang terbuka) menjadi komponen 1. Masukkan part lain; kalau tidak diinginkan, pilih lalu hapus.`), 'm'));
@@ -14492,7 +14530,7 @@ function assyInsertPart(part) { const a = state.assy2; const base = String(part.
   let name = base, k = 1;
   for (; ;) { const cand = k === 1 ? base : `${base} ${k}`, same = a.comps.filter((x) => x.src === 'part' && x.name === cand);
     if (!same.length || same.every((x) => geoOf(x) === geoKey)) { name = cand; break; } k++; }
-  const c = { cid: assyNextId(), src: 'part', part: JSON.parse(JSON.stringify(part)), name, t: [0, 0, 0], rz: 0, ...(part.id && loadParts().some((x) => x.id === part.id) ? { link: part.id } : {}) };
+  const c = { cid: assyNextId(), src: 'part', part: JSON.parse(JSON.stringify(part)), name, t: [0, 0, 0], rz: 0, ...(part.id && loadParts().some((x) => x.id === part.id) ? { link: part.id, linkT: Date.now() } : {}) };
   const top = a.info ? Math.max(0, ...a.info.filter((x) => x.ok).map((x) => x.bounds[1][2])) : 0; c.t[2] = top; a.comps.push(c); assySel = c.cid;
   /* Muse 30 Dec ("add component kompleks masih hilang di 6 assembly"): several inserts in a row each ran their check
      at once, before their own build was in, and returned without a word; now they run one after another, each once
@@ -14622,7 +14660,10 @@ async function assyRebuildNow(fit) {
   const sigPart = (p) => JSON.stringify([(p && p.features) || [], p && p.gen && p.gen.code, p && p.gen && p.gen.params, p && p.params, p && p.config]);
   const srcOf = (c) => { if (c.link && saved.has(c.link)) { const sp = saved.get(c.link), ss = sigPart(sp), cur = c.part ? sigPart(c.part) : null;
       if (!c.linkSig) c.linkSig = cur == null ? ss : cur;
-      if (ss !== c.linkSig && ss !== cur) { c.part = JSON.parse(JSON.stringify(sp)); c.linkSig = ss; relinked = true; }
+      /* Muse 30 Dec (51cdd35), design 04 in a full browser storage: the saved copy stopped at the moment storage ran out,
+         and this rebuild put that old copy (no bores) over the newer one the component held. A saved part replaces the
+         component's copy only when it was saved after the component took its copy. */
+      if (ss !== c.linkSig && ss !== cur && (!c.linkT || (+sp.t || 0) > c.linkT)) { c.part = JSON.parse(JSON.stringify(sp)); c.linkSig = ss; c.linkT = +sp.t || Date.now(); relinked = true; }
       else if (cur !== c.linkSig) c.linkSig = cur; }
     return c.part; };
   const syncPattern = (c) => { if (c.src !== 'part' || !c.patternOf) return;
@@ -15521,28 +15562,40 @@ function assyFacesOverlap(m, t, d) {
 function assyAutoPair(mt, tt, type, R, ms, ts) {
   const cyl = (tab) => tab.all.filter((x) => x.type === 'CYLINDRE' && x.o), pl = (tab) => tab.all.filter((x) => x.type === 'PLANE' && x.n);
   if (type === 'touch') {
-    let best = null;
+    const cand = [];
     for (const m of pl(mt)) for (const t of pl(tt)) { if (v3dot(m.n, t.n) > -0.9999) continue;
       const g = v3dot(t.p.map((x, k) => x - m.p[k]), t.n), lat = Math.hypot(...m.p.map((x, k) => x + g * t.n[k] - t.p[k]));
       if (!assyFacesOverlap(m, t, t.n.map((x) => x * g))) continue;
-      const score = Math.abs(g) + lat * 0.01; if (!best || score < best.score) best = { score, m, t, g }; }
+      cand.push({ score: Math.abs(g) + lat * 0.01, m, t, g }); }
+    cand.sort((x, y) => x.score - y.score);
+    /* the nearest facing pair: a touch never jumps the part away to find a clean pair (that slid a cover 232 mm off its
+       housing); when the nearest pair leaves an overlap the reply says NOT CLEAN with its volume */
+    const best = cand[0] || null;
     return best ? { kind: 'coincident', delta: best.t.n.map((x) => x * best.g), m: best.m, t: best.t, gap: Math.abs(best.g) } : { refuse: 'noflat' };
   }
+  /* Muse 30 Dec (51cdd35), design 04: a bearing typed at X −112 on its shaft was "inserted" 64 mm along the shaft,
+     through the shaft collar, and a shaft "concentric" to its housing bore slid 57 mm to the middle of the bore
+     (Muse: seats sliding 80–352 mm). Where the moving part sits along the axis is the designer's: a round face of the
+     same size further along the axis is not its partner, a part already on the axis is not moved along it, and a seat
+     is the first facing face it meets, never one behind material. */
+  const axSpan = (f0, d) => { const c0 = Math.sign(v3dot(f0.d, d)) || 1, o0 = v3dot(f0.o, d); return [o0 + Math.min(c0 * f0.lo, c0 * f0.hi), o0 + Math.max(c0 * f0.lo, c0 * f0.hi)]; };
+  const axGap = (m, t) => { const a0 = axSpan(m, t.d), b0 = axSpan(t, t.d); return Math.max(0, Math.max(a0[0], b0[0]) - Math.min(a0[1], b0[1])); };
   let best = null;
   for (const m of cyl(mt)) for (const t of cyl(tt)) { if (Math.abs(v3dot(m.d, t.d)) < 0.9999) continue;
     const pairKind = m.hole !== t.hole ? 0 : 1, dr = Math.abs(t.r - m.r) / Math.max(t.r, m.r), w = t.o.map((x, k) => x - m.o[k]), al = v3dot(w, t.d), ad = Math.hypot(...w.map((x, k) => x - al * t.d[k]));
     const fits = (t.hole && !m.hole && m.r <= t.r * 1.02) || (m.hole && !t.hole && t.r <= m.r * 1.02);
-    const score = pairKind * 5 + dr * 10 + (fits ? 0 : 3) + ad / Math.max(1, t.r * 40);
+    const gx = axGap(m, t), score = pairKind * 5 + dr * 10 + (fits ? 0 : 3) + ad / Math.max(1, t.r * 40) + (gx > 1e-6 ? 3 + gx / Math.max(1, t.r * 40) : 0);   /* a pair already engaged along the axis is the joint the designer placed */
     if (!best || score < best.score) best = { score, m, t }; }
   if (!best) return { refuse: 'noround' };
-  const base = assyMateDelta(best.m, best.t, { axial: 'centre' });
-  if (type === 'axis') return { ...base, m: best.m, t: best.t };
+  const engaged = axGap(best.m, best.t) <= 1e-6;
+  const base = assyMateDelta(best.m, best.t, { axial: engaged ? 'keep' : 'centre' });
+  if (type === 'axis') return { ...base, m: best.m, t: best.t, kept: engaged };
   /* seat: flat faces square to the axis, facing each other, both covering a ring just outside the smaller radius */
   const ax = best.t.d, rr = Math.min(best.m.r, best.t.r), ring = rr * 1.15 + 0.3, perp = Math.abs(ax[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
   const u = [ax[1] * perp[2] - ax[2] * perp[1], ax[2] * perp[0] - ax[0] * perp[2], ax[0] * perp[1] - ax[1] * perp[0]], ul = Math.hypot(...u), U = u.map((x) => x / ul);
   const sideDelta = base.delta.map((x, k) => x - base.slide * ax[k]);   // concentric, no axial slide yet
   const onFace = (shape, face, pt) => { try { return R.measureDistanceBetween(R.makeVertex(pt), shape.faces[face.i]) < 1e-3; } catch (e) { return false; } };
-  let seat = null;
+  let seat = null, seatV0 = null;
   for (const m of pl(mt)) { if (Math.abs(Math.abs(v3dot(m.n, ax)) - 1) > 1e-4) continue;
     for (const t of pl(tt)) { if (v3dot(m.n, t.n) > -0.9999) continue;
       const mp = m.p.map((x, k) => x + sideDelta[k]), g = v3dot(t.p.map((x, k) => x - mp[k]), t.n);
@@ -15555,8 +15608,14 @@ function assyAutoPair(mt, tt, type, R, ms, ts) {
       const mlo = mo + Math.min(cs * best.m.lo, cs * best.m.hi), mhi = mo + Math.max(cs * best.m.lo, cs * best.m.hi), tlo = to + best.t.lo, thi = to + best.t.hi;
       if (Math.min(mhi, thi) - Math.max(mlo, tlo) <= 1e-6) continue;
       if (!onFace(ms, m, q.map((x, k) => x - sideDelta[k])) || !onFace(ts, t, q.map((x, k) => x + g * t.n[k]))) continue;
+      /* the path there must be free: the swept moving part may not pass through the target on the way */
+      if (Math.abs(g) > 1e-6 && R && ms && ts) { let blocked = false;
+        try { const steps = Math.min(12, Math.max(2, Math.ceil(Math.abs(g) / 3))), dir = t.n, ov = (d0) => R.measureVolume(ms.clone().translate(d0).intersect(ts.clone()));
+          if (seatV0 == null) seatV0 = ov(sideDelta); const lim = seatV0 + Math.max(0.01, 1e-4 * (ms.__vol || 0));
+          for (let i = 1; i < steps && !blocked; i++) { const d0 = sideDelta.map((x, k) => x + dir[k] * g * i / steps); if (ov(d0) > lim) blocked = true; } } catch (e) { blocked = false; }
+        if (blocked) continue; }
       seat = { m, t, g }; } }
-  if (!seat) return { ...base, m: best.m, t: best.t, seat: null };
+  if (!seat) return { ...base, m: best.m, t: best.t, seat: null, kept: engaged };
   return { ...base, delta: sideDelta.map((x, k) => x + seat.g * seat.t.n[k]), slide: seat.g, m: best.m, t: best.t, seat };
 }
 async function asmAutoMateRun(mc, tc, type) {
@@ -15574,8 +15633,8 @@ async function asmAutoMateRun(mc, tc, type) {
   const dia = (r) => `Ø ${f(2 * r, 3)} mm`;
   const fit = res.kind === 'concentric' ? assyFitText(res.m, res.t) : '';
   const what = res.kind === 'coincident' ? L(`touch: a flat face of ${mc.name} now lies on a facing flat face of ${tc.name} (moved ${f(res.gap, 3)} mm)`, `tempel: muka datar ${mc.name} kini menempel di muka datar ${tc.name} (digeser ${f(res.gap, 3)} mm)`)
-    : L(`${type === 'insert' ? 'insert' : 'concentric'}: ${mc.name} ${res.m.hole ? 'hole' : 'shaft'} ${dia(res.m.r)} on the axis of ${tc.name} ${res.t.hole ? 'hole' : 'shaft'} ${dia(res.t.r)}, ${fit}; ${type === 'insert' ? (res.seat ? `seated on the facing flat face (slid ${f(Math.abs(res.slide), 3)} mm along the axis)` : 'no facing seat around the axis, so it sits in the middle of the round face') : 'slid to the middle of the round face'}`,
-      `${type === 'insert' ? 'masukkan' : 'konsentris'}: ${res.m.hole ? 'lubang' : 'poros'} ${mc.name} ${dia(res.m.r)} di sumbu ${res.t.hole ? 'lubang' : 'poros'} ${tc.name} ${dia(res.t.r)}, ${fit}; ${type === 'insert' ? (res.seat ? `duduk di muka datar yang berhadapan (digeser ${f(Math.abs(res.slide), 3)} mm searah sumbu)` : 'tidak ada dudukan berhadapan di sekitar sumbu, jadi berada di tengah muka bulat') : 'digeser ke tengah muka bulat'}`);
+    : L(`${type === 'insert' ? 'insert' : 'concentric'}: ${mc.name} ${res.m.hole ? 'hole' : 'shaft'} ${dia(res.m.r)} on the axis of ${tc.name} ${res.t.hole ? 'hole' : 'shaft'} ${dia(res.t.r)}, ${fit}; ${type === 'insert' ? (res.seat ? `seated on the facing flat face (slid ${f(Math.abs(res.slide), 3)} mm along the axis)` : (res.kept ? 'no free facing seat around the axis, so it stays where you placed it along the axis' : 'no facing seat around the axis, so it sits in the middle of the round face')) : (res.kept ? 'already on the round face, so it stays where you placed it along the axis (not slid)' : 'slid to the middle of the round face')}`,
+      `${type === 'insert' ? 'masukkan' : 'konsentris'}: ${res.m.hole ? 'lubang' : 'poros'} ${mc.name} ${dia(res.m.r)} di sumbu ${res.t.hole ? 'lubang' : 'poros'} ${tc.name} ${dia(res.t.r)}, ${fit}; ${type === 'insert' ? (res.seat ? `duduk di muka datar yang berhadapan (digeser ${f(Math.abs(res.slide), 3)} mm searah sumbu)` : (res.kept ? 'tidak ada dudukan bebas di sekitar sumbu, jadi tetap di posisi yang Anda letakkan searah sumbu' : 'tidak ada dudukan berhadapan di sekitar sumbu, jadi berada di tengah muka bulat')) : (res.kept ? 'sudah di muka bulat, jadi tetap di posisi yang Anda letakkan searah sumbu (tidak digeser)' : 'digeser ke tengah muka bulat')}`);
   a.clickMates = a.clickMates || []; a.clickMates.push({ kind: res.kind, moving: mc.cid, target: tc.cid, faces: [res.m.i, res.t.i], by: 'form', rm: res.m.r, rt: res.t.r, mHole: !!res.m.hole, tHole: !!res.t.hole });
   a.log = [...(a.log || []), L(`Mate by name — ${what}.`, `Mate menurut nama — ${what}.`)];
   asmClick = asmClick ? { step: 1, last: { kind: res.kind, moving: mc.cid, target: tc.cid, delta: res.delta, from: old } } : null;
@@ -16050,7 +16109,7 @@ function holeGridSteps(p0) {
  * 7. Shop files: STEP of the assembly and the BOM CSV in one click.
  * Nothing here invents a number: a mass that was not measured is "not measured", never 0 g. */
 const MEASURED_KERNEL = 'measured (Studio kernel)';
-let assyHoldId = null;
+let assyHoldId = null, assyHoldMem = null;   /* the held assembly itself: a full browser storage must not lose it */
 function compMass(a, c) {
   const inf = (a.info || []).find((x) => x.cid === c.cid);
   if (!inf || !inf.ok || !(inf.vol > 0)) return null;
@@ -16065,12 +16124,28 @@ function assyMassSummary(a) {
 }
 async function newComponent() {
   if (state.busy || assyBusy) return;
+  /* Muse 30 Dec (51cdd35), design 06: a component whose step failed (a bevel over b ≤ Re/3) cannot be added; pressing
+     New component then started a NEW assembly from that failed part, so the assembly "reset" (Assembly 1 … 7, 3 parts
+     left). The unfinished component is kept as a saved part and its own assembly is opened again. */
+  if (!state.assy2 && state.part && state.part.forAssy) {
+    const left = state.part, saved = loadAssys().find((x) => x.id === left.forAssy) || (assyHoldMem && assyHoldMem.id === left.forAssy ? assyHoldMem : null);
+    if (saved) {
+      const bad = left.features.filter((f) => f.err).length, empty = !left.features.length && !left.gen;
+      delete left.forAssy; if (!empty) savePart();
+      state.part = null; partShape = null; partInfo = null; partSel = null; partArm = null;
+      state.assy2 = JSON.parse(JSON.stringify(saved)); assySel = null;
+      say(h('div', { class: 'warnbox', 'data-asm-left': 'kept' }, empty
+        ? L(`“${left.name}” was empty, so it was not added. “${saved.name}” is open again with its ${saved.comps.length} components.`, `“${left.name}” kosong, jadi tidak ditambahkan. “${saved.name}” terbuka lagi dengan ${saved.comps.length} komponennya.`)
+        : L(`“${left.name}” was not added to “${saved.name}”${bad ? ` (${bad} failed step${bad > 1 ? 's' : ''})` : ' (Add to assembly was not pressed)'}: it is kept as a saved part, so you can fix it and bring it in with Insert Component. “${saved.name}” stays as it was, with its ${saved.comps.length} components.`,
+          `“${left.name}” tidak ditambahkan ke “${saved.name}”${bad ? ` (${bad} langkah gagal)` : ' (Tambah ke assembly belum ditekan)'}: disimpan sebagai part, jadi bisa diperbaiki lalu dimasukkan lewat Insert Component. “${saved.name}” tetap seperti semula, dengan ${saved.comps.length} komponennya.`)));
+    }
+  }
   if (!state.assy2) {
     if (!(state.part && (state.part.features.length || state.part.gen))) return say(para(L('Build the first part (for example Box 120 × 80 × 20), then press New component: the next part becomes a separate component of an assembly.',
       'Bangun part pertama dulu (misalnya Box 120 × 80 × 20), lalu tekan Komponen baru: part berikutnya menjadi komponen terpisah dari sebuah assembly.'), 'm'));
     assyStart();
   }
-  const a = state.assy2; saveAssy(); assyHoldId = a.id;
+  const a = state.assy2; saveAssy(); assyHoldId = a.id; assyHoldMem = JSON.parse(JSON.stringify({ ...a, info: undefined }, (k, v) => (k && k[0] === '_' ? undefined : ArrayBuffer.isView(v) ? undefined : v)));
   const n = a.comps.filter((c) => c.src === 'part').length + 1, first = (a.comps.find((c) => c.src === 'part') || {}).name || L('the first part', 'part pertama');
   startPart();
   state.part.name = uniquePartName(L(`Component ${n}`, `Komponen ${n}`)); state.part.forAssy = assyHoldId;
@@ -16087,7 +16162,7 @@ async function finishComponent() {
   const id = p.forAssy; delete p.forAssy; savePart();
   const copy = JSON.parse(JSON.stringify(state.part));
   state.part = null; partShape = null; partInfo = null; partSel = null; partArm = null;
-  const saved = loadAssys().find((x) => x.id === id);
+  const saved = (assyHoldMem && assyHoldMem.id === id ? assyHoldMem : null) || loadAssys().find((x) => x.id === id);
   if (!saved) return say(para(L('The assembly this component belongs to is no longer saved; insert the part from Insert Component.', 'Assembly tempat komponen ini tidak tersimpan lagi; masukkan part lewat Insert Component.'), 'm'));
   state.assy2 = JSON.parse(JSON.stringify(saved)); assySel = null;
   await assyRebuild(true);                 /* the stack height comes from the built components */
@@ -16122,6 +16197,10 @@ document.addEventListener('keydown', (e) => {
 });
 async function assyMoveApply(c, ed) {
   const a = state.assy2; if (!a || !c) return;
+  /* Muse 30 Dec (51cdd35), design 04: a move typed while the assembly was still rebuilding was refused, so a shaft kept no
+     rotation and its next mate found no parallel axes. The move now waits for the rebuild (a few seconds at most) and
+     is applied; only a rebuild that is still running after that refuses it, with the sentence. */
+  for (let k = 0; assyBusy && k < 40; k++) { try { await assyRebuildChain; } catch (e) { /* the rebuild reports */ } await new Promise((r) => setTimeout(r, 150)); }
   if (assyBusy) return say(para(L('The assembly is still rebuilding: the move was not applied. Press Move again when the rebuild finishes.', 'Assembly masih membangun ulang: perpindahan belum diterapkan. Tekan Pindahkan lagi setelah rebuild selesai.'), 'm'));
   /* Manual test 1–10 (25 Dec): a letter typed into a position field used to become 0 without a word. Every field is
      read as typed: empty or not a number stops the move and says which field. A decimal comma is accepted. */
@@ -16999,7 +17078,10 @@ function buckPrefill(p, mm) {
 const FEA_LIMIT_S = 240;
 /* Muse 30 Dec: still 300 s of silence. The 240 s limit now covers the whole run (retries included), the solver must take
    the request within FEA_CONTACT_S, and a job whose stage and progress stand still for FEA_STALL_S fails loudly. */
-const FEA_CONTACT_S = 30, FEA_STALL_S = 60;
+/* Muse 30 Dec (51cdd35): the 60 s stall rule cut a CalculiX run that was solving ("Meshing and solving (CalculiX)" sits
+   at one stage while the solver waits up to 120 s on its worker), so no von Mises came. The stall rule now applies only
+   to a job that never left the queue; a running job is bounded by the solver's own worker limit and the 240 s here. */
+const FEA_CONTACT_S = 30, FEA_STALL_S = 90;
 async function feaPoll(endpoint, body, onStage, ctl) {
   const t0 = (ctl && ctl.t0) || performance.now(), sig = ctl && ctl.signal, left = () => Math.max(1000, FEA_LIMIT_S * 1000 - (performance.now() - t0));
   const timed = (url, opt) => { const c = new AbortController(), tm = setTimeout(() => c.abort(), left()); if (sig) sig.addEventListener('abort', () => c.abort(), { once: true });
@@ -17018,7 +17100,7 @@ async function feaPoll(endpoint, body, onStage, ctl) {
   let mark = null, markAt = performance.now();
   while (d.status && d.status !== 'done' && d.job_id) { onStage && onStage(`${d.stage || d.status} · ${Math.round((performance.now() - t0) / 1000)} s`, d.progress);
     const now = JSON.stringify([d.status, d.stage, d.progress]); if (now !== mark) { mark = now; markAt = performance.now(); }
-    else if (performance.now() - markAt > FEA_STALL_S * 1000) throw new Error(L(`the solver job stayed at "${d.stage || d.status}" for ${FEA_STALL_S} s with no progress (its FEA worker is not taking the job); no result was made — run again later`, `job solver tetap di "${d.stage || d.status}" selama ${FEA_STALL_S} s tanpa kemajuan (worker FEA-nya tidak mengambil job); tidak ada hasil — jalankan lagi nanti`));
+    else if (d.status === 'queued' && performance.now() - markAt > FEA_STALL_S * 1000) throw new Error(L(`the solver job stayed at "${d.stage || d.status}" for ${FEA_STALL_S} s with no progress (its FEA worker is not taking the job); no result was made — run again later`, `job solver tetap di "${d.stage || d.status}" selama ${FEA_STALL_S} s tanpa kemajuan (worker FEA-nya tidak mengambil job); tidak ada hasil — jalankan lagi nanti`));
     await new Promise((ok) => setTimeout(ok, 2000));
     if (sig && sig.aborted) throw why(null);
     if (performance.now() - t0 > FEA_LIMIT_S * 1000) { const e = new Error('limit'); e.name = 'AbortError'; throw why(e); }
@@ -20355,6 +20437,43 @@ async function partSheet2SVG(p, opt = {}) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W0} ${H0}" width="${W0}mm" height="${H0}mm" data-sheet2="1"><rect width="${W0}" height="${H0}" fill="#fff"/><rect x="20" y="10" width="390" height="277" fill="none" stroke="#111" stroke-width="0.7"/>${parts.join('')}</svg>`;
   return { svg, info };
 }
+/* the data a part drawing needs, read from the body: the page and the check kernel run this same function */
+function partDrawData(R, shape, o) {
+  const out = {};
+  if (o.op === 'section') { out.section = s6Section(R, shape, o.lo, o.hi, o.y); return out; }
+  if (o.op === 'detail') { out.detail = s20Detail(R, shape, o.view, +o.u, +o.w, +o.r); return out; }
+  if (o.op === 'gdt') { out.gdt = { flat: s20Flatness(R, shape), perp: s20Perp(R, shape) }; return out; }
+  const views = {};
+  for (const v of ['front', 'bottom', 'right', 'iso']) {
+    const cam = v === 'iso' ? new R.ProjectionCamera([0, 0, 0], [1, -1, 1], [1, 1, 0]) : v;
+    const pr = R.drawProjection(shape, cam), bb = (d) => { try { const b = d.boundingBox; return { x: b.bounds[0][0], y: -b.bounds[1][1], w: b.width, h: b.height }; } catch (e) { return null; } };
+    const vis = pr.visible.toSVGPaths ? pr.visible.toSVGPaths() : [], hid = v === 'iso' || !pr.hidden.toSVGPaths ? [] : pr.hidden.toSVGPaths();
+    views[v] = { visible: vis.flat ? vis.flat() : vis, hidden: hid.flat ? hid.flat() : hid, box: bb(pr.visible) };
+  }
+  const circles = [], planes = [], arcs = [], oc = R.getOC();
+  try { for (const e of shape.edges) { if (e.geomType !== 'CIRCLE') continue; const a = new oc.BRepAdaptor_Curve(e.wrapped);
+    try { const c = a.Circle(), q = c.Location(), d = c.Axis().Direction(), rec = { c: [q.X(), q.Y(), q.Z()], r: c.Radius(), n: [d.X(), d.Y(), d.Z()] };
+      arcs.push(rec); if (Math.abs(a.LastParameter() - a.FirstParameter()) > 2 * Math.PI - 1e-3) circles.push(rec); } finally { a.delete(); } } } catch (e) { /* the views still draw without circles */ }
+  try { for (const fc of shape.faces) { if (fc.geomType !== 'PLANE') continue; const a = new oc.BRepAdaptor_Surface(fc.wrapped, true);
+    try { const pl = a.Plane(), q = pl.Location(), d = pl.Axis().Direction(), n = [d.X(), d.Y(), d.Z()], ax = n.findIndex((x) => Math.abs(Math.abs(x) - 1) < 1e-6);
+      if (ax >= 0) planes.push({ ax, at: [q.X(), q.Y(), q.Z()][ax] }); } finally { a.delete(); } } } catch (e) { /* steps are optional */ }
+  const b0 = shape.boundingBox.bounds; out.bounds = [[...b0[0]], [...b0[1]]];
+  Object.assign(out, { views, circles, planes, arcs, vol: R.measureVolume(shape) });
+  if (o.sec) { try { out.section = s6Section(R, shape, b0[0], b0[1], o.sec.y != null ? +o.sec.y : (b0[0][1] + b0[1][1]) / 2); } catch (e) { out.section = null; } }
+  if (o.det) { try { out.detail = s20Detail(R, shape, o.det.view, +o.det.u, +o.det.w, +o.det.r); } catch (e) { out.detail = null; } }
+  return out;
+}
+let pdrawKey = null, pdrawShape = null, pdrawW = null;
+/** partDrawData in the check kernel (the body sent once per shape and worker), Stop ends it; page fallback without a worker */
+async function pdrawCall(R, shape, o, onTick) {
+  if (!useWorkerOverlap()) return partDrawData(R, shape, o);
+  await CHK.ensure();
+  for (let k = 0; ; k++) {
+    const send = pdrawShape !== shape || pdrawW !== CHK.w; if (send) { pdrawShape = shape; pdrawW = CHK.w; pdrawKey = 'pd' + Date.now(); }
+    const msg = { t: 'pdraw', k: pdrawKey, o }; if (send) msg.brep = shape.__brep || R.getOC().BRepToolsWrapper.Write(shape.wrapped);   /* the text the build sent, when it came from the second kernel */
+    try { const r = await CHK.stoppable(msg, 300000, () => partCancelReq, onTick); return r.out; }
+    catch (e) { if (e && e.cancelled) { pdrawShape = null; return { cancelled: true }; } if (e && e.restart && k < 2) { pdrawShape = null; await CHK.ensure(); continue; } throw e; } }
+}
 async function partDrawing(p) {
   if (!p) return say(para(L('Build or open a part first.', 'Bangun atau buka part dulu.'), 'm'));
   s6ctx = { arcs: [], segs: {}, oblique: 0, section: null, make: null, mid: 0 };   /* S6: a generated part has no browser kernel to cut */
@@ -20369,38 +20488,27 @@ async function partDrawing(p) {
       /* B1: a part built from the feature tree is projected in this browser, not in the code worker. Same readings:
        * hidden-line views, full circles (holes, bosses) and axis-aligned flat faces for step dimensions. */
       if (!partShape) throw new Error(L('build the body first: the drawing comes from the built body', 'bangun body dulu: gambar diambil dari body yang sudah dibangun'));
-      const R = await kernel(), shape = partShape, views = {}; partCancelReq = false;
-      for (const v of ['front', 'bottom', 'right', 'iso']) {
-        const cam = v === 'iso' ? new R.ProjectionCamera([0, 0, 0], [1, -1, 1], [1, 1, 0]) : v;
-        const pr = await projectW(R, shape, cam, v), bb = (d) => { try { const b = d.boundingBox; return { x: b.bounds[0][0], y: -b.bounds[1][1], w: b.width, h: b.height }; } catch (e) { return null; } };
-        const vis = pr.visible.toSVGPaths ? pr.visible.toSVGPaths() : [], hid = v === 'iso' || !pr.hidden.toSVGPaths ? [] : pr.hidden.toSVGPaths();
-        views[v] = { visible: vis.flat ? vis.flat() : vis, hidden: hid.flat ? hid.flat() : hid, box: bb(pr.visible) };
-      }
-      const circles = [], planes = [];
-      try { const oc = R.getOC();
-        for (const e of shape.edges) { if (e.geomType !== 'CIRCLE') continue; const a = new oc.BRepAdaptor_Curve(e.wrapped);
-          if (Math.abs(a.LastParameter() - a.FirstParameter()) > 2 * Math.PI - 1e-3) { const c = a.Circle(), o = c.Location(), d = c.Axis().Direction(); circles.push({ c: [o.X(), o.Y(), o.Z()], r: c.Radius(), n: [d.X(), d.Y(), d.Z()] }); }
-          a.delete(); } } catch (e) { /* the views still draw without circles */ }
-      try { const oc = R.getOC();
-        for (const fc of shape.faces) { if (fc.geomType !== 'PLANE') continue; const a = new oc.BRepAdaptor_Surface(fc.wrapped, true), pl = a.Plane(), o = pl.Location(), d = pl.Axis().Direction(), n = [d.X(), d.Y(), d.Z()], ax = n.findIndex((x) => Math.abs(Math.abs(x) - 1) < 1e-6);
-          if (ax >= 0) planes.push({ ax, at: [o.X(), o.Y(), o.Z()][ax] }); a.delete(); } } catch (e) { /* steps are optional */ }
-      const b0 = shape.boundingBox.bounds;
+      /* Muse 30 Dec (51cdd35): the drawing still held the page 3.5–6.5 s, Stop did nothing and the "Making…" line
+         stayed. The projections, edges, faces, section and detail now come from the check kernel in one call that Stop
+         ends; the page only lays the sheet out. Same function on both sides (partDrawData), so the same numbers. */
+      const R = await kernel(), shape = partShape; partCancelReq = false;
+      const sec = p.drawing && p.drawing.section ? p.drawing.section : null, det0 = p.drawing && p.drawing.detail;
+      const t0 = performance.now(); heavyBusy = 'draw'; setDoneWorking(null, null, L('Drawing: projecting 4 views in the second kernel · 0 s', 'Gambar: memproyeksikan 4 tampak di kernel kedua · 0 s'));
+      let d;
+      try { d = await pdrawCall(R, shape, { op: 'all', sec: sec && sec.on ? sec : null, det: det0 || null },
+        (sx) => setDoneWorking(null, null, L(`Drawing: projecting 4 views in the second kernel · ${sx.toFixed(0)} s`, `Gambar: memproyeksikan 4 tampak di kernel kedua · ${sx.toFixed(0)} s`))); }
+      finally { heavyBusy = false; relaxBusyLine(); }
+      if (d.cancelled) { setDoneWorking(null, null, L(`Drawing stopped after ${((performance.now() - t0) / 1000).toFixed(1)} s: no sheet was made.`, `Gambar dihentikan setelah ${((performance.now() - t0) / 1000).toFixed(1)} s: tidak ada lembar dibuat.`));
+        return say(h('div', { class: 'warnbox', 'data-drawing': 'stopped' }, L('Drawing stopped: no sheet was made. Run Drawing again when you want it.', 'Gambar dihentikan: tidak ada lembar dibuat. Jalankan Drawing lagi bila perlu.'))); }
+      setDoneWorking(null, null, L(`Drawing ready in ${((performance.now() - t0) / 1000).toFixed(1)} s (second kernel).`, `Gambar siap dalam ${((performance.now() - t0) / 1000).toFixed(1)} s (kernel kedua).`));
+      const views = d.views, circles = d.circles, planes = d.planes, arcs = d.arcs, b0 = d.bounds;
       r = { views: { front: views.front, top: views.bottom, left: views.right, iso: views.iso }, circles, planes };
-      geo = { bounds: [[...b0[0]], [...b0[1]]], vol: partInfo ? partInfo.vol : R.measureVolume(shape) };
-      /* S6: every round kernel edge (fillets and bosses, not only full holes) for measured radius dimensions */
-      const arcs = [];
-      try { const oc = R.getOC();
-        for (const e of shape.edges) { if (e.geomType !== 'CIRCLE') continue; const a = new oc.BRepAdaptor_Curve(e.wrapped), c = a.Circle(), o = c.Location(), d = c.Axis().Direction();
-          arcs.push({ c: [o.X(), o.Y(), o.Z()], r: c.Radius(), n: [d.X(), d.Y(), d.Z()] }); a.delete(); } } catch (e) { /* no arcs: radius dimensions stay off */ }
-      const lo3 = [...b0[0]], hi3 = [...b0[1]], sec = p.drawing && p.drawing.section ? p.drawing.section : null;
+      geo = { bounds: [[...b0[0]], [...b0[1]]], vol: partInfo ? partInfo.vol : d.vol };
+      const lo3 = [...b0[0]], hi3 = [...b0[1]];
       const segs = { front: s6VecAll(views.front.visible), top: s6VecAll(views.bottom.visible), left: s6VecAll(views.right.visible) };
-      s6ctx = { arcs, segs, oblique: s6Oblique(circles), mid: (lo3[1] + hi3[1]) / 2,
-        section: sec && sec.on ? s6Section(R, shape, lo3, hi3, sec.y != null ? +sec.y : (lo3[1] + hi3[1]) / 2) : null,
-        make: async (y) => s6Section(R, shape, lo3, hi3, y) };
-      /* S20: a saved detail view is cut out of the part again, in the kernel, before the sheet is drawn */
-      const det0 = p.drawing && p.drawing.detail;
-      if (det0) { try { const d0 = s20Detail(R, shape, det0.view, +det0.u, +det0.w, +det0.r);
-        if (!d0.refuse && d0.box) s6ctx.detail = { view: d0.view, u: d0.u, w: d0.w, r: d0.r, mag: +det0.mag || 2, proj: { visible: d0.visible, box: d0.box } }; } catch (e) { /* the sheet still draws without the detail */ } }
+      s6ctx = { arcs, segs, oblique: s6Oblique(circles), mid: (lo3[1] + hi3[1]) / 2, section: d.section || null,
+        make: async (y) => { const q = await pdrawCall(R, shape, { op: 'section', lo: lo3, hi: hi3, y }); if (q.cancelled) throw new Error(L('stopped', 'dihentikan')); return q.section; } };
+      if (d.detail && !d.detail.refuse && d.detail.box) s6ctx.detail = { view: d.detail.view, u: d.detail.u, w: d.detail.w, r: d.detail.r, mag: +det0.mag || 2, proj: { visible: d.detail.visible, box: d.detail.box } };
     }
   }
   catch (e) { return say(h('div', { class: 'warnbox bad' }, L('The drawing could not be made: ', 'Gambar tidak bisa dibuat: ') + e.message)); }
@@ -20883,7 +20991,9 @@ function drawingDialog(p, vw, circles, planes = [], geo = null) {
     if (!s6.make) return;
     try {
       const R0 = await kernel();
-      const res = s20Detail(R0, partShape, detCfg.view, +detCfg.u, +detCfg.w, +detCfg.r);
+      partCancelReq = false; const q0 = await pdrawCall(R0, partShape, { op: 'detail', view: detCfg.view, u: +detCfg.u, w: +detCfg.w, r: +detCfg.r });
+      if (q0.cancelled) { detMsg.textContent = L('Stopped: no detail view was made.', 'Dihentikan: tidak ada detail view dibuat.'); return; }
+      const res = q0.detail;
       if (res.refuse === 'radius') { detMsg.textContent = L('The window radius must be above 0.5 mm.', 'Radius jendela harus di atas 0,5 mm.'); return; }
       if (res.refuse === 'empty') { detMsg.textContent = L('That window holds 0.00 mm³ of the part (measured); move its centre onto the part.', 'Jendela itu memuat 0,00 mm³ part (terukur); geser pusatnya ke badan part.'); return; }
       if (!res.box) { detMsg.textContent = L('The kernel could not project that window.', 'Kernel tidak bisa memproyeksikan jendela itu.'); return; }
@@ -20961,7 +21071,8 @@ function drawingDialog(p, vw, circles, planes = [], geo = null) {
       h('button', { class: 'x', 'aria-label': L('Remove', 'Hapus'), onclick: () => { D().gdt.splice(i, 1); re(); save(); buildGdt(); } }, '✕'))));
   };
   buildDet(); buildGdt();
-  if (s6.make) setTimeout(async () => { try { const R0 = await kernel(); gdtM = { flat: s20Flatness(R0, partShape), perp: s20Perp(R0, partShape) }; } catch (e) { gdtM = null; } buildGdt(); }, 0);
+  /* the form measurements walk every face (1.2 s on a 12-blade ring): measured in the check kernel, the page stays live */
+  if (s6.make) setTimeout(async () => { try { const R0 = await kernel(); const q = await pdrawCall(R0, partShape, { op: 'gdt' }); gdtM = q.cancelled ? null : q.gdt; } catch (e) { gdtM = null; } buildGdt(); }, 0);
   const side = h('div', { class: 'dr-side' },
     h('b', null, L('Title block', 'Kotak judul')),
     field('title', L('Title', 'Judul'), p.name || 'Part'), field('docNo', L('Drawing number', 'Nomor gambar'), 'IDR-' + String(p.id || '').toUpperCase()),
@@ -25770,7 +25881,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
       return asmSnap(assyFaceTable(R, inf), a.info.filter((x) => x.ok && x.cid !== cid).map((x) => ({ cid: x.cid, name: (a.comps.find((q) => q.cid === x.cid) || {}).name, tab: assyFaceTable(R, x) })), d, Math.max(1.5, diag * 0.04)); },
     dragMode: (on) => { asmDrag = on ? { on: false } : null; asmClick = null; renderCad(); }, hoverAt: async (x, y) => { const hv = await assyHoverAt(x, y); return hv ? { cid: hv.cid, name: hv.name, type: hv.rec && hv.rec.type, r: hv.rec && hv.rec.r, rec: hv.rec ? { n: hv.rec.n || null } : null } : null; }, busy: () => assyBusy || asmReplyWait > 0,
     viewer: () => viewer, undo: () => asmUndoPlacement(), undoDepth: () => ((state.assy2 && state.assy2._undo) || []).length, patternArgs: () => ASM_ARGS.pattern, insertBolt: (M, len) => assyInsertBolt(M, len), autoMate: (m, t, type) => asmMateRun({ moving: m, target: t, type }), clashStats: () => state.assy2 && state.assy2.clashStats, pairCacheClear: () => ASM_PAIR_CACHE.clear(), turnAbout: (c, o, d, deg) => assyTurnAbout(c, o, d, deg), clickOpt: asmClickOpt,
-    nutWasher: (k, M) => assyInsertNutWasher(k, M), keyPart: (i) => stdKeyPart(i), sealPart: (i) => stdSealPart(i), clashFeatures: (x, y) => asmClashFeatures(state.assy2, x, y), drawing: () => asmDrawingSVG(state.assy2), STD_KEYS, STD_SEALS }, vis: { VIS, visModal, visShapeMatch }, tools: { cancelReq: () => partCancelReq, lastSanityPost: () => lastSanityPost, clearKernelCaches: () => { PART_SHAPES.clear(); ASM_MESH_CACHE.clear(); ASM_SHAPE_CACHE.clear(); ASM_STL_CACHE.clear(); if (typeof ASM_PAIR_CACHE !== 'undefined') ASM_PAIR_CACHE.clear(); }, feaFaces: () => { const m = feaMeshNow(); if (!m) return []; const map = feaTriFace(m); return [...new Set(Array.from(map))].filter((x) => x >= 0).map((id) => ({ face: id, desc: feaFaceDesc(m, map, id) })); }, featDefaults: (t) => Object.fromEntries(((typeof FEAT[t].fields === "function" ? FEAT[t].fields() : FEAT[t].fields) || []).map((x) => [x.k, x.def])), dxfToEnts: (t) => { let n = 0; return dxfToEnts(t, () => 'd' + (++n)); }, skImportDxf: (t, n) => skImportDxf(t, n), feaPressure: (x, v) => feaPressure(x, v), ribWhyOf: (n) => { for (const tab of RIBBON) for (const g of (tab[3] || [])) for (const t of ((g && g[1]) || [])) if (t && t.n === n) return ribWhy(t); return null; }, pipeBom: () => pipeBomShow(), pipeSpool: () => pipeSpool(state.part && state.part.features), mouldTools: () => ((lastKernelBuild && lastKernelBuild.tools) || []).map((x) => ({ name: x.name, vol: lastKernelBuild.R.measureVolume(x.shape) })), exportMould: () => exportMould(), sheet2: (o) => partSheet2SVG(state.part, o), partBusy: () => partBusy, partSeq: () => partSeq, p1Solve: (e, r, d) => p1Solve(e, r, d), p1Conflicts: (e, r, d) => p1Conflicts(e, r, d), p1TryAdd: (a, x) => p1TryAdd(a, x), splineSegs: (pts) => p1SplineSegs({ pts }), formFields: () => FEAT.form.fields, openPartFea: () => ribAct('partFea'), autoFixBox, libPart, LIB_PARTS, requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
+    nutWasher: (k, M) => assyInsertNutWasher(k, M), keyPart: (i) => stdKeyPart(i), sealPart: (i) => stdSealPart(i), clashFeatures: (x, y) => asmClashFeatures(state.assy2, x, y), drawing: () => asmDrawingSVG(state.assy2), STD_KEYS, STD_SEALS }, vis: { VIS, visModal, visShapeMatch }, tools: { asmFaces: async (name) => { const a = state.assy2, c = a && a.comps.find((x) => x.name === name), inf = c && assyInfo(c.cid); if (!inf || !inf.ok) return null; const R = await kernel(), t = assyFaceTable(R, inf); return { n: t.all.length, cyl: t.all.filter((x) => x.type === 'CYLINDRE').map((x) => [x.r, x.d && x.d.map((v) => +v.toFixed(3)), !!x.o]).slice(0, 12) }; }, sketch: () => (partArm && partArm.type === 'sketch' && partArm.p && partArm.p.prof === 'ents' ? { tool: partArm.tool, ents: (partArm.p.ents || []).map((e) => ({ id: e.id, t: e.t, blk: e.blk ? e.blk.n : null })), sel: [...skSel], note: partArm.note || '', blocks: Object.keys((state.part && state.part.blocks) || {}), binst: Object.keys(partArm.p.binst || {}).length } : null), cancelReq: () => partCancelReq, lastSanityPost: () => lastSanityPost, clearKernelCaches: () => { PART_SHAPES.clear(); ASM_MESH_CACHE.clear(); ASM_SHAPE_CACHE.clear(); ASM_STL_CACHE.clear(); if (typeof ASM_PAIR_CACHE !== 'undefined') ASM_PAIR_CACHE.clear(); }, feaFaces: () => { const m = feaMeshNow(); if (!m) return []; const map = feaTriFace(m); return [...new Set(Array.from(map))].filter((x) => x >= 0).map((id) => ({ face: id, desc: feaFaceDesc(m, map, id) })); }, featDefaults: (t) => Object.fromEntries(((typeof FEAT[t].fields === "function" ? FEAT[t].fields() : FEAT[t].fields) || []).map((x) => [x.k, x.def])), dxfToEnts: (t) => { let n = 0; return dxfToEnts(t, () => 'd' + (++n)); }, skImportDxf: (t, n) => skImportDxf(t, n), feaPressure: (x, v) => feaPressure(x, v), ribWhyOf: (n) => { for (const tab of RIBBON) for (const g of (tab[3] || [])) for (const t of ((g && g[1]) || [])) if (t && t.n === n) return ribWhy(t); return null; }, pipeBom: () => pipeBomShow(), pipeSpool: () => pipeSpool(state.part && state.part.features), mouldTools: () => ((lastKernelBuild && lastKernelBuild.tools) || []).map((x) => ({ name: x.name, vol: lastKernelBuild.R.measureVolume(x.shape) })), exportMould: () => exportMould(), sheet2: (o) => partSheet2SVG(state.part, o), partBusy: () => partBusy, partSeq: () => partSeq, p1Solve: (e, r, d) => p1Solve(e, r, d), p1Conflicts: (e, r, d) => p1Conflicts(e, r, d), p1TryAdd: (a, x) => p1TryAdd(a, x), splineSegs: (pts) => p1SplineSegs({ pts }), formFields: () => FEAT.form.fields, openPartFea: () => ribAct('partFea'), autoFixBox, libPart, LIB_PARTS, requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
 /* D4: expose the API only after kernel/sanity.mjs (and its hashed catalog) has loaded, so every spec and door sees
  * the same shared judge from the first call. */

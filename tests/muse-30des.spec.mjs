@@ -130,10 +130,12 @@ if (FROM <= 2) {
   table.fea_no_answer_s = s1;
   check(`Static Stress with a solver that never takes the request fails loudly in ${s1.toFixed(1)} s (was 300 s silent)`, () => ok(s1 < 40 && /did not take the request within 30 s/.test(tx) && !/von Mises \(MPa\)/.test(tx), tx.slice(0, 500)));
   held.splice(0).forEach((f) => f());
-  feaMode = 'stall'; await seed(); t0 = Date.now(); await run(); await until(90000); s1 = (Date.now() - t0) / 1000;
+  /* changed on purpose 30 Dec (Arya: the FEA worker must be waited for until von Mises comes): the queue limit is now 90 s
+     and applies only to a job that never left the queue; a running CalculiX job is waited for (muse-51cdd35 FEA) */
+  feaMode = 'stall'; await seed(); t0 = Date.now(); await run(); await until(130000); s1 = (Date.now() - t0) / 1000;
   tx = await page.evaluate(() => (document.querySelector('#cadProps') || {}).innerText || '');
   table.fea_stalled_s = s1;
-  check(`a solver job that stands still at "Queued" fails loudly in ${s1.toFixed(1)} s, with no result`, () => ok(s1 < 75 && /stayed at "Queued" for 60 s/.test(tx), tx.slice(0, 500)));
+  check(`a solver job that stands still at "Queued" fails loudly in ${s1.toFixed(1)} s, with no result`, () => ok(s1 < 105 && /stayed at "Queued" for 90 s/.test(tx), tx.slice(0, 500)));
 }
 
 /* ---------- 4 Ring gear ---------- */
