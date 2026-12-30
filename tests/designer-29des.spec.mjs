@@ -89,10 +89,13 @@ await page.click('#bWire'); const wire = await page.evaluate(() => document.quer
 await page.click('#bSection'); const sec = await page.evaluate(() => !!window.__idris.asm.viewer().section);
 await page.click('#bSolid'); const solid = await page.evaluate(() => document.querySelector('#bSolid').classList.contains('on') && !window.__idris.asm.viewer().section);
 check('Wireframe, Section and Shaded toggle the view', () => ok(wire && sec && solid, JSON.stringify({ wire, sec, solid })));
-await page.evaluate(() => { const v = window.__idris.asm.viewer(); v.dist = (v.dist || 100) * 20; v.dirty = true; });
-const d0 = await page.evaluate(() => window.__idris.asm.viewer().dist); await page.click('#bFit'); await page.waitForTimeout(150);
+/* zoom out with the mouse wheel over the view, then Zoom to fit: the camera distance comes back to the fitted one */
+await page.click('#bFit'); await page.waitForTimeout(200);
+const dF = await page.evaluate(() => window.__idris.asm.viewer().dist);
+{ const cb = await (await page.$('#cv')).boundingBox(); await page.mouse.move(cb.x + cb.width / 2, cb.y + cb.height / 2); for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, 400); await page.waitForTimeout(60); } }
+const d0 = await page.evaluate(() => window.__idris.asm.viewer().dist); await page.click('#bFit'); await page.waitForTimeout(200);
 const d1 = await page.evaluate(() => window.__idris.asm.viewer().dist);
-check('Zoom to fit brings a zoomed-out view back to the part', () => ok(d1 < d0 / 2, d0 + ' → ' + d1));
+check('Zoom to fit brings a zoomed-out view back to the part', () => ok(d0 > dF * 1.5 && d1 < d0 * 0.6, `fit ${dF}, zoomed out ${d0}, fit again ${d1}`));
 const envBtn = await page.$('#bEnv');
 if (envBtn && await envBtn.isVisible()) { await envBtn.click(); const m = await lastMsgs(2); check('Envelope with no size limit says where one comes from', () => ok(/envelope/i.test(m), m.slice(-300))); }
 await page.click('#bNormal'); const nm = await lastMsgs(2);
