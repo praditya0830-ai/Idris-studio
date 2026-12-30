@@ -2255,7 +2255,8 @@ self.onmessage = async (e) => {
       const oc = R.getOC(), get = (k, b) => { if (b) self.__SH.set(k, R.cast(oc.BRepToolsWrapper.Read(b))); return self.__SH.get(k); };
       const A = get(m.ka, m.a), B = get(m.kb, m.b);
       if (!A || !B) throw new Error('interference: a shape was not sent');
-      self.postMessage({ id: m.id, v: R.measureVolume(A.clone().intersect(B.clone())) }); return;
+      const Am = Array.isArray(m.da) && m.da.some((x) => x) ? A.clone().translate([+m.da[0], +m.da[1], +m.da[2]]) : A.clone();
+      self.postMessage({ id: m.id, v: R.measureVolume(Am.intersect(B.clone())) }); return;
     }
     if (m.t === 'holes') {
       /* 30 Dec: the round holes of a placed component (the assembly contract reads them), measured here */
@@ -9897,12 +9898,18 @@ async function buildPart(pArg) {
         const A = pickSketch(q.from), B2 = pickSketch(q.to), Ms = [q.mid, q.mid2, q.mid3].filter(Boolean).map((id) => pickSketch(id));
         if (A.f.id === B2.f.id) throw new Error(L('Loft needs two different sketches, not the same one twice.', 'Loft butuh dua sketch berbeda, bukan sketch yang sama dua kali.'));
         const idsL = [A, ...Ms, B2].map((x) => x.f.id); if (new Set(idsL).size !== idsL.length) throw new Error(L('Every profile of the loft must be a different sketch.', 'Setiap profil loft harus sketch yang berbeda.'));
-        let parts = [A, ...Ms, B2], wires = parts.map((x) => srfOn(x).wire), guideNote = '';
+        /* Muse 30 Dec ("thicken blade gagal"): a blade is a loft through open camber curves (arcs, lines), and those were
+           refused as "no closed loop". Open chains are lofted as open wires into one sheet; Thicken then offsets the sheet
+           by the kernel (no inset profile, which only closed loops have). All profiles must be open, or all closed. */
+        const openOf = (x) => { try { srfOn(x); return null; } catch (e) { const od = x.s.prof === 'ents' ? p1PathDrawing(R, x.s.ents || []) : null; if (!od) throw e; return od.sketchOnPlane(...plArg(x.s.plane, x.at)).wire; } };
+        let parts = [A, ...Ms, B2]; const opens = parts.map(openOf), nOpen = opens.filter(Boolean).length;
+        if (nOpen && nOpen !== parts.length) throw new Error(L('A loft goes through closed profiles or through open curves, not a mix: make every profile closed, or every one an open chain.', 'Loft melalui profil tertutup atau kurva terbuka, tidak campur: buat semua profil tertutup, atau semuanya rantai terbuka.'));
+        let wires = parts.map((x, i) => opens[i] || srfOn(x).wire), guideNote = '';
         if (q.guide) { const G = pickSketch(q.guide); if (G.s.prof !== '3d') throw new Error(L('The guide is a 3D sketch (points x, y, z).', 'Guide adalah sketch 3D (titik x, y, z).'));
           const res = loftGuideWires(R, parts.map((x) => srfOn(x).wire), sk3Pts(G.s.pts3)); wires = res.wires; guideNote = res.note; }
         let sh; try { sh = srfThru(wires, false); } catch (e) { throw new Error(L('The kernel could not loft between these profiles: keep all of them closed and not twisted.', 'Kernel tidak bisa me-loft profil ini: jaga semuanya tertutup dan tidak terpuntir.')); }
-        surfs.push({ sh, wall: q.guide ? null : (t) => srfThru(parts.map((x) => srfOn(x).wire), true).cut(srfThru(parts.map((x) => srfInset(x, t).wire), true)) });
-        ft.surf = { kind: 'loft', profiles: parts.length, sections: wires.length, area: R.measureArea(sh) };
+        surfs.push(nOpen ? { sh } : { sh, wall: q.guide ? null : (t) => srfThru(parts.map((x) => srfOn(x).wire), true).cut(srfThru(parts.map((x) => srfInset(x, t).wire), true)) });
+        ft.surf = { kind: 'loft', profiles: parts.length, sections: wires.length, area: R.measureArea(sh), ...(nOpen ? { open: true } : {}) };
         ft.note = L(`Lofted surface through ${parts.length} profile(s): area ${f(R.measureArea(sh), 1)} mm² (kernel).`, `Surface loft melalui ${parts.length} profil: luas ${f(R.measureArea(sh), 1)} mm² (kernel).`) + guideNote;
         if (sketch && parts.some((x) => sketch.s === x.s)) { sketch.used = true; sketch = null; }
       } else if (ft.type === 'surfsweep') {
@@ -10452,13 +10459,15 @@ async function rebuildPart(fit) {
     if (EXECUTOR_MODE) execSet('conflict', L('conflict: sanity pre-build refused the feature values; the kernel was not run.', 'konflik: cek kewajaran pra-bangun menolak nilai fitur; kernel tidak dijalankan.'), []);
     renderCad(); renderTree(); judgeAfterBuild(); return;
   }
-  partBusy = true; partCancelReq = false; renderCad(); const seq = ++partSeq; const _t0 = performance.now(); setDoneWorking(0, (state.part.features || []).length || 1);
+  /* 30 Dec: the build now runs in the second kernel and takes real time, so the last part's numbers are cleared while
+     it runs (a stale volume or mass was shown, and read, during the rebuild) */
+  partInfo = null; partBusy = true; partCancelReq = false; renderCad(); const seq = ++partSeq; const _t0 = performance.now(); setDoneWorking(0, (state.part.features || []).length || 1);
   /* S3-5 of 15 Dec 2026: a rebuild that throws must never be logged or toasted as done. The kernel's real
      exception is shown and logged, and the misleading "kernel could not load" message is gone. */
   let rebuildErr = null;
   try {
     const pNow = state.part;
-    const out = await buildPartAuto(pNow, { stopped: () => partCancelReq && state.part === pNow,
+    const out = await buildPartAuto(pNow, { deferFeat: true, stopped: () => partCancelReq && state.part === pNow,
       onTick: (pg, sec) => { if (state.part !== pNow) return; const ft0 = (pNow.features || [])[pg[0]]; setDoneWorking(pg[0], pg[1] || 1, `${ft0 ? (FEAT[ft0.type] ? L(FEAT[ft0.type].en, FEAT[ft0.type].id) : ft0.type) : ''}${pg[3] ? ` · ${pg[3]} ${L('in the second kernel', 'di kernel kedua')}` : ` · ${L('second kernel', 'kernel kedua')}`}${sec != null ? ` · ${sec.toFixed(0)} s` : ''}`); } });
     if (seq !== partSeq || !state.part) return;
     lastKernelBuild = out;
@@ -10485,6 +10494,7 @@ async function rebuildPart(fit) {
     else { viewer.clear(); $('#vempty').classList.remove('hide'); }
     await new Promise((r) => setTimeout(r, 0)); if (seq !== partSeq || !state.part) return;
     /* 30 Dec: a body from the second kernel carries the volume, area and bounds the kernel measured there (same calls) */
+    if (out.applyFeat) out.applyFeat();
     const mVol = (x) => (x.__vol != null ? x.__vol : out.R.measureVolume(x)), mArea = (x) => (x.__area != null ? x.__area : out.R.measureArea(x)), mBox = (x) => (x.__bounds || x.boundingBox.bounds);
     partInfo = out.body ? (() => { const R = out.R, more = out.bodies || [], vol = mVol(out.body) + more.reduce((a, x) => a + mVol(x), 0), area = mArea(out.body) + more.reduce((a, x) => a + mArea(x), 0), bl = [out.body, ...more].map(mBox), b = [bl[0][0].map((v, i) => Math.min(v, ...bl.map((q2) => q2[0][i]))), bl[0][1].map((v, i) => Math.max(v, ...bl.map((q2) => q2[1][i])))], mat = pmatKey(state.part.material) ? [pmatName(state.part.material), pmatRho(state.part.material)] : [pmatName(state.part.material), null];
       /* P1d: a welded frame is steel, so its kernel mass uses 7.85 kg/dm³ and carries the simplified-section label */
@@ -13935,8 +13945,11 @@ async function buildPartAuto(pArg, opt = {}) {
   /* the steps' results go back onto the part the engineer is editing (same objects, so the tree and panels see them) */
   const rf = (r.part && r.part.features) || [], pf = p.features || [];
   if (rf.length !== pf.length) return buildPart(pArg);
-  rf.forEach((x, i) => { const f0 = pf[i]; for (const k of Object.keys(f0)) if (!(k in x) && k !== 'p' && k !== 'id' && k !== 'type') delete f0[k]; Object.assign(f0, x); });
-  for (const k of Object.keys(r.part || {})) if (k !== 'features' && JSON.stringify(p[k]) !== JSON.stringify(r.part[k])) p[k] = r.part[k];
+  /* the editor's rebuild puts the step results on the part when its numbers are ready too (deferFeat), so the tree never
+     shows new notes beside an empty or old volume */
+  const applyFeat = () => { rf.forEach((x, i) => { const f0 = pf[i]; for (const k of Object.keys(f0)) if (!(k in x) && k !== 'p' && k !== 'id' && k !== 'type') delete f0[k]; Object.assign(f0, x); });
+    for (const k of Object.keys(r.part || {})) if (k !== 'features' && JSON.stringify(p[k]) !== JSON.stringify(r.part[k])) p[k] = r.part[k]; };
+  if (!opt.deferFeat) applyFeat();
   const oc = R.getOC(), gap = () => new Promise((res) => setTimeout(res, 0));
   const un = async (x) => { if (!x) return null; await gap(); const sh = R.cast(oc.BRepToolsWrapper.Read(x.brep)); if (sh && x.mesh) sh.__viewMesh = x.mesh; if (sh && x.bounds) sh.__bounds = x.bounds; if (sh && x.vol != null) sh.__vol = x.vol; if (sh && Array.isArray(x.holes)) sh.__holes = x.holes; if (sh && x.area != null) sh.__area = x.area; return sh; };
   const unAll = async (xs) => { const o = []; for (const x of xs || []) o.push(await un(x)); return o; };
@@ -13944,7 +13957,7 @@ async function buildPartAuto(pArg, opt = {}) {
   for (const t of r.tools || []) tools.push({ ...t, shape: await un(t.shape) });
   return { R, body, bodies, surfs, sheet: r.sheet || null,
     tools, open: (r.open || []).map((o) => ({ s: o.s, at: o.at, used: o.used, __mesh: o.mesh })),
-    profile: () => { throw new Error(L('Sketch profiles stay in the second kernel; the view uses its mesh.', 'Profil sketch tetap di kernel kedua; tampilan memakai mesh-nya.')); }, viaWorker: true };
+    profile: () => { throw new Error(L('Sketch profiles stay in the second kernel; the view uses its mesh.', 'Profil sketch tetap di kernel kedua; tampilan memakai mesh-nya.')); }, viaWorker: true, applyFeat: opt.deferFeat ? applyFeat : null };
 }
 /* 30 Dec: a drawing view projected in the second kernel; the result answers like R.drawProjection for the calls the
    drawings make (toSVGPaths, boundingBox). Without a worker, or if it fails, the page projects as before. */
@@ -14481,16 +14494,21 @@ function assyInsertPart(part) { const a = state.assy2; const base = String(part.
     if (!same.length || same.every((x) => geoOf(x) === geoKey)) { name = cand; break; } k++; }
   const c = { cid: assyNextId(), src: 'part', part: JSON.parse(JSON.stringify(part)), name, t: [0, 0, 0], rz: 0, ...(part.id && loadParts().some((x) => x.id === part.id) ? { link: part.id } : {}) };
   const top = a.info ? Math.max(0, ...a.info.filter((x) => x.ok).map((x) => x.bounds[1][2])) : 0; c.t[2] = top; a.comps.push(c); assySel = c.cid;
-  const pr = assyRebuild(true); asmAfterInsert(c, pr); return pr; }
+  /* Muse 30 Dec ("add component kompleks masih hilang di 6 assembly"): several inserts in a row each ran their check
+     at once, before their own build was in, and returned without a word; now they run one after another, each once
+     its component is built */
+  const pr = assyRebuild(true); asmReplyWait++; a._afterIns = (a._afterIns || Promise.resolve()).then(() => asmAfterInsert(c, pr)).catch(() => { /* said by the check */ }).finally(() => { asmReplyWait--; renderCad(); }); return pr; }
 /* 100-design test (28 Dec), item 1: an added complex component must not hang the page or vanish. After its build it
    is checked: a component that did not build (or built with failed steps) is named in the chat with the reason and
    stays in the tree; one that sits mostly inside another component (so it cannot be seen) is moved beside the
    assembly and the chat says from where to where. A user placement (Move, mate, typed position) is never touched. */
 async function asmAfterInsert(c, pr) {
   try { await pr; } catch (e) { /* the rebuild reports its own error */ }
-  const a = state.assy2; if (!a || !a.comps.includes(c)) return;
-  const inf = (a.info || []).find((x) => x.cid === c.cid);
-  if (!inf) return;
+  let a = state.assy2; if (!a || !a.comps.includes(c)) return;
+  let inf = (a.info || []).find((x) => x.cid === c.cid);
+  for (let k = 0; !inf && k < 20; k++) { await assyRebuildChain; await new Promise((r) => setTimeout(r, 100)); a = state.assy2; if (!a || !a.comps.includes(c)) return; inf = (a.info || []).find((x) => x.cid === c.cid);
+    if (!inf && !assyBusy && k > 2) await assyRebuild(false); }
+  if (!inf) { say(h('div', { class: 'warnbox bad', 'data-asm-add': 'unbuilt' }, L(`${c.name} was added but its build never came back, so IDRIS cannot show or check it. It stays in the tree; press Rebuild.`, `${c.name} ditambahkan tetapi hasil build-nya tidak kembali, jadi IDRIS tidak bisa menampilkan atau mengeceknya. Tetap di tree; tekan Rebuild.`))); return; }
   if (!inf.ok) { c.buildErr = inf.err; say(h('div', { class: 'warnbox bad', 'data-asm-add': 'failed' }, L(`${c.name} was added but did not build: ${inf.err}. It stays in the tree marked failed (not removed); open the part to fix it, or delete it.`, `${c.name} sudah ditambahkan tapi tidak terbangun: ${inf.err}. Tetap ada di tree dengan tanda gagal (tidak dihapus); buka part-nya untuk memperbaiki, atau hapus.`))); return; }
   if (inf.failed && inf.failed.length) say(h('div', { class: 'warnbox', 'data-asm-add': 'partial' }, L(`${c.name} was added, but ${inf.failed.length} step(s) of it did not build: ${inf.failed.map((x) => `${x.label}: ${x.err}`).join('; ')}. The rest of the part is shown.`, `${c.name} sudah ditambahkan, tapi ${inf.failed.length} langkahnya tidak terbangun: ${inf.failed.map((x) => `${x.label}: ${x.err}`).join('; ')}. Bagian lain part ditampilkan.`)));
   if (c.placed || c.manual) return;
@@ -14500,18 +14518,37 @@ async function asmAfterInsert(c, pr) {
   const R = await kernel(), others = (a.info || []).filter((x) => x.ok && x.cid !== c.cid && before.has(x.cid));
   const over = (p0, q0) => !(p0[1][0] < q0[0][0] || q0[1][0] < p0[0][0] || p0[1][1] < q0[0][1] || q0[1][1] < p0[0][1] || p0[1][2] < q0[0][2] || q0[1][2] < p0[0][2]);
   let hidden = 0, by = null;
+  const inside = (p0, q0) => [0, 1, 2].every((k) => p0[0][k] >= q0[0][k] - 1e-6 && p0[1][k] <= q0[1][k] + 1e-6);
+  let enclosedBy = null;
   for (const o of others) { if (!over(inf.bounds, o.bounds)) continue;
-    let v = 0; try { v = R.measureVolume(inf.shape.clone().intersect(o.shape.clone())); } catch (e) { v = 0; }
+    if (!enclosedBy && inside(inf.bounds, o.bounds)) enclosedBy = o;
+    /* 30 Dec: measured in the check kernel (a complex part held the page here); the page builder only without a worker */
+    let v = 0; try { v = (useWorkerOverlap() ? (await asmPairOverlap(R, inf, o, [[0, 0, 0]]))[0] : R.measureVolume(inf.shape.clone().intersect(o.shape.clone()))) || 0; } catch (e) { v = 0; }
     if (v > hidden) { hidden = v; by = o; } }
   /* uji ulang (29 Dec): a part half inside another looked "merged" into it; any overlap above 2 % of its volume now
      puts it beside the assembly, said */
-  if (!(inf.vol > 0) || hidden < 0.02 * inf.vol) { say(para(L(`Added ${c.name} (${a.comps.length} components): built, at X ${f(c.t[0], 1)}, Y ${f(c.t[1], 1)}, Z ${f(c.t[2], 1)}, clear of the others.`, `${c.name} ditambahkan (${a.comps.length} komponen): terbangun, di X ${f(c.t[0], 1)}, Y ${f(c.t[1], 1)}, Z ${f(c.t[2], 1)}, tidak menembus yang lain.`), 'm')); return; }
+  if (c.placed || c.manual) return;   /* placed by hand while it was measured: never moved */
+  /* a part whose whole box lies inside an earlier one's box (a gear dropped in a blade hub) cannot be seen either */
+  if (enclosedBy && !(hidden > 0.01)) { hidden = Math.max(hidden, 0); by = enclosedBy; c._enclosed = true; }
+  /* Muse 30 Dec: "clear of the others" was said over a 144 mm³ overlap (under the old 2 % rule); an auto-placed part
+     that overlaps at all is moved beside, so "clear" is only ever said at 0 mm³ */
+  if (!c._enclosed && inf.vol > 0 && hidden > 0.01 && hidden < 0.02 * inf.vol && by) {
+    /* a small overlap where it landed (a part whose geometry dips below its origin): lifted straight up onto the top of
+       the part it overlaps, X and Y kept, so "clear" is true */
+    const from = [...c.t], lift = by.bounds[1][2] - inf.bounds[0][2];
+    if (lift > 0) { c.t = [c.t[0], c.t[1], +(c.t[2] + lift).toFixed(3)]; const byName0 = (a.comps.find((x) => x.cid === by.cid) || {}).name || '?';
+      await assyRebuild(false);
+      return say(para(L(`Added ${c.name} (${a.comps.length} components): where it landed it overlapped ${byName0} by ${f(hidden, 1)} mm³, so it was lifted ${f(lift, 2)} mm onto the top of ${byName0}: now at X ${f(c.t[0], 1)}, Y ${f(c.t[1], 1)}, Z ${f(c.t[2], 1)} (was Z ${f(from[2], 1)}), clear of it.`,
+        `${c.name} ditambahkan (${a.comps.length} komponen): di tempat jatuhnya overlap ${f(hidden, 1)} mm³ dengan ${byName0}, jadi diangkat ${f(lift, 2)} mm ke atas ${byName0}: kini di X ${f(c.t[0], 1)}, Y ${f(c.t[1], 1)}, Z ${f(c.t[2], 1)} (dulu Z ${f(from[2], 1)}), bebas darinya.`))); } }
+  if (!c._enclosed && (!(inf.vol > 0) || !(hidden > 0.01))) { say(para(L(`Added ${c.name} (${a.comps.length} components): built, at X ${f(c.t[0], 1)}, Y ${f(c.t[1], 1)}, Z ${f(c.t[2], 1)}, clear of the others.`, `${c.name} ditambahkan (${a.comps.length} komponen): terbangun, di X ${f(c.t[0], 1)}, Y ${f(c.t[1], 1)}, Z ${f(c.t[2], 1)}, tidak menembus yang lain.`), 'm')); return; }
   const all = (a.info || []).filter((x) => x.ok && x.cid !== c.cid), mx = Math.max(...all.map((x) => x.bounds[1][0])), y0 = Math.min(...all.map((x) => x.bounds[0][1])), y1 = Math.max(...all.map((x) => x.bounds[1][1])), z0 = Math.min(...all.map((x) => x.bounds[0][2]));
   const b = inf.bounds, from = [...c.t];
   c.t = [+(c.t[0] + (mx + 30 - b[0][0])).toFixed(3), +(c.t[1] + ((y0 + y1) / 2 - (b[0][1] + b[1][1]) / 2)).toFixed(3), +(c.t[2] + (z0 - b[0][2])).toFixed(3)];
   const byName = (a.comps.find((x) => x.cid === by.cid) || {}).name || '?';
   await assyRebuild(false);
-  say(para(L(`${c.name} was ${f(100 * hidden / inf.vol, 0)} % inside ${byName} where it landed, so it could not be seen as its own part: it is now beside the assembly at X ${f(c.t[0], 1)}, Y ${f(c.t[1], 1)}, Z ${f(c.t[2], 1)} (was ${from.map((x) => f(x, 1)).join(', ')}). Mate or Move it into place.`, `${c.name} ${f(100 * hidden / inf.vol, 0)} % berada di dalam ${byName} di tempat jatuhnya, jadi tidak terlihat: sekarang di samping assembly di X ${f(c.t[0], 1)}, Y ${f(c.t[1], 1)}, Z ${f(c.t[2], 1)} (sebelumnya ${from.map((x) => f(x, 1)).join(', ')}). Mate atau Move ke tempatnya.`), 'm'));
+  const whereEn = c._enclosed && !(hidden > 0.01) ? `inside the outline of ${byName} where it landed (overlap ${f(hidden, 1)} mm³, but wholly within its box)` : `${f(100 * hidden / inf.vol, hidden < 0.01 * inf.vol ? 2 : 0)} % inside ${byName} (${f(hidden, 1)} mm³) where it landed`;
+  delete c._enclosed;
+  say(para(L(`${c.name} was ${whereEn}, so it could not be seen as its own part: it is now beside the assembly at X ${f(c.t[0], 1)}, Y ${f(c.t[1], 1)}, Z ${f(c.t[2], 1)} (was ${from.map((x) => f(x, 1)).join(', ')}). Mate or Move it into place.`, `${c.name} ${f(100 * hidden / inf.vol, 0)} % berada di dalam ${byName} di tempat jatuhnya, jadi tidak terlihat: sekarang di samping assembly di X ${f(c.t[0], 1)}, Y ${f(c.t[1], 1)}, Z ${f(c.t[2], 1)} (sebelumnya ${from.map((x) => f(x, 1)).join(', ')}). Mate atau Move ke tempatnya.`), 'm'));
 }
 /* Manual test 1–10 (25 Dec): standard parts used to drop at the origin, inside the housing (21 clashes in one test).
    A new bolt, nut or washer now goes beside the assembly, clear of every built component, and is selected so its
@@ -15540,11 +15577,79 @@ async function asmAutoMateRun(mc, tc, type) {
   a.lastMate = { moving: mc.cid, target: tc.cid, from: old };
   await assyRebuild(false);
   if (a._autoClash) { asmReplyWait++; renderCad(); try { await a._autoClash; } finally { asmReplyWait--; renderCad(); } }   /* the reply names the interference result; the page stays live while it runs in the second kernel */
+  const tight = await asmTightenAfterMate(a, mc, tc, res.kind);
   const clash = (a.clash || []).filter((x) => x.a === mc.name || x.b === mc.name);
-  say(para(L(`Mated, ${what}.${a.clashDone ? (clash.length ? ` Interference: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3${x.fit ? ' (' + x.fit + ')' : ''}`).join('; ')}.` : ' Interference: none (OpenCascade common volume).') : ''}`,
-    `Ter-mate, ${what}.${a.clashDone ? (clash.length ? ` Interferensi: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3${x.fit ? ' (' + x.fit + ')' : ''}`).join('; ')}.` : ' Interferensi: tidak ada (volume irisan OpenCascade).') : ''}`), 'm'),
+  say(para(L(`Mated, ${what}.${tight.text}${a.clashDone ? (clash.length ? ` Interference: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3${x.fit ? ' (' + x.fit + ')' : ''}`).join('; ')}.` : ' Interference: none (OpenCascade common volume).') : ''}`,
+    `Ter-mate, ${what}.${tight.text}${a.clashDone ? (clash.length ? ` Interferensi: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3${x.fit ? ' (' + x.fit + ')' : ''}`).join('; ')}.` : ' Interferensi: tidak ada (volume irisan OpenCascade).') : ''}`), 'm'),
     chips([{ label: L('Undo this mate', 'Batalkan mate ini'), fn: () => { const c = a.comps.find((x) => x.cid === mc.cid); if (!c) return; c.t = old; a.clickMates = (a.clickMates || []).filter((m) => !(m.moving === mc.cid && m.target === tc.cid)); a.clashDone = false; assyRebuild(false); say(para(L(`Mate undone: ${c.name} is back where it was.`, `Mate dibatalkan: ${c.name} kembali ke posisi semula.`), 'm')); } }]));
   renderCad();
+}
+
+/* Muse 30 Dec ("mate tuntas 4/10, hanya 1 bersih, sisanya menggeser overlap"): a mate is finished only when the two
+   parts do not overlap. After every mate the OpenCascade common volume of the pair is measured in the check kernel.
+   A round-on-round mate keeps its axis and may still slide along it: the slides that bring a flat face of the moving
+   part onto a facing flat face of the target (square to the axis) are tried, nearest first, while the round faces
+   still engage; the first one with no overlap is taken (the part is seated tight). A mate that still overlaps is
+   said with its volume and never called clean. */
+let asmTightSeq = 0;
+const useWorkerOverlap = () => workerReady() && !(typeof window !== 'undefined' && window.__idrisBuildOnPage);
+async function asmPairOverlap(R, A, B, deltas, stopped) {
+  if (!useWorkerOverlap()) return deltas.map((d) => R.measureVolume((d.some((x) => x) ? A.shape.clone().translate(d) : A.shape.clone()).intersect(B.shape.clone())));
+  await CHK.ensure(); const oc = R.getOC(), key = 'mt' + (++asmTightSeq) + ':', out = [];
+  let sentTo = null;
+  for (const d of deltas) {
+    if (stopped && stopped()) break;
+    for (let k = 0; ; k++) {
+      const send = sentTo !== CHK.w, msg = { t: 'common', reset: false, ka: key + 'a', kb: key + 'b', da: d };
+      if (send) { msg.a = oc.BRepToolsWrapper.Write(A.shape.wrapped); msg.b = oc.BRepToolsWrapper.Write(B.shape.wrapped); }
+      try { const r = await CHK.call(msg, 300000); sentTo = CHK.w; out.push(+r.v || 0); break; }
+      catch (e) { if (k >= 1) throw e; sentTo = null; await CHK.ensure(); } } }
+  return out;
+}
+async function asmTighten(R, a, mc, tc, kind) {
+  const mi = assyInfo(mc.cid), ti = assyInfo(tc.cid); if (!mi || !mi.ok || !ti || !ti.ok) return null;
+  const TOL = 0.01;
+  let v0; try { [v0] = await asmPairOverlap(R, mi, ti, [[0, 0, 0]]); } catch (e) { return { err: String((e && e.message) || e) }; }
+  if (!(v0 > TOL)) return { v0, v1: v0, slid: 0 };
+  if (kind !== 'concentric') return { v0, v1: v0, slid: 0, why: 'flat' };
+  const mt = assyFaceTable(R, mi), tt = assyFaceTable(R, ti), dot = (u, w) => u[0] * w[0] + u[1] * w[1] + u[2] * w[2];
+  /* the mated axis: a round face of each part on the same line, closest radii */
+  let ax = null, best = null;
+  for (const m of mt.all) if (m.type === 'CYLINDRE' && m.d) for (const t of tt.all) if (t.type === 'CYLINDRE' && t.d) {
+    if (Math.abs(dot(m.d, t.d)) < 0.9999) continue; const w = m.o.map((x, k) => x - t.o[k]), al = dot(w, t.d), off = Math.hypot(...w.map((x, k) => x - al * t.d[k]));
+    if (off > 1e-3) continue; const sc = Math.abs(m.r - t.r); if (!best || sc < best.sc) best = { sc, m, t }; }
+  if (!best) return { v0, v1: v0, slid: 0, why: 'axis' };
+  ax = best.t.d;
+  const span = (r) => { const c = r.o.map((x, k) => x), a0 = dot(c, ax); return [a0 + Math.min(r.lo * dot(r.d, ax), r.hi * dot(r.d, ax)), a0 + Math.max(r.lo * dot(r.d, ax), r.hi * dot(r.d, ax))]; };
+  const ms = span(best.m), ts = span(best.t), engage = (sl) => Math.min(ms[1] + sl, ts[1]) - Math.max(ms[0] + sl, ts[0]) > 1e-3;
+  const cand = new Set();
+  for (const m of mt.all) if (m.type === 'PLANE' && m.n && Math.abs(Math.abs(dot(m.n, ax)) - 1) < 1e-4)
+    for (const t of tt.all) if (t.type === 'PLANE' && t.n && dot(m.n, t.n) < -0.9999) { const sl = dot(t.p, ax) - dot(m.p, ax); if (Math.abs(sl) > 1e-6 && engage(sl)) cand.add(+sl.toFixed(5)); }
+  const list = [...cand].sort((x, y) => Math.abs(x) - Math.abs(y)).slice(0, 24);
+  for (let i = 0; i < list.length; i += 4) {
+    const chunk = list.slice(i, i + 4); let vs; try { vs = await asmPairOverlap(R, mi, ti, chunk.map((sl) => ax.map((x) => x * sl))); } catch (e) { return { v0, v1: v0, slid: 0, err: String((e && e.message) || e) }; }
+    const j = vs.findIndex((v) => !(v > TOL)); if (j >= 0) return { v0, v1: vs[j], slid: chunk[j], ax };
+  }
+  return { v0, v1: v0, slid: 0, why: list.length ? 'noseat' : 'nofaces' };
+}
+/** after a mate: tighten it, rebuild when it slid, and give the sentence the reply carries */
+async function asmTightenAfterMate(a, mc, tc, kind) {
+  const R = await kernel(); asmReplyWait++; renderCad(); let r;
+  try { r = await asmTighten(R, a, mc, tc, kind); } finally { asmReplyWait--; }
+  if (!r) return { text: '', clean: false };
+  if (r.err) return { text: L(` The overlap check could not run (${r.err.slice(0, 120)}), so this mate is not confirmed clean.`, ` Cek overlap tidak bisa jalan (${r.err.slice(0, 120)}), jadi mate ini belum terbukti bersih.`), clean: false };
+  if (!(r.v0 > 0.01)) return { text: L(' Overlap with the target: 0 mm³ (OpenCascade common volume): tight and clean.', ' Overlap dengan tujuan: 0 mm³ (volume irisan OpenCascade): rapat dan bersih.'), clean: true };
+  if (r.slid) {
+    mc.t = mc.t.map((x, k) => +(x + r.ax[k] * r.slid).toFixed(4)); a.clashDone = false;
+    const lm = (a.clickMates || []).filter((m) => m.moving === mc.cid && m.target === tc.cid).pop(); if (lm) lm.seatSlide = r.slid;
+    await assyRebuild(false); if (a._autoClash) { asmReplyWait++; try { await a._autoClash; } finally { asmReplyWait--; } }
+    return { text: L(` It overlapped ${tc.name} by ${f(r.v0, 2)} mm³, so it slid ${f(Math.abs(r.slid), 3)} mm along the axis until a flat face sat on the facing face of ${tc.name}: overlap now ${f(r.v1, 3)} mm³ (OpenCascade common volume), tight and clean.`,
+      ` Tadinya overlap ${f(r.v0, 2)} mm³ dengan ${tc.name}, jadi digeser ${f(Math.abs(r.slid), 3)} mm sepanjang sumbu sampai muka datarnya duduk di muka ${tc.name}: overlap kini ${f(r.v1, 3)} mm³ (volume irisan OpenCascade), rapat dan bersih.`), clean: true, slid: r.slid };
+  }
+  const why = r.why === 'flat' ? L('a flat-face mate has no free direction to slide without leaving the face', 'mate muka datar tidak punya arah bebas tanpa meninggalkan muka')
+    : r.why === 'noseat' ? L('no seat along the axis is free of overlap (a press fit or a part that is too long)', 'tidak ada dudukan di sepanjang sumbu yang bebas overlap (press fit atau part terlalu panjang)')
+      : L('no flat face square to the axis to seat on', 'tidak ada muka datar tegak lurus sumbu untuk duduk');
+  return { text: L(` NOT CLEAN: ${mc.name} still overlaps ${tc.name} by ${f(r.v0, 2)} mm³ (OpenCascade common volume): ${why}. Check the sizes, or Undo.`, ` BELUM BERSIH: ${mc.name} masih overlap ${f(r.v0, 2)} mm³ dengan ${tc.name} (volume irisan OpenCascade): ${why}. Cek ukurannya, atau Undo.`), clean: false, overlap: r.v0 };
 }
 /** the fit of a round pair, from the two diameters: clearance or interference on the diameter */
 function assyFitText(m, t) {
@@ -16247,9 +16352,10 @@ async function asmClickMateRun(movingPick, targetPick) {
   viewer.setFaceSel(null, null); viewer.setHoverFace(null);
   await assyRebuild(false);
   if (a._autoClash) { asmReplyWait++; renderCad(); try { await a._autoClash; } finally { asmReplyWait--; renderCad(); } }   /* the reply names the interference result; the page stays live while it runs in the second kernel */
+  const tight = await asmTightenAfterMate(a, mc, tc, res.kind);
   const clash = (a.clash || []).filter((x) => x.a === mc.name || x.b === mc.name);
-  say(para(L(`Mated, ${what}.${res.subst ? ` (${res.subst}.)` : ''}${a.clashDone ? (clash.length ? ` Interference: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3`).join('; ')}.` : ' Interference: none (OpenCascade common volume).') : ' Run Interference Detection to check overlaps.'}`,
-    `Ter-mate, ${what}.${res.subst ? ` (${res.subst}.)` : ''}${a.clashDone ? (clash.length ? ` Interferensi: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3`).join('; ')}.` : ' Interferensi: tidak ada (volume irisan OpenCascade).') : ' Jalankan Interference Detection untuk cek tumpang.'}`), 'm'));
+  say(para(L(`Mated, ${what}.${tight.text}${res.subst ? ` (${res.subst}.)` : ''}${a.clashDone ? (clash.length ? ` Interference: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3`).join('; ')}.` : ' Interference: none (OpenCascade common volume).') : ' Run Interference Detection to check overlaps.'}`,
+    `Ter-mate, ${what}.${tight.text}${res.subst ? ` (${res.subst}.)` : ''}${a.clashDone ? (clash.length ? ` Interferensi: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3`).join('; ')}.` : ' Interferensi: tidak ada (volume irisan OpenCascade).') : ' Jalankan Interference Detection untuk cek tumpang.'}`), 'm'));
   renderCad();
 }
 function asmClickMatePanel() {
@@ -16886,17 +16992,28 @@ function buckPrefill(p, mm) {
 /* uji ulang 100 design (29 Dec): Static Stress waited 300 s with no answer. Every request now has a time limit, the
    elapsed seconds show with the stage, Cancel stops it, and a limit that is hit says so (the job is not resent). */
 const FEA_LIMIT_S = 240;
+/* Muse 30 Dec: still 300 s of silence. The 240 s limit now covers the whole run (retries included), the solver must take
+   the request within FEA_CONTACT_S, and a job whose stage and progress stand still for FEA_STALL_S fails loudly. */
+const FEA_CONTACT_S = 30, FEA_STALL_S = 60;
 async function feaPoll(endpoint, body, onStage, ctl) {
-  const t0 = performance.now(), sig = ctl && ctl.signal, left = () => Math.max(1000, FEA_LIMIT_S * 1000 - (performance.now() - t0));
+  const t0 = (ctl && ctl.t0) || performance.now(), sig = ctl && ctl.signal, left = () => Math.max(1000, FEA_LIMIT_S * 1000 - (performance.now() - t0));
   const timed = (url, opt) => { const c = new AbortController(), tm = setTimeout(() => c.abort(), left()); if (sig) sig.addEventListener('abort', () => c.abort(), { once: true });
     return fetch(url, { ...opt, signal: c.signal }).finally(() => clearTimeout(tm)); };
   const why = (e) => { if (sig && sig.aborted) { const x = new Error(L('stopped', 'dihentikan')); x.cancelled = true; return x; }
     return e && e.name === 'AbortError' ? new Error(L(`no answer within ${FEA_LIMIT_S} s (the solver or its FEA worker is busy or asleep); nothing was shown as a result — run again`, `tidak ada jawaban dalam ${FEA_LIMIT_S} s (solver atau worker FEA-nya sibuk atau tidur); tidak ada yang ditampilkan sebagai hasil — jalankan lagi`)) : e; };
   let r, d;
-  try { r = await timed(API + endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); } catch (e) { throw why(e); }
+  { const c = new AbortController(), tm = setTimeout(() => c.abort(), Math.min(left(), FEA_CONTACT_S * 1000)); if (sig) sig.addEventListener('abort', () => c.abort(), { once: true });
+    try { r = await fetch(API + endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: c.signal }); }
+    catch (e) { if (sig && sig.aborted) throw why(e);
+      throw new Error(e && e.name === 'AbortError' ? L(`the solver did not take the request within ${FEA_CONTACT_S} s (asleep, unreachable or overloaded); no result was made — run again in a minute`, `solver tidak menerima permintaan dalam ${FEA_CONTACT_S} s (tidur, tidak terjangkau atau penuh); tidak ada hasil — jalankan lagi semenit lagi`)
+        : L(`the solver could not be reached (${(e && e.message) || 'network error'}); no result was made`, `solver tidak bisa dihubungi (${(e && e.message) || 'galat jaringan'}); tidak ada hasil`)); }
+    finally { clearTimeout(tm); } }
   if (r.status === 404) { const e = new Error('not available'); e.notReady = true; throw e; }
   d = await r.json().catch(() => null); if (!r.ok || !d || d.success === false) throw new Error((d && (d.error || d.detail)) || 'HTTP ' + r.status);
+  let mark = null, markAt = performance.now();
   while (d.status && d.status !== 'done' && d.job_id) { onStage && onStage(`${d.stage || d.status} · ${Math.round((performance.now() - t0) / 1000)} s`, d.progress);
+    const now = JSON.stringify([d.status, d.stage, d.progress]); if (now !== mark) { mark = now; markAt = performance.now(); }
+    else if (performance.now() - markAt > FEA_STALL_S * 1000) throw new Error(L(`the solver job stayed at "${d.stage || d.status}" for ${FEA_STALL_S} s with no progress (its FEA worker is not taking the job); no result was made — run again later`, `job solver tetap di "${d.stage || d.status}" selama ${FEA_STALL_S} s tanpa kemajuan (worker FEA-nya tidak mengambil job); tidak ada hasil — jalankan lagi nanti`));
     await new Promise((ok) => setTimeout(ok, 2000));
     if (sig && sig.aborted) throw why(null);
     if (performance.now() - t0 > FEA_LIMIT_S * 1000) { const e = new Error('limit'); e.name = 'AbortError'; throw why(e); }
@@ -16966,13 +17083,14 @@ async function feaGo() {
   const rqG = typeof feaReq === 'function' ? feaReq(p) : { supports: [], loads: [] };
   if ((!s.supports.length && !rqG.supports.length) || (!s.loads.length && !rqG.loads.length)) return say(para(L('Pick at least one support face and one load face first.', 'Pilih minimal satu muka tumpuan dan satu muka beban dulu.'), 'm'));
   const noF = s.loads.find((x) => !(+x.fx || +x.fy || +x.fz)); if (noF) return say(para(L('Every load face needs a force (N). IDRIS does not guess loads.', 'Setiap muka beban butuh gaya (N). IDRIS tidak menebak beban.'), 'm'));
-  const ctl = new AbortController();
-  feaRun = { status: 'running', stage: L('Sending to the solver', 'Mengirim ke solver'), t0: performance.now(), ctl }; renderCad();
+  const ctl = new AbortController(); ctl.t0 = performance.now();
+  feaRun = { status: 'running', stage: L('Sending to the solver', 'Mengirim ke solver'), t0: ctl.t0, ctl }; renderCad();
   const tick = setInterval(() => { if (feaRun && feaRun.status === 'running') renderCad(); else clearInterval(tick); }, 1000);
   try { let out;
     for (let attempt = 0; ; attempt++) {
       try { out = await feaSolve(p, feaMesh, s, (st) => { if (feaRun) feaRun.stage = st; renderCad(); }, ctl); break; }
       catch (e) { if (!e.waking || attempt >= 2 || ctl.signal.aborted) throw e;
+        if (performance.now() - ctl.t0 + e.retryAfter * 1000 > FEA_LIMIT_S * 1000) throw new Error(L(`the CalculiX worker is still starting and the ${FEA_LIMIT_S} s limit would pass before it is ready; no result was made — run again in a minute`, `worker CalculiX masih mulai dan batas ${FEA_LIMIT_S} s akan lewat sebelum siap; tidak ada hasil — jalankan lagi semenit lagi`));
         /* the worker said it is starting: wait as it asks, at most twice, then run once more */
         feaRun.stage = L(`the CalculiX worker is starting; running again in ${e.retryAfter} s (try ${attempt + 2} of 3)`, `worker CalculiX sedang mulai; dijalankan lagi dalam ${e.retryAfter} s (percobaan ${attempt + 2} dari 3)`); renderCad();
         await new Promise((ok) => setTimeout(ok, e.retryAfter * 1000)); if (ctl.signal.aborted) throw e; } }
@@ -17055,7 +17173,7 @@ function feaPanel() {
       h('button', { class: 'chip', 'data-do': 'feaCancel', onclick: () => { if (r.ctl) r.ctl.abort(); } }, L('Cancel', 'Batal'))));
     else if (r.status === 'cancelled') pr.append(h('div', { class: 'warnbox', 'data-fea': 'cancelled' }, L(`Stopped after ${f(r.secs || 0, 1)} s. Nothing here is a result.`, `Dihentikan setelah ${f(r.secs || 0, 1)} s. Tidak ada hasil di sini.`)));
     else if (r.status === 'notready') pr.append(h('div', { class: 'warnbox' }, L('The solver did not answer part FEA (POST /part-check) just now (asleep, deploying or out of reach). The setup is saved with the part: press Run again in a minute.', 'Solver belum punya FEA part (POST /part-check). Setup tersimpan bersama part dan akan jalan begitu solver merilisnya.')));
-    else if (r.status === 'error') pr.append(h('div', { class: 'warnbox bad' }, L('FEA failed: ', 'FEA gagal: ') + r.err));
+    else if (r.status === 'error') pr.append(h('div', { class: 'warnbox bad', 'data-fea': 'error' }, L('FEA failed: ', 'FEA gagal: ') + r.err));
     else { const o = r.out, R = o.res, ss = feaScreenState({ sf: o.sf, df: +s.sf || 2, screening: o.screening }), ok = ss.key === 'pass', cv = R.mesh_convergence || R.convergence, vol = R.volume || {}, mat = R.material || {}, prov = feaProvenance(R, mat);
       const chk = Array.isArray(R.checks) ? R.checks : R.checks && typeof R.checks === 'object' ? Object.entries(R.checks).map(([k, v]) => (typeof v === 'object' ? { name: k, ...v } : { name: k, ok: !!v })) : [];
       const li = (st, b, sub) => h('li', null, h('span', { class: 'cdot ' + st, 'aria-hidden': 'true' }), h('div', null, h('b', null, b), sub ? h('span', null, sub) : null));
@@ -25647,7 +25765,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
       return asmSnap(assyFaceTable(R, inf), a.info.filter((x) => x.ok && x.cid !== cid).map((x) => ({ cid: x.cid, name: (a.comps.find((q) => q.cid === x.cid) || {}).name, tab: assyFaceTable(R, x) })), d, Math.max(1.5, diag * 0.04)); },
     dragMode: (on) => { asmDrag = on ? { on: false } : null; asmClick = null; renderCad(); }, hoverAt: async (x, y) => { const hv = await assyHoverAt(x, y); return hv ? { cid: hv.cid, name: hv.name, type: hv.rec && hv.rec.type, r: hv.rec && hv.rec.r, rec: hv.rec ? { n: hv.rec.n || null } : null } : null; }, busy: () => assyBusy || asmReplyWait > 0,
     viewer: () => viewer, undo: () => asmUndoPlacement(), undoDepth: () => ((state.assy2 && state.assy2._undo) || []).length, patternArgs: () => ASM_ARGS.pattern, insertBolt: (M, len) => assyInsertBolt(M, len), autoMate: (m, t, type) => asmMateRun({ moving: m, target: t, type }), clashStats: () => state.assy2 && state.assy2.clashStats, pairCacheClear: () => ASM_PAIR_CACHE.clear(), turnAbout: (c, o, d, deg) => assyTurnAbout(c, o, d, deg), clickOpt: asmClickOpt,
-    nutWasher: (k, M) => assyInsertNutWasher(k, M), keyPart: (i) => stdKeyPart(i), sealPart: (i) => stdSealPart(i), clashFeatures: (x, y) => asmClashFeatures(state.assy2, x, y), drawing: () => asmDrawingSVG(state.assy2), STD_KEYS, STD_SEALS }, vis: { VIS, visModal, visShapeMatch }, tools: { cancelReq: () => partCancelReq, clearKernelCaches: () => { PART_SHAPES.clear(); ASM_MESH_CACHE.clear(); ASM_SHAPE_CACHE.clear(); ASM_STL_CACHE.clear(); if (typeof ASM_PAIR_CACHE !== 'undefined') ASM_PAIR_CACHE.clear(); }, feaFaces: () => { const m = feaMeshNow(); if (!m) return []; const map = feaTriFace(m); return [...new Set(Array.from(map))].filter((x) => x >= 0).map((id) => ({ face: id, desc: feaFaceDesc(m, map, id) })); }, featDefaults: (t) => Object.fromEntries(((typeof FEAT[t].fields === "function" ? FEAT[t].fields() : FEAT[t].fields) || []).map((x) => [x.k, x.def])), dxfToEnts: (t) => { let n = 0; return dxfToEnts(t, () => 'd' + (++n)); }, skImportDxf: (t, n) => skImportDxf(t, n), feaPressure: (x, v) => feaPressure(x, v), ribWhyOf: (n) => { for (const tab of RIBBON) for (const g of (tab[3] || [])) for (const t of ((g && g[1]) || [])) if (t && t.n === n) return ribWhy(t); return null; }, pipeBom: () => pipeBomShow(), pipeSpool: () => pipeSpool(state.part && state.part.features), mouldTools: () => ((lastKernelBuild && lastKernelBuild.tools) || []).map((x) => ({ name: x.name, vol: lastKernelBuild.R.measureVolume(x.shape) })), exportMould: () => exportMould(), sheet2: (o) => partSheet2SVG(state.part, o), partBusy: () => partBusy, partSeq: () => partSeq, p1Solve: (e, r, d) => p1Solve(e, r, d), p1Conflicts: (e, r, d) => p1Conflicts(e, r, d), p1TryAdd: (a, x) => p1TryAdd(a, x), splineSegs: (pts) => p1SplineSegs({ pts }), formFields: () => FEAT.form.fields, openPartFea: () => ribAct('partFea'), autoFixBox, libPart, LIB_PARTS, requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
+    nutWasher: (k, M) => assyInsertNutWasher(k, M), keyPart: (i) => stdKeyPart(i), sealPart: (i) => stdSealPart(i), clashFeatures: (x, y) => asmClashFeatures(state.assy2, x, y), drawing: () => asmDrawingSVG(state.assy2), STD_KEYS, STD_SEALS }, vis: { VIS, visModal, visShapeMatch }, tools: { cancelReq: () => partCancelReq, lastSanityPost: () => lastSanityPost, clearKernelCaches: () => { PART_SHAPES.clear(); ASM_MESH_CACHE.clear(); ASM_SHAPE_CACHE.clear(); ASM_STL_CACHE.clear(); if (typeof ASM_PAIR_CACHE !== 'undefined') ASM_PAIR_CACHE.clear(); }, feaFaces: () => { const m = feaMeshNow(); if (!m) return []; const map = feaTriFace(m); return [...new Set(Array.from(map))].filter((x) => x >= 0).map((id) => ({ face: id, desc: feaFaceDesc(m, map, id) })); }, featDefaults: (t) => Object.fromEntries(((typeof FEAT[t].fields === "function" ? FEAT[t].fields() : FEAT[t].fields) || []).map((x) => [x.k, x.def])), dxfToEnts: (t) => { let n = 0; return dxfToEnts(t, () => 'd' + (++n)); }, skImportDxf: (t, n) => skImportDxf(t, n), feaPressure: (x, v) => feaPressure(x, v), ribWhyOf: (n) => { for (const tab of RIBBON) for (const g of (tab[3] || [])) for (const t of ((g && g[1]) || [])) if (t && t.n === n) return ribWhy(t); return null; }, pipeBom: () => pipeBomShow(), pipeSpool: () => pipeSpool(state.part && state.part.features), mouldTools: () => ((lastKernelBuild && lastKernelBuild.tools) || []).map((x) => ({ name: x.name, vol: lastKernelBuild.R.measureVolume(x.shape) })), exportMould: () => exportMould(), sheet2: (o) => partSheet2SVG(state.part, o), partBusy: () => partBusy, partSeq: () => partSeq, p1Solve: (e, r, d) => p1Solve(e, r, d), p1Conflicts: (e, r, d) => p1Conflicts(e, r, d), p1TryAdd: (a, x) => p1TryAdd(a, x), splineSegs: (pts) => p1SplineSegs({ pts }), formFields: () => FEAT.form.fields, openPartFea: () => ribAct('partFea'), autoFixBox, libPart, LIB_PARTS, requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
 /* D4: expose the API only after kernel/sanity.mjs (and its hashed catalog) has loaded, so every spec and door sees
  * the same shared judge from the first call. */
