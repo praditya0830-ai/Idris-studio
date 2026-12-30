@@ -113,6 +113,11 @@ check('EN 10253-2 DN50 equal tee: centre-to-end 64 mm → 128 mm along the run',
 check('EN 558 series 1 DN80 valve: face-to-face 310 mm, body labelled an assumed envelope', () => ok(!va.err && va.F.FTF === 310 && near(va.F.length_along_mm, 310, 1e-6) && /assumed/.test(va.feats[0].note), JSON.stringify(va.F)));
 check('a tee size not in the sourced table (DN100) is refused as not_checked, not scaled', () => ok(/not_checked/.test(bad.err || ''), bad.err));
 
+/* ---------- Volute Casing default build (retest: "measured mass, or a loud failure") ---------- */
+const vd = await page.evaluate(() => window.__idris.tools.featDefaults('volute'));
+const vo = await build([{ id: 'v', type: 'volute', p: vd }]);
+check('Volute Casing with its defaults builds and is measured (volume and mass from the kernel)', () => ok(!errsOf(vo) && vo.vol > 0 && vo.mass > 0 && /Geometry only/.test(vo.feats[0].note || ''), `${errsOf(vo)} ${vo.vol} ${vo.mass}`));
+
 check('no page errors', () => ok(errs.length === 0, errs.slice(0, 3).join(' | ')));
 await browser.close();
 const nbad = results.filter((r) => !r[0]);
