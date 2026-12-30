@@ -14535,7 +14535,10 @@ async function asmAfterInsert(c, pr) {
   if (!c._enclosed && inf.vol > 0 && hidden > 0.01 && hidden < 0.02 * inf.vol && by) {
     /* a small overlap where it landed (a part whose geometry dips below its origin): lifted straight up onto the top of
        the part it overlaps, X and Y kept, so "clear" is true */
-    const from = [...c.t], lift = by.bounds[1][2] - inf.bounds[0][2];
+    /* onto the highest earlier part under its outline, so the lift never puts it into a third one */
+    const xy = (p0, q0) => !(p0[1][0] < q0[0][0] || q0[1][0] < p0[0][0] || p0[1][1] < q0[0][1] || q0[1][1] < p0[0][1]);
+    const under = others.filter((o) => xy(inf.bounds, o.bounds)), topZ = Math.max(...under.map((o) => o.bounds[1][2])), top = under.find((o) => o.bounds[1][2] === topZ) || by;
+    const from = [...c.t], lift = topZ - inf.bounds[0][2]; by = top;
     if (lift > 0) { c.t = [c.t[0], c.t[1], +(c.t[2] + lift).toFixed(3)]; const byName0 = (a.comps.find((x) => x.cid === by.cid) || {}).name || '?';
       await assyRebuild(false);
       return say(para(L(`Added ${c.name} (${a.comps.length} components): where it landed it overlapped ${byName0} by ${f(hidden, 1)} mm³, so it was lifted ${f(lift, 2)} mm onto the top of ${byName0}: now at X ${f(c.t[0], 1)}, Y ${f(c.t[1], 1)}, Z ${f(c.t[2], 1)} (was Z ${f(from[2], 1)}), clear of it.`,
@@ -14600,7 +14603,9 @@ const assyColourCss = (i, fastener) => 'rgb(' + assyColour(i, fastener).map((v) 
 let assyRebuildChain = Promise.resolve();
 function assyRebuild(fit) { const p = assyRebuildChain.then(() => assyRebuildNow(fit)).catch((e) => { if (window.idrisReport) window.idrisReport(e, 'assyRebuild'); }); assyRebuildChain = p; return p; }
 async function assyRebuildNow(fit) {
-  const a = state.assy2; if (!a) return; assyBusy = true; partCancelReq = false; renderCad(); const _t0 = performance.now(); setDoneWorking(0, a.comps.length);
+  /* 30 Dec: a rebuild invalidates the last interference result until the check of this geometry has run (the auto
+     check now runs beside the rebuild, and a stale "done" let the Checks bar be read before it) */
+  const a = state.assy2; if (!a) return; assyBusy = true; partCancelReq = false; a.clashDone = false; renderCad(); const _t0 = performance.now(); setDoneWorking(0, a.comps.length);
   let asmStopped = null;
   const parts = [], info = [], viewCids = []; let relinked = false;
   /* Manual test 1–10 v2 (25 Dec): the build caption is for a new or grown assembly; a move, mate or drag of the
