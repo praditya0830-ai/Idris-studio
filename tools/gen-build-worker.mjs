@@ -55,7 +55,7 @@ function refs(node, out = new Set()) {
 }
 
 const PROVIDED = new Set(['kernel', 'state']);             // given by the worker
-const roots = ['buildPart', 'shapeHolesZ'];
+const roots = ['buildPart', 'shapeHolesZ', 'partDrawData'];
 const need = new Set(); const stack = [...roots];
 while (stack.length) {
   const n = stack.pop(); if (need.has(n) || PROVIDED.has(n) || !decls.has(n)) continue;
@@ -83,7 +83,7 @@ export function makeBuilder(R, opts = {}) {
   var state = Object.assign({ part: null, lang: 'en' }, opts.state || {});
   var __buildProgress = opts.progress || null;
 ${chunks.join('\n')}
-  return { buildPart, shapeHolesZ, state, CAT: (typeof CAT !== 'undefined' ? CAT : null), mouldHoles: (typeof mouldHoles !== 'undefined' ? mouldHoles : null) };
+  return { buildPart, shapeHolesZ, state, CAT: (typeof CAT !== 'undefined' ? CAT : null), mouldHoles: (typeof mouldHoles !== 'undefined' ? mouldHoles : null), partDrawData: (typeof partDrawData !== 'undefined' ? partDrawData : null) };
 }
 `;
 const target = root + 'kernel/build-worker.mjs';
