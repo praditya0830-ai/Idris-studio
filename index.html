@@ -13012,7 +13012,7 @@ function renderPartCad() {
   /* manual path (20 Dec): undo, and the way to a second, separate component */
   if (!p.gen) lf.append(h('div', { class: 'pact', id: 'manualBar', style: 'padding:6px 12px;flex-wrap:wrap' },
     h('button', { class: 'chip', id: 'partUndoBtn', disabled: partBusy || !partCanUndo(), title: 'Ctrl+Z', onclick: () => partUndo() }, L('Undo', 'Batalkan')),
-    p.forAssy ? h('button', { class: 'chip primary', id: 'finishCompBtn', disabled: partBusy, onclick: () => finishComponent() }, L('Add to assembly', 'Tambah ke assembly'))
+    p.forAssy ? h('button', { class: 'chip primary', id: 'finishCompBtn', 'data-queued': finishQueued ? '1' : undefined, onclick: () => finishComponent() }, finishQueued ? L('Adding when the build ends…', 'Ditambahkan setelah build selesai…') : L('Add to assembly', 'Tambah ke assembly'))
       : h('button', { class: 'chip', id: 'newCompBtn', disabled: partBusy || !p.features.length, onclick: () => newComponent() }, L('New component', 'Komponen baru'))));
   lf.append(h('div', { class: 'lpsep' }));
   lf.append(lpProperties());
@@ -15641,7 +15641,9 @@ async function asmAutoMateRun(mc, tc, type) {
   a.lastMate = { moving: mc.cid, target: tc.cid, from: old };
   await assyRebuild(false);
   if (a._autoClash) { asmReplyWait++; renderCad(); try { await a._autoClash; } finally { asmReplyWait--; renderCad(); } }   /* the reply names the interference result; the page stays live while it runs in the second kernel */
-  const tight = await asmTightenAfterMate(a, mc, tc, res.kind);
+  /* a component the mate did not move (it already sat right) is never slid by the overlap check either: an overlap
+     there is reported, not "fixed" by moving the seat */
+  const tight = await asmTightenAfterMate(a, mc, tc, res.kind, { noSlide: Math.hypot(...res.delta) < 5e-4 });
   const clash = (a.clash || []).filter((x) => x.a === mc.name || x.b === mc.name);
   say(para(L(`Mated, ${what}.${tight.text}${a.clashDone ? (clash.length ? ` Interference: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3${x.fit ? ' (' + x.fit + ')' : ''}`).join('; ')}.` : ' Interference: none (OpenCascade common volume).') : ''}`,
     `Ter-mate, ${what}.${tight.text}${a.clashDone ? (clash.length ? ` Interferensi: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3${x.fit ? ' (' + x.fit + ')' : ''}`).join('; ')}.` : ' Interferensi: tidak ada (volume irisan OpenCascade).') : ''}`), 'm'),
@@ -15697,9 +15699,10 @@ async function asmTighten(R, a, mc, tc, kind) {
   return { v0, v1: v0, slid: 0, why: list.length ? 'noseat' : 'nofaces' };
 }
 /** after a mate: tighten it, rebuild when it slid, and give the sentence the reply carries */
-async function asmTightenAfterMate(a, mc, tc, kind) {
+async function asmTightenAfterMate(a, mc, tc, kind, opt) {
   const R = await kernel(); asmReplyWait++; renderCad(); let r;
   try { r = await asmTighten(R, a, mc, tc, kind); } finally { asmReplyWait--; }
+  if (r && r.slid && opt && opt.noSlide) r = { ...r, slid: 0, why: 'seated' };
   if (!r) return { text: '', clean: false };
   if (r.err) return { text: L(` The overlap check could not run (${r.err.slice(0, 120)}), so this mate is not confirmed clean.`, ` Cek overlap tidak bisa jalan (${r.err.slice(0, 120)}), jadi mate ini belum terbukti bersih.`), clean: false };
   if (!(r.v0 > 0.01)) return { text: L(' Overlap with the target: 0 mm³ (OpenCascade common volume): tight and clean.', ' Overlap dengan tujuan: 0 mm³ (volume irisan OpenCascade): rapat dan bersih.'), clean: true };
@@ -15710,7 +15713,8 @@ async function asmTightenAfterMate(a, mc, tc, kind) {
     return { text: L(` It overlapped ${tc.name} by ${f(r.v0, 2)} mm³, so it slid ${f(Math.abs(r.slid), 3)} mm along the axis until a flat face sat on the facing face of ${tc.name}: overlap now ${f(r.v1, 3)} mm³ (OpenCascade common volume), tight and clean.`,
       ` Tadinya overlap ${f(r.v0, 2)} mm³ dengan ${tc.name}, jadi digeser ${f(Math.abs(r.slid), 3)} mm sepanjang sumbu sampai muka datarnya duduk di muka ${tc.name}: overlap kini ${f(r.v1, 3)} mm³ (volume irisan OpenCascade), rapat dan bersih.`), clean: true, slid: r.slid };
   }
-  const why = r.why === 'flat' ? L('a flat-face mate has no free direction to slide without leaving the face', 'mate muka datar tidak punya arah bebas tanpa meninggalkan muka')
+  const why = r.why === 'seated' ? L('it was already seated where it is, so IDRIS does not slide it to hide the overlap', 'komponen ini sudah duduk di tempatnya, jadi IDRIS tidak menggesernya untuk menyembunyikan overlap')
+    : r.why === 'flat' ? L('a flat-face mate has no free direction to slide without leaving the face', 'mate muka datar tidak punya arah bebas tanpa meninggalkan muka')
     : r.why === 'noseat' ? L('no seat along the axis is free of overlap (a press fit or a part that is too long)', 'tidak ada dudukan di sepanjang sumbu yang bebas overlap (press fit atau part terlalu panjang)')
       : L('no flat face square to the axis to seat on', 'tidak ada muka datar tegak lurus sumbu untuk duduk');
   return { text: L(` NOT CLEAN: ${mc.name} still overlaps ${tc.name} by ${f(r.v0, 2)} mm³ (OpenCascade common volume): ${why}. Check the sizes, or Undo.`, ` BELUM BERSIH: ${mc.name} masih overlap ${f(r.v0, 2)} mm³ dengan ${tc.name} (volume irisan OpenCascade): ${why}. Cek ukurannya, atau Undo.`), clean: false, overlap: r.v0 };
@@ -16063,7 +16067,16 @@ function renderAssyCad() {
 /* ---- hooks: render priority, ribbon tools, tree */
 { const rc = renderCad; renderCad = function () { if (state.assy2 && isCad()) { renderAssyCad(); renderRibbon(); return; } return rc.apply(this, arguments); };
   const ra = ribAct; ribAct = function (act, name) {
-    if (act === 'asmInsert') { if (!state.assy2) assyStart(); return assyPicker(); }
+    if (act === 'asmInsert') {
+      /* Muse 30 Dec (4169199), design 04: Insert Component pressed while a new component of an assembly was still open
+         started a separate assembly from that component (assyStart), so the parts inserted next did not land in the
+         gearbox. The open component goes into its own assembly first (queued if it is still building), then the
+         picker opens there; a component that cannot go in yet says why and nothing else happens. */
+      if (!state.assy2 && state.part && state.part.forAssy) {
+        return (async () => { const nm = state.part.name; await finishComponent();
+          if (state.assy2) return assyPicker();
+          say(para(L(`Insert Component waits: “${nm}” is not in its assembly yet (see the message above). Add it, or press New component, then insert.`, `Insert Component menunggu: “${nm}” belum masuk ke assembly-nya (lihat pesan di atas). Tambahkan dulu, atau tekan New component, lalu insert.`), 'm')); })(); }
+      if (!state.assy2) assyStart(); return assyPicker(); }
     if (act === 'asmNewComp') return newComponent();
     if (act === 'asmAuto') { if (!state.assy2) { assyStart(); return assyPicker(); } return assyAuto(); }
     if (act === 'asmBolt') { if (!state.assy2) assyStart(); return assyPicker(); }
@@ -16123,6 +16136,7 @@ function assyMassSummary(a) {
     parts: rows.filter((r) => r.c.src === 'part').reduce((s, r) => s + (r.g || 0), 0), fasteners: rows.filter((r) => r.c.src !== 'part').length };
 }
 async function newComponent() {
+  if (finishQueued) await finishQueued;   /* an Add to assembly that waits for its build goes in first */
   if (state.busy || assyBusy) return;
   /* Muse 30 Dec (51cdd35), design 06: a component whose step failed (a bevel over b ≤ Re/3) cannot be added; pressing
      New component then started a NEW assembly from that failed part, so the assembly "reset" (Assembly 1 … 7, 3 parts
@@ -16154,8 +16168,20 @@ async function newComponent() {
     `Komponen baru “${state.part.name}”: body terpisah dari “${a.name}”, tidak menyatu dengan ${first}. Bangun (Box, Hole Wizard…), lalu tekan Tambah ke assembly: komponen ditaruh di atas tumpukan, dan Auto Assembly menyejajarkan lubang serta memasang baut.`)),
     chips([{ label: L('Add to assembly', 'Tambah ke assembly'), fn: () => finishComponent() }]));
 }
+/* Muse 30 Dec (4169199): "Add to assembly" clicked while the kernel was still building did nothing (the button was
+   grey, the click was dropped without a word), and the next step, New component, then kept the component aside as a
+   saved part. The button is never grey for a build: a click during one is kept, said at once, and done as soon as
+   the build ends (a second click while it waits does nothing more). */
+let finishQueued = null;
 async function finishComponent() {
   const p = state.part; if (!p || !p.forAssy) return;
+  if (finishQueued) return finishQueued;
+  if (partBusy) {
+    say(h('p', { class: 'm', 'data-asm-add': 'queued' }, L(`${p.name || 'This component'} is still building: it goes into the assembly as soon as its build ends (nothing is lost; you can keep working).`, `${p.name || 'Komponen ini'} masih dibangun: masuk ke assembly begitu build-nya selesai (tidak ada yang hilang; kamu bisa lanjut bekerja).`)));
+    finishQueued = (async () => { try { while (partBusy) await new Promise((r) => setTimeout(r, 120)); } finally { finishQueued = null; }
+      if (state.part === p && p.forAssy) return finishComponent(); })();
+    renderCad(); return finishQueued;
+  }
   if (!p.features.length && !p.gen) return say(para(L('This component is still empty: build it first (Box, Cylinder, Sketch…).', 'Komponen ini masih kosong: bangun dulu (Box, Cylinder, Sketch…).'), 'm'));
   if (p.features.some((f) => f.err)) { const why = p.features.map((f, i) => f.err ? `${i + 1}. ${FEAT[f.type] ? L(FEAT[f.type].en, FEAT[f.type].id) : f.type}: ${String(f.err).slice(0, 220)}` : null).filter(Boolean).join(' · ');
     return say(para(L(`A feature of this component failed, fix it before it goes into the assembly — ${why}`, `Ada fitur komponen ini yang gagal, perbaiki dulu sebelum masuk assembly — ${why}`), 'm')); }
@@ -16408,8 +16434,31 @@ async function asmClickMateRun(movingPick, targetPick) {
   else if (F0(fm) && !F0(ft)) { const alt = flatOf(ti, targetPick.pt, fm.n); if (alt) { subst.push(L(`${tc.name}: its flat face facing the moving part was used`, `${tc.name}: muka datarnya yang menghadap part yang digerakkan dipakai`)); ftU = alt; } }
   else if (!R0(fm) && !F0(fm) && !R0(ft) && !F0(ft)) { const a1 = roundOf(mi, movingPick.pt, null), a2 = a1 && roundOf(ti, targetPick.pt, a1.d);
     if (a1 && a2) { subst.push(L(`neither clicked face has an axis, so the round faces nearest the clicks were used (${mc.name} Ø ${f(2 * a1.r, 3)}, ${tc.name} Ø ${f(2 * a2.r, 3)})`, `kedua muka yang diklik tidak punya sumbu, jadi muka bulat terdekat yang dipakai (${mc.name} Ø ${f(2 * a1.r, 3)}, ${tc.name} Ø ${f(2 * a2.r, 3)})`)); fmU = a1; ftU = a2; } }
-  const res = assyMateDelta(fmU, ftU, asmClickOpt);
+  /* Muse 30 Dec (4169199): a click mate moved seats that were already right. A bearing that already sat in its bore
+     slid along the axis "to the middle" (110.5 mm), and a cover sitting on its housing went 232 mm along X because the
+     curved face clicked on it was swapped for its far end face (Component 2 extrusion surface → Part1 flat +X). Now:
+     a round pair that already overlaps along the axis keeps its axial position (only the axis is lined up), and a
+     swapped face is never used to drag a component off a part it already touches: that click is refused, said, and
+     nothing moves. */
+  const axialOverlap = (m, t) => { if (!m || !t || !m.o || !t.o || !t.d) return 0; const c = v3dot(m.d, t.d), s = Math.sign(c) || 1, mo = v3dot(m.o, t.d), to = v3dot(t.o, t.d);
+    const a0 = mo + Math.min(s * m.lo, s * m.hi), a1 = mo + Math.max(s * m.lo, s * m.hi), b0 = to + t.lo, b1 = to + t.hi; return Math.min(a1, b1) - Math.max(a0, b0); };
+  const R0b = (x) => x && x.type === 'CYLINDRE';
+  /* already seated = on the axis already (within 0.5 mm) and inside it along the axis; a part that is off the axis is
+     still slid to the middle as the panel option says (a pin dropped beside its bore) */
+  const offAxis = (m, t) => { const w = t.o.map((x, k) => x - m.o[k]), a1 = v3dot(w, t.d); return Math.hypot(...w.map((x, k) => x - a1 * t.d[k])); };
+  const engaged = R0b(fmU) && R0b(ftU) && fmU.o && ftU.o && Math.abs(v3dot(fmU.d, ftU.d)) > 0.9999 && axialOverlap(fmU, ftU) > 1e-3 && offAxis(fmU, ftU) <= 0.5;
+  const optUse = engaged && asmClickOpt.axial !== 'keep' ? { axial: 'keep' } : asmClickOpt;
+  const res = assyMateDelta(fmU, ftU, optUse);
+  if (engaged && !res.refuse) res.kept = true;
   if (subst.length && !res.refuse) res.subst = subst.join('; ');
+  const bbOf = (inf) => inf && inf.bounds, touching = (() => { const p0 = bbOf(mi), q0 = bbOf(ti); if (!p0 || !q0) return false; const g = 0.05;
+    return [0, 1, 2].every((k) => p0[0][k] <= q0[1][k] + g && q0[0][k] <= p0[1][k] + g); })();
+  if (!res.refuse && subst.length && res.kind !== 'concentric' && touching && Math.hypot(...res.delta) > 0.05) {
+    asmClick = { step: 1, last: asmClick && asmClick.last }; renderCad();
+    const away = f(Math.hypot(...res.delta), 3);
+    return say(h('div', { class: 'warnbox', 'data-cm-refused': 'swap' }, L(`Not mated, nothing moved: ${mc.name} already touches ${tc.name}. The face you clicked (${NMf(fm)} on ${mc.name}${ft !== ftU ? `, ${NMf(ft)} on ${tc.name}` : ''}) is not flat, and the only flat face IDRIS could swap in is ${away} mm away, so the mate would pull ${mc.name} ${away} mm off where it sits now. Click the flat face you want to touch directly.`,
+      `Tidak di-mate, tidak ada yang bergeser: ${mc.name} sudah menempel di ${tc.name}. Muka yang diklik (${NMf(fm)} di ${mc.name}${ft !== ftU ? `, ${NMf(ft)} di ${tc.name}` : ''}) tidak datar, dan satu-satunya muka datar pengganti berjarak ${away} mm, jadi mate ini akan menarik ${mc.name} ${away} mm dari tempat duduknya sekarang. Klik langsung muka datar yang ingin ditempelkan.`)));
+  }
   if (res.refuse) {
     const nm = (t) => t === 'PLANE' ? L('flat', 'datar') : t === 'CYLINDRE' ? L('round (cylinder)', 'bulat (silinder)') : String(t || '?').toLowerCase();
     const why = { angle: L(`the two flat faces are ${f(res.angle, 1)}° apart, not parallel. Rotate ${mc.name} first (Move / Rotate), then mate.`, `kedua muka datar berselisih ${f(res.angle, 1)}°, tidak sejajar. Putar ${mc.name} dulu (Move / Rotate), lalu mate.`),
@@ -16427,7 +16476,7 @@ async function asmClickMateRun(movingPick, targetPick) {
       : !res.tHole && res.mHole ? (dD <= 0 ? L(`clearance ${f(-dD, 3)} mm on diameter`, `celah ${f(-dD, 3)} mm di diameter`) : L(`interference ${f(dD, 3)} mm on diameter (press fit)`, `interferensi ${f(dD, 3)} mm di diameter (press fit)`))
         : L(`diameter difference ${f(Math.abs(dD), 3)} mm`, `selisih diameter ${f(Math.abs(dD), 3)} mm`); })() : '';
   const what = res.kind === 'concentric'
-    ? L(`concentric: ${mc.name} Ø ${f(2 * res.rm, 3)} mm on the axis of ${tc.name} Ø ${f(2 * res.rt, 3)} mm (moved ${f(res.gap, 3)} mm sideways${res.slide ? `, ${f(Math.abs(res.slide), 3)} mm along the axis to sit in the middle` : ''}; ${fit})`, `konsentris: ${mc.name} Ø ${f(2 * res.rm, 3)} mm di sumbu ${tc.name} Ø ${f(2 * res.rt, 3)} mm (digeser ${f(res.gap, 3)} mm ke samping${res.slide ? `, ${f(Math.abs(res.slide), 3)} mm searah sumbu ke tengah` : ''}; ${fit})`)
+    ? L(`concentric: ${mc.name} Ø ${f(2 * res.rm, 3)} mm on the axis of ${tc.name} Ø ${f(2 * res.rt, 3)} mm (${res.kept && res.gap < 5e-4 ? 'already on that axis and inside it along the axis, so it stays where it is: not moved' : `moved ${f(res.gap, 3)} mm sideways${res.slide ? `, ${f(Math.abs(res.slide), 3)} mm along the axis to sit in the middle` : res.kept ? ', and it already sits inside it along the axis, so it stays where you placed it along the axis (not slid)' : ''}`}; ${fit})`, `konsentris: ${mc.name} Ø ${f(2 * res.rm, 3)} mm di sumbu ${tc.name} Ø ${f(2 * res.rt, 3)} mm (${res.kept && res.gap < 5e-4 ? 'sudah di sumbu itu dan sudah masuk sepanjang sumbunya, jadi tetap di tempatnya: tidak bergeser' : `digeser ${f(res.gap, 3)} mm ke samping${res.slide ? `, ${f(Math.abs(res.slide), 3)} mm searah sumbu ke tengah` : res.kept ? ', dan sudah masuk sepanjang sumbunya, jadi posisi aksialnya tetap (tidak digeser)' : ''}`}; ${fit})`)
     : res.kind === 'coincident' ? L(`coincident: the flat face of ${mc.name} now touches the flat face of ${tc.name} (moved ${f(res.gap, 3)} mm along the normal)`, `coincident: muka datar ${mc.name} kini menempel di muka datar ${tc.name} (digeser ${f(res.gap, 3)} mm searah normal)`)
       : L(`aligned: the two flat faces point the same way, so ${mc.name}'s face is now in the plane of ${tc.name}'s face (flush, moved ${f(res.gap, 3)} mm). For touching faces pick a face that faces the target`, `sejajar: kedua muka datar menghadap arah yang sama, jadi muka ${mc.name} kini satu bidang dengan muka ${tc.name} (rata, digeser ${f(res.gap, 3)} mm). Untuk muka yang bersentuhan pilih muka yang menghadap tujuan`);
   a.clickMates = a.clickMates || []; a.clickMates.push({ kind: res.kind, moving: mc.cid, target: tc.cid, faces: [fmU.i, ftU.i], ...(res.subst ? { subst: res.subst } : {}), delta: res.delta.map((x) => +x.toFixed(4)), rm: fmU.r, rt: ftU.r, mHole: !!fmU.hole, tHole: !!ftU.hole });
@@ -16451,7 +16500,7 @@ function asmClickMatePanel() {
     h('label', { class: 'skrow' }, h('span', null, L('Round on round', 'Bulat ke bulat')), h('select', { 'data-cm-axial': '1', onchange: (e) => { asmClickOpt.axial = e.target.value; } },
       h('option', { value: 'centre', selected: asmClickOpt.axial !== 'keep' }, L('Concentric and slide in to the middle', 'Konsentris dan masuk ke tengah')), h('option', { value: 'keep', selected: asmClickOpt.axial === 'keep' }, L('Concentric only (keep the axial position)', 'Konsentris saja (posisi aksial tetap)')))),
     h('div', { class: 'pact' }, asmClick.moving ? h('button', { class: 'chip', 'data-cm-reset': '1', onclick: () => { asmClick = { step: 1, last: asmClick.last }; renderCad(); } }, L('Pick the moving face again', 'Pilih ulang muka yang digerakkan')) : null,
-      asmClick.last ? h('button', { class: 'chip', 'data-cm-undo': '1', onclick: () => { const l = asmClick.last, c = a.comps.find((x) => x.cid === l.moving); if (c) { c.t = [...l.from]; a.clickMates = (a.clickMates || []).filter((m) => !(m.moving === l.moving && m.target === l.target)); a.clashDone = false; asmClick = { step: 1 }; assyRebuild(false); say(para(L(`Mate undone: ${c.name} is back where it was.`, `Mate dibatalkan: ${c.name} kembali ke posisi semula.`), 'm')); } } }, L('Undo last mate', 'Batalkan mate terakhir')) : null,
+      asmClick.last ? h('button', { class: 'chip', 'data-cm-undo': '1', onclick: () => { /* one Undo for every path (Muse 30 Dec: the panel's own undo put back only the moving part's position, and left the placement history behind it, so the next Undo did not match) */ asmClick = { step: 1 }; asmUndoPlacement(); } }, L('Undo last mate', 'Batalkan mate terakhir')) : null,
       h('button', { class: 'chip', onclick: () => { asmClick = null; viewer.setFaceSel(null, null); viewer.setHoverFace(null); assyHoverTip(0, 0, null); renderCad(); } }, L('Done', 'Selesai'))));
 }
 /** one click of the two-step mate, with the face under the pointer */
@@ -17264,6 +17313,15 @@ function feaPanel() {
     else { const o = r.out, R = o.res, ss = feaScreenState({ sf: o.sf, df: +s.sf || 2, screening: o.screening }), ok = ss.key === 'pass', cv = R.mesh_convergence || R.convergence, vol = R.volume || {}, mat = R.material || {}, prov = feaProvenance(R, mat);
       const chk = Array.isArray(R.checks) ? R.checks : R.checks && typeof R.checks === 'object' ? Object.entries(R.checks).map(([k, v]) => (typeof v === 'object' ? { name: k, ...v } : { name: k, ok: !!v })) : [];
       const li = (st, b, sub) => h('li', null, h('span', { class: 'cdot ' + st, 'aria-hidden': 'true' }), h('div', null, h('b', null, b), sub ? h('span', null, sub) : null));
+      /* Muse 30 Dec (4169199): a von Mises shown after "Meshing and solving (CalculiX)" came from the voxel screening
+         engine because the CalculiX worker did not answer. The engine is now said first, in its own box: a fallback
+         is never read as a CalculiX number. */
+      const eng = String(o.engine || R.engine || '').toLowerCase(), fellBack = /calculix worker did not answer/i.test(String(o.screeningReason || ''));
+      if (eng === 'voxel' || fellBack) pr.append(h('div', { class: 'warnbox', 'data-fea': 'voxel' }, fellBack
+        ? L(`Not a CalculiX result: the CalculiX worker did not answer (${String(o.screeningReason).replace(/^the CalculiX worker did not answer:\s*/i, '').split(';')[0]}), so these numbers come from the voxel screening engine: screening only, not a decision. Run again in a minute for the CalculiX solve.`,
+          `Bukan hasil CalculiX: worker CalculiX tidak menjawab (${String(o.screeningReason).replace(/^the CalculiX worker did not answer:\s*/i, '').split(';')[0]}), jadi angka ini dari engine voxel screening: hanya screening, bukan keputusan. Jalankan lagi semenit lagi untuk solve CalculiX.`)
+        : L('Voxel screening engine (not CalculiX): screening only, not a decision.', 'Engine voxel screening (bukan CalculiX): hanya screening, bukan keputusan.')));
+      else if (eng === 'calculix') pr.append(h('p', { class: 'hint', 'data-fea': 'calculix' }, L('Solved by CalculiX on the FEA worker.', 'Dihitung CalculiX di worker FEA.')));
       pr.append(h('ul', { class: 'gen-checks' },
         li(o.sf == null ? 'warn' : ss.dot, L('Safety factor', 'Safety factor') + ` ${o.sf != null ? f(o.sf, 2) : '—'}`
           + (ss.screening ? L(' · SCREENING — not converged, not a decision number', ' · SCREENING — belum konvergen, bukan angka keputusan') : ''),
