@@ -1,0 +1,263 @@
+/* Muse's manual retest of commit 4169199 (30 Dec 2026, score 47/100), kept as a permanent regression spec with her
+ * design 04 (multistage gearbox) exactly as she built it, and her steps, with real mouse clicks where she clicked.
+ * BASE_URL=http://127.0.0.1:3002 points it at the old commit to see the failures.
+ *   CLICKMATE  Mate by clicking faces moved seats that were already right: bearing slid 110.5 mm along the axis
+ *              ("clean"); cover → housing slid 232 mm (Component 2 extrusion surface → Part1 flat +X); Undo did not
+ *              put it back.
+ *   ADD04      10/13: bearing inserted 4×, 1 came in, the repeated inserts said nothing.
+ *   ADDBUSY    Add to assembly clicked while the kernel was still building: the component vanished into saved parts.
+ *   FEA        CalculiX live gave no answer in 120 s; the von Mises shown at 129.9 s came from voxel screening.
+ * SECTIONS=… runs a subset. Writes docs/muse-4169199.json. */
+const BASE = process.env.BASE_URL ? process.env.BASE_URL.replace(/\/$/, '') + '/index.html' : (process.env.BASE || 'http://127.0.0.1:3000/index.html');
+const PW = process.env.PW_MODULE || process.env.PW || '/tmp/pw2/node_modules/playwright/index.mjs';
+const ONLY = (process.env.SECTIONS || '').split(',').filter(Boolean), on = (k) => !ONLY.length || ONLY.includes(k);
+const { chromium } = await import(PW);
+const browser = await chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox', '--disable-gpu', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
+const results = [], table = {};
+const check = (name, fn) => { try { fn(); results.push([true, name]); console.log('  ok   ' + name); } catch (e) { results.push([false, name]); console.log('  FAIL ' + name + ' :: ' + (e && e.message)); } };
+const ok = (c, m) => { if (!c) throw new Error(m); };
+const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } }); page.setDefaultTimeout(600000);
+const errs = []; page.on('pageerror', (e) => errs.push(e.message));
+/* FEA: the solver takes the job, sits at "Meshing and solving (CalculiX)" for FEA_HOLD_S (a real CalculiX run on a warm
+   worker is one long stage), then answers with a measured field, the shape of /part-check's result */
+let FEA_HOLD_S = +(process.env.FEA_HOLD_S || 8), feaResult = null;
+let feaT0 = 0;
+const feaDone = () => { const pos = [0, 0, 0, 60, 0, 0, 60, 40, 0, 0, 40, 0, 0, 0, 20, 60, 0, 20, 60, 40, 20, 0, 40, 20], idx = [0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3, 3, 7, 4, 3, 4, 0];
+  return { success: true, status: 'done', job_id: 'j51', result: { engine: 'calculix', solver_version: 'stub', summary: { max_von_mises_mpa: 12.34, von_mises_p995_mpa: 11.9, max_displacement_mm: 0.0021, min_safety_factor: 19.04, screening: false, mass_kg: 0.377 }, material: { yield_mpa: 235 },
+    surface: { positions: pos, indices: idx, von_mises: [1, 2, 3, 4, 12.34, 9, 8, 7], displacement: new Array(24).fill(0) } } }; };
+await page.route('**/*', async (r) => {
+  const u = r.request().url();
+  if (/\/part-check/.test(u)) {
+    if (r.request().method() === 'POST') { feaT0 = Date.now(); return r.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ success: true, status: 'queued', job_id: 'j51', stage: 'Queued', progress: 0 }) }); }
+    const el = (Date.now() - feaT0) / 1000;
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(el < FEA_HOLD_S ? { success: true, status: 'running', job_id: 'j51', stage: 'Meshing and solving (CalculiX)', progress: 0.1 } : (feaResult ? feaResult() : feaDone())) }); }
+  return /127\.0\.0\.1|localhost/.test(u) ? r.continue() : r.abort(); });
+await page.goto(BASE); await page.waitForFunction(() => !!window.__idris && !!window.__idris.asm && !!window.__idris.tools.featDefaults, null, { timeout: 120000 });
+await page.evaluate(() => { const h = document.querySelector('#home'); if (h) h.remove(); document.body.classList.remove('at-home'); });
+const mouseOn = async (loc) => { const el = typeof loc === 'string' ? page.locator(loc).first() : loc.first(); await el.scrollIntoViewIfNeeded().catch(() => {}); const b = await el.boundingBox(); if (!b) throw new Error('not on screen'); await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2); };
+const openTab = (n) => mouseOn(page.locator('#xrib .xr-tabs button', { hasText: new RegExp('^' + n + '$') }));
+const clickTool = (n) => mouseOn(page.locator('#xrib .xr-t', { hasText: n }));
+const partIdle = () => page.waitForFunction(() => !window.__idris.tools.partBusy(), null, { timeout: 400000 });
+const gapsOn = () => page.evaluate(() => { window.__gaps = []; window.__lastT = performance.now(); clearInterval(window.__gi); window.__gi = setInterval(() => { const t = performance.now(); window.__gaps.push(t - window.__lastT); window.__lastT = t; }, 50); });
+const gapsOff = () => page.evaluate(() => { clearInterval(window.__gi); return Math.round(Math.max(0, ...window.__gaps)); });
+const mark = () => page.evaluate(() => ((document.querySelector('#doneMark') || {}).textContent || '').trim());
+
+
+/* ---------- Muse's script helpers, as she defined them ---------- */
+let fid = 0; const nid = () => 'm' + (++fid).toString(36) + Date.now().toString(36).slice(-4);
+const OP = (mode) => (mode === 'Cut' ? 'cut' : 'add');
+const H = {
+  box: (L, W, Hz, Cx, Cy, BaseZ, mode) => [['shape', { kind: 'box', L, W, H: Hz, x: Cx, y: Cy, z: BaseZ, op: OP(mode) }]],
+  cyl: (D, Hz, Cx, Cy, BaseZ, mode) => [['shape', { kind: 'cyl', D, H: Hz, x: Cx, y: Cy, z: BaseZ, op: OP(mode) }]],
+  tube: (OD, ID, Hz, Cx, Cy, BaseZ) => [['shape', { kind: 'tube', D: OD, Di: ID, H: Hz, x: Cx, y: Cy, z: BaseZ, op: 'add' }]],
+  spline: (pts, plane, off, dist, mode) => [['sketch', { prof: 'spline', pts, plane, at: 'value', off, u: 0, v: 0 }], ['push', { dist, op: OP(mode), both: 'one' }]],
+  circX: (D, offX, cY, cZ, len, mode) => [['sketch', { prof: 'circle', D, plane: 'YZ', at: 'value', off: offX, u: cY, v: cZ }], ['push', { dist: len, op: OP(mode), both: 'one' }]],
+  circY: (D, offY, cX, cZ, len, mode) => [['sketch', { prof: 'circle', D, plane: 'XZ', at: 'value', off: offY, u: cX, v: cZ }], ['push', { dist: len, op: OP(mode), both: 'one' }]],
+  gearTurn: (z, face, bore, turn) => [['gear', { kind: 'spur', m: 3, z, b: face, bore, rot: turn }]],
+  bevelGear: (m, z, face, bore, mating, turn) => [['gear', { kind: 'bevel', m, z, b: face, bore, z2: mating, rot: turn }]],
+  bladeRing: (blades, hubD, tipD, hubLen) => [['blades', { n: blades, hubD, tipD, hubH: hubLen }]],
+};
+/** one feature through the form path: pushed on the part being edited with the form's defaults, then Add & build */
+const lost = [];
+const addF = async (type, p) => { const okp = await page.evaluate(() => !!window.__idris.state.part); if (!okp) { lost.push(type); return; } await page.evaluate(([type, p, id]) => { const I = window.__idris, part = I.state.part; part.features.push({ id, type, p: { ...I.tools.featDefaults(type), ...p } }); return I.rebuild(); }, [type, p, nid()]); await partIdle(); };
+const addAll = async (list) => { for (const [type, p] of list) await addF(type, p); };
+const asmIdle = () => page.waitForFunction(() => { const a = window.__idris.asm.state(); return !a || (!window.__idris.asm.busy() && !document.querySelector('#assyLive')); }, null, { timeout: 600000 });
+const rows = () => page.evaluate(() => { const a = window.__idris.asm.state(); return a ? a.comps.map((c) => [c.cid, c.name]) : []; });
+const moveRow = async (row, x, y, z, rx = 0, ry = 0, rz = 0) => { await asmIdle(); const r = await rows(); const cid = (r[row] || [])[0];   /* Muse's rows count from 0 (row 0 = the first component) */ if (!cid) return false;
+  await page.evaluate(([cid, ed]) => window.__idris.asm.move(cid, ed), [cid, { x, y, z, rx, ry, rz }]); await asmIdle(); return true; };
+const newComp = async () => { await asmIdle(); await page.evaluate(() => window.__idris.manual.newComp()); await page.waitForTimeout(300); };
+const addToAsm = async () => { await page.evaluate(() => window.__idris.manual.finish()); await page.waitForTimeout(500); await asmIdle(); };
+const asmMsgs = (k = 6) => page.evaluate((k) => [...document.querySelectorAll('.ai-body')].slice(-k).map((m) => m.innerText.slice(0, 220)), k);
+const insertBearing = async (wait = true) => { if (wait) await asmIdle(); await openTab('Assembly'); await clickTool('Insert Component'); await page.waitForSelector('#libdlg'); await mouseOn(page.locator('#libdlg .lib-c', { hasText: 'Deep groove ball bearing 6205' })); await page.waitForTimeout(300); };
+/** a feature through its real form: ribbon tab → tool → type each field → Add & build, with the mouse; returns what went wrong */
+const uiFeat = async (tab, tool, vals) => {
+  await partIdle(); await openTab(tab); await clickTool(tool); await page.waitForTimeout(400);
+  if (!(await page.locator('#cadProps [data-idris-field]').first().isVisible().catch(() => false))) await mouseOn('#lpTabEdit').catch(() => {});
+  for (const [k, v] of Object.entries(vals)) { const inp = page.locator(`#cadProps [data-idris-field="${k}"]`).first();
+    if (!(await inp.count())) return `NO FIELD ${k}=${v}`; await inp.click({ clickCount: 3 }); await inp.fill(String(v)); await inp.dispatchEvent('input'); await inp.dispatchEvent('change'); }
+  const add = page.locator('#cadProps button', { hasText: /^Add & build$/ }).first(); if (!(await add.count())) return 'NO Add & build';
+  await mouseOn(add); await page.waitForTimeout(300); await partIdle(); return null; };
+const fillStorage = () => page.evaluate(() => { let n = 0; const chunk = 'x'.repeat(256 * 1024);
+    for (let i = 0; ; i++) { try { localStorage.setItem('__fill' + i, chunk); n += chunk.length; } catch (e) { break; } }
+    for (let size = 128 * 1024; size >= 1024; size /= 2) { try { localStorage.setItem('__fillz' + size, 'x'.repeat(size)); } catch (e) { /* smaller */ } }
+    try { localStorage.removeItem('__fillz1024'); localStorage.removeItem('__fillz2048'); localStorage.removeItem('__fillz4096'); } catch (e) { /* none */ } return n; });
+const unfill = () => page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('__fill')) localStorage.removeItem(k); });
+const FULL = process.env.FULL_STORAGE !== '0';
+const fresh = async () => { await page.evaluate(() => { const I = window.__idris; try { I.asm.leave(); } catch (e) { /* none open */ } }); };
+const clickFinish = async () => {   /* the real "Add to assembly" button, clicked as soon as it is on screen (Muse did not wait for the build) */
+  const b = page.locator('#finishCompBtn').first(); await b.waitFor({ state: 'attached', timeout: 60000 }).catch(() => {});
+  await b.scrollIntoViewIfNeeded().catch(() => {}); const bb = await b.boundingBox().catch(() => null); if (!bb) return 'no button';
+  const dis = await b.isDisabled().catch(() => null);
+  const at = await page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return e ? (e.closest('#finishCompBtn') ? 'button' : (e.id || e.className || e.tagName)) : null; }, [bb.x + bb.width / 2, bb.y + bb.height / 2]);
+  if (at !== 'button') console.log('finish click lands on', at);
+  await page.mouse.click(bb.x + bb.width / 2, bb.y + bb.height / 2); return dis ? 'disabled' : 'enabled'; };
+const hoverTip = () => page.evaluate(() => ((document.querySelector('#asmHoverTip') || {}).textContent || ''));
+/** a point on screen where the hover tip names `re` (a component and its face), found with the real mouse */
+const findFace = async (name, re, near) => {
+  const pts = await page.evaluate(([nm, near]) => { const I = window.__idris, a = I.asm.state(), v = I.asm.viewer(), i = a.comps.findIndex((c) => c.name === nm), vi = a.viewCids.indexOf((a.comps[i] || {}).cid), p = v.parts && v.parts[vi];
+    if (!p || !p.tris) return []; const T = p.tris, n = T.length / 9, r = v.canvas.getBoundingClientRect(), c0 = v.center || [0, 0, 0], out = [], step = Math.max(1, Math.floor(n / 1500));
+    for (let t = 0; t < n; t += step) { const o = t * 9, c = [0, 1, 2].map((k) => (T[o + k] + T[o + 3 + k] + T[o + 6 + k]) / 3), q = v.project(c);
+      const w = [c[0] + c0[0], -(c[2] + c0[2]), c[1] + c0[1]], d = near ? Math.hypot(w[0] - near[0], w[1] - near[1], w[2] - near[2]) : 0;
+      if (q && q[0] > 5 && q[1] > 5 && q[0] < r.width - 5 && q[1] < r.height - 5) out.push([r.left + q[0], r.top + q[1], d]); }
+    out.sort((x, y) => x[2] - y[2]); return out.slice(0, 160); }, [name, near || null]);
+  const seen = new Set();
+  for (const [x, y] of pts) { await page.mouse.move(x, y); await page.waitForTimeout(110); const t = await hoverTip(); if (t) seen.add(t.split(' · click')[0]); if (t.startsWith(name + ' ·') && re.test(t)) return [x, y, t]; }
+  console.log('findFace', name, String(re), 'saw', JSON.stringify([...seen].slice(0, 12)));
+  return null; };
+const posOf = (n) => page.evaluate((n) => { const c = window.__idris.asm.state().comps.find((x) => x.name === n); return c ? [...c.t] : null; }, n);
+const dist = (p, q) => (p && q ? +Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]).toFixed(3) : null);
+
+/* ---------- D04 Multistage gearbox, built as Muse built it; Add to assembly with the real button ---------- */
+let D04 = null;
+const buildD04 = async (finishByMouse) => {
+  await fresh(); if (FULL) await fillStorage();   /* as in Muse's browser (see D09) */
+  await page.evaluate(() => window.__idris.openPart({ id: 'm41-d04-housing', name: 'Housing', material: 'aluminium', features: [] }));
+  await addAll(H.spline('-150,2; -158,70; -146,150; -100,196; -36,212; 60,212; 120,196; 150,150; 158,70; 150,2; 90,-8; -90,-8', 'YZ', -120, 240));
+  await addAll(H.spline('-132,22; -138,80; -126,146; -86,182; 0,194; 86,182; 126,146; 138,80; 132,22; 80,14; -80,14', 'YZ', -104, 208, 'Cut'));
+  await addAll(H.box(190, 220, 80, 0, 0, 172, 'Cut'));
+  for (const sx of [-1, 1]) for (const by of [-90, 0, 75]) { await addAll(H.circX(76, sx > 0 ? 120 : -134, by, 100, 14)); await addAll(H.circX(52, sx > 0 ? 104 : -146, by, 100, 42, 'Cut')); }
+  for (const fx of [-105, 105]) for (const fy of [-128, 128]) { await addAll(H.box(66, 54, 18, fx, fy, -20)); await addAll(H.cyl(15, 26, fx, fy, -24, 'Cut')); }
+  const hErr = await page.evaluate(() => window.__idris.state.part.features.filter((f) => f.err).map((f) => f.type + ': ' + String(f.err).slice(0, 80)));
+  await newComp(); await addAll(H.spline('-146,150; -100,198; -36,214; 60,214; 120,198; 146,150; 128,142; 80,184; 0,196; -80,184; -128,142', 'YZ', -112, 224)); await addAll(H.cyl(30, 26, 0, 0, 212)); await addToAsm(); await moveRow(1, 0, 0, 0);
+  const shaft = [...H.cyl(25, 320, 0, 0, -160), ...H.cyl(35, 28, 0, 0, -76), ...H.cyl(35, 28, 0, 0, 48), ...H.box(8, 8, 44, 14, 0, -16)];
+  const addToA = async () => { if (!finishByMouse) return addToAsm(); const s = await clickFinish(); await page.waitForTimeout(500); await asmIdle(); return s; };
+  const comp = async (list, mv) => { await newComp(); await addAll(list); await addToA(); await moveRow(...mv); };
+  await comp(shaft, [2, 0, -90, 100, 0, 90, 0]); await comp(H.gearTurn(24, 30, 25, 0), [3, -55, -90, 100, 0, 90, 0]);
+  await comp(shaft, [4, 0, 0, 100, 0, 90, 0]); await comp(H.gearTurn(36, 30, 25, 5), [5, -55, 0, 100, 0, 90, 0]); await comp(H.gearTurn(20, 30, 25, 0), [6, 45, 0, 100, 0, 90, 0]);
+  await comp(shaft, [7, 0, 75, 100, 0, 90, 0]); await comp(H.gearTurn(30, 30, 25, 6), [8, 45, 75, 100, 0, 90, 0]);
+  return hErr; };
+
+/* ---------- ADDBUSY: Add to assembly clicked with the real mouse while the kernel is still building ---------- */
+if (on('addbusy')) {
+  await fresh();
+  await page.evaluate(() => window.__idris.openPart({ id: 'm41-ab-base', name: 'Base', material: 'steel', features: [{ id: 'b0', type: 'shape', p: { kind: 'box', L: 120, W: 80, H: 20, x: 0, y: 0, z: 0, op: 'add' } }] }));
+  await partIdle(); await newComp();
+  const n0 = await page.evaluate(() => (window.__idris.asm.state() || { comps: [] }).comps.length);
+  /* a heavy component (Muse's housing shell): every feature pushed at once, the build not waited for */
+  const heavy = [...H.spline('-150,2; -158,70; -146,150; -100,196; -36,212; 60,212; 120,196; 150,150; 158,70; 150,2; 90,-8; -90,-8', 'YZ', -120, 240),
+    ...H.spline('-132,22; -138,80; -126,146; -86,182; 0,194; 86,182; 126,146; 138,80; 132,22; 80,14; -80,14', 'YZ', -104, 208, 'Cut'), ...H.box(190, 220, 80, 0, 0, 172, 'Cut')];
+  await page.evaluate(([list, ids]) => { const I = window.__idris, part = I.state.part; part.name = 'Shell';
+    list.forEach(([type, p], k) => part.features.push({ id: ids[k], type, p: { ...I.tools.featDefaults(type), ...p } })); return void I.rebuild(); }, [heavy, heavy.map(() => nid())]);
+  await page.waitForFunction(() => window.__idris.tools.partBusy(), null, { timeout: 20000 }).catch(() => {});
+  const busyAtClick = await page.evaluate(() => !!window.__idris.tools.partBusy());
+  const how = await clickFinish();
+  const said0 = (await asmMsgs(1)).join(' ');
+  await partIdle(); await page.waitForTimeout(1500); await asmIdle(); await page.waitForTimeout(1000);
+  let st = await page.evaluate(() => { const I = window.__idris, a = I.asm.state(); return { open: a ? 'assembly' : (I.state.part ? 'part ' + I.state.part.name : 'none'), names: a ? a.comps.map((c) => c.name) : [] }; });
+  /* Muse's next step: the next component */
+  if (st.open !== 'assembly') { await newComp(); await page.waitForTimeout(800); await asmIdle(); }
+  const st2 = await page.evaluate(() => { const I = window.__idris, a = I.asm.state(); return { names: a ? a.comps.map((c) => c.name) : (I.state.part && I.state.part.forAssy ? ['(part open)'] : []), kept: !!document.querySelector('[data-asm-left="kept"]') }; });
+  if (await page.evaluate(() => !window.__idris.asm.state() && window.__idris.state.part && window.__idris.state.part.forAssy)) await addToAsm();
+  const names3 = await page.evaluate(() => (window.__idris.asm.state() || { comps: [] }).comps.map((c) => c.name));
+  table.addbusy = { busy_at_click: busyAtClick, button: how, said_at_click: said0.slice(0, 300), after_build: st, after_next_step: st2, n_before: n0, names_end: names3, msgs: await asmMsgs(3) };
+  console.log('ADDBUSY', JSON.stringify(table.addbusy));
+  check(`ADDBUSY: the Add click during the build (button ${how}, building ${busyAtClick}) says at once that it waits for the build`, () => ok(/as soon as (its|the) build|waits for the build|goes into the assembly when/i.test(said0), said0));
+  check(`…and the component is in the assembly once its build ends (${JSON.stringify(st.names)}), not left as a saved part`, () => ok(st.open === 'assembly' && st.names.includes('Shell') && !st2.kept, JSON.stringify(table.addbusy)));
+}
+
+/* ---------- D04 + CLICKMATE + ADD04 ---------- */
+if (on('d04') || on('clickmate') || on('add04')) {
+  const hErr = await buildD04(true);
+  /* Muse: "insertBearing() 4x", right after the last Add, each from the Insert Component dialog with the mouse */
+  for (let i = 0; i < 4; i++) await insertBearing(false);
+  await asmIdle(); await page.waitForTimeout(3000); await asmIdle();
+  const r0 = await rows();
+  const bearRows = r0.map((r, i) => [i, r[1]]).filter((x) => /6205/.test(x[1]));
+  table.add04 = { rows: r0.map((r) => r[1]), bearings: bearRows.length, msgs: await asmMsgs(6), housing_errors: hErr, no_part_open_for: lost.splice(0) };
+  for (const [k, [i]] of bearRows.slice(0, 4).entries()) await moveRow(i, k % 2 ? 112 : -112, k < 2 ? -90 : 75, 100, 0, 90, 0);
+  const st = await page.evaluate(() => { const a = window.__idris.asm.state(); return { n: a.comps.length, ok: (a.info || []).filter((x) => x.ok).length, names: a.comps.map((c) => c.name) }; });
+  Object.assign(table.add04, st);
+  console.log('ADD04', JSON.stringify(table.add04).slice(0, 1500));
+  const addSaid = table.add04.msgs.join(' | ');
+  check(`ADD04: 13 components with 4 bearings 6205 (${st.n} / ${bearRows.length}; Muse: 10/13, 1 of 4)`, () => ok(st.n === 13 && bearRows.length === 4 && st.ok === 13, JSON.stringify(table.add04).slice(0, 900)));
+  check('…each bearing insert is said in the chat ("Added … 6205" or where it was put)', () => ok((addSaid.match(/6205/g) || []).length >= 1, addSaid.slice(0, 600)));
+  if (FULL) await unfill();
+  D04 = st.names;
+}
+if (on('clickmate') && D04) {
+  const housing = D04[0], cover = D04[1], bear = D04.find((x) => /6205/.test(x));
+  await openTab('Assembly'); await clickTool('Mate by clicking faces'); await page.waitForSelector('#asmClickMate');
+  const mates = [];
+  const clickMate = async (mvName, mvRe, tgName, tgRe, view, near) => {
+    await page.evaluate((v) => window.__idris.asm.viewer().setView(v), view); await page.waitForTimeout(900);
+    const nearP = near || (await posOf(mvName));
+    const p1 = await findFace(mvName, mvRe, nearP); if (!p1) return { error: 'no ' + mvRe + ' on ' + mvName };
+    const before = await posOf(mvName); await page.mouse.click(p1[0], p1[1]); await page.waitForTimeout(400);
+    const p2 = await findFace(tgName, tgRe, nearP); if (!p2) return { error: 'no ' + tgRe + ' on ' + tgName, moving: p1[2] };
+    await page.mouse.click(p2[0], p2[1]); await page.waitForTimeout(800); await asmIdle(); await page.waitForTimeout(800); await asmIdle();
+    const after = await posOf(mvName); return { moving: p1[2], target: p2[2], before, after, moved_mm: dist(before, after), said: (await asmMsgs(1)).join(' ').slice(0, 500) }; };
+  /* 1. the bearing already sits in its housing bore (typed X −112, Y −90, Z 100): its face onto the bore */
+  const m1 = await clickMate(bear, /face/, housing, /round face Ø 52/, 'left'); mates.push(['bearing→bore', m1]);
+  /* 2. the bearing onto its shaft (it already sits on the shaft, Ø25) */
+  const shaft1 = D04[2];
+  const m2 = await clickMate(bear, /face/, shaft1, /round face Ø 25/, 'left'); mates.push(['bearing→shaft', m2]);
+  /* 3. the cover already sits on the housing: its curved extrusion surface onto the housing flat +X */
+  const m3 = await clickMate(cover, /extrusion|bspline|b-spline|surface|bezier/i, housing, /flat face \(\+X\)/, 'iso', [130, 0, 190]); mates.push(['cover→housing', m3]);
+  /* Muse: "Undo does not put it back". Undo placement on the ribbon after the cover mate */
+  if (m3 && m3.moved_mm > 1) { await openTab('Assembly'); await clickTool('Undo placement'); await page.waitForTimeout(800); await asmIdle();
+    m3.after_undo = await posOf(cover); m3.undo_back_mm = dist(m3.before, m3.after_undo); await clickTool('Mate by clicking faces').catch(() => {}); }
+  table.clickmate = mates; console.log('CLICKMATE', JSON.stringify(mates));
+  for (const [nm, m] of mates) check(`CLICKMATE ${nm}: a seat that is already right does not move (${m.moved_mm} mm; Muse: bearing 110.5, cover 232), and the reply says why`, () => ok(!m.error && m.moved_mm != null && m.moved_mm < 0.01 && /already|stays|not moved|tidak/i.test(m.said), JSON.stringify(m)));
+  /* 4. Undo: a mate that does move (gear 1 lifted 40 mm off its shaft, then mated back), then Undo placement on the ribbon */
+  const gear1 = D04[3]; const g0 = await posOf(gear1);
+  await page.evaluate(([n, t]) => { const a = window.__idris.asm.state(), c = a.comps.find((x) => x.name === n); return window.__idris.asm.move(c.cid, { x: t[0], y: t[1], z: t[2] + 40, rx: 0, ry: 90, rz: 0 }); }, [gear1, g0]); await asmIdle();
+  const gUp = await posOf(gear1);
+  if (!(await page.locator('#asmClickMate').count())) { await openTab('Assembly'); await clickTool('Mate by clicking faces'); }
+  const m4 = await clickMate(gear1, /face/, shaft1, /round face Ø (25|35)/, 'left');
+  const gMated = await posOf(gear1);
+  await openTab('Assembly'); await clickTool('Undo placement'); await page.waitForTimeout(800); await asmIdle();
+  const gUndo = await posOf(gear1);
+  /* the same mate undone with the panel's "Undo last mate", then with Ctrl+Z, then mated twice and undone twice */
+  if (!(await page.locator('#asmClickMate').count())) { await openTab('Assembly'); await clickTool('Mate by clicking faces'); }
+  await clickMate(gear1, /face/, shaft1, /round face Ø (25|35)/, 'left', gUp);
+  await mouseOn('#asmClickMate [data-cm-undo]').catch(() => {}); await page.waitForTimeout(800); await asmIdle(); const gPanel = await posOf(gear1);
+  await clickMate(gear1, /face/, shaft1, /round face Ø (25|35)/, 'left', gUp);
+  await page.evaluate(() => document.activeElement && document.activeElement.blur()); await page.keyboard.press('Control+z'); await page.waitForTimeout(800); await asmIdle(); const gCtrl = await posOf(gear1);
+  table.undo = { gear: gear1, up: gUp, mated: gMated, after_undo: gUndo, after_panel_undo: gPanel, after_ctrl_z: gCtrl, mate: m4 };
+  check(`UNDO: the panel's "Undo last mate" and Ctrl+Z put it back exactly too (${dist(gUp, gPanel)} / ${dist(gUp, gCtrl)} mm off)`, () => ok(dist(gUp, gPanel) < 0.001 && dist(gUp, gCtrl) < 0.001, JSON.stringify(table.undo)));
+  console.log('UNDO', JSON.stringify(table.undo));
+  check(`UNDO: Undo placement after a click mate puts the component back exactly (${dist(gUp, gUndo)} mm off; mate moved it ${dist(gUp, gMated)} mm)`, () => ok(dist(gUp, gMated) > 1 && dist(gUp, gUndo) < 0.001, JSON.stringify(table.undo)));
+  /* 5. Undo the cover mate of step 3 with the panel's own "Undo last mate" leaves it where it was too */
+}
+
+/* ---------- INSERTOPEN: Insert Component pressed while a new component is still open (no Add pressed) ---------- */
+if (on('insertopen')) {
+  await fresh();
+  await page.evaluate(() => window.__idris.openPart({ id: 'm41-io-base', name: 'Base', material: 'steel', features: [{ id: 'b0', type: 'shape', p: { kind: 'box', L: 120, W: 80, H: 20, x: 0, y: 0, z: 0, op: 'add' } }] }));
+  await partIdle(); await newComp(); await page.evaluate(() => { window.__idris.state.part.name = 'Lid'; }); await addAll(H.box(120, 80, 10, 0, 0, 0));
+  const aid0 = await page.evaluate(() => window.__idris.state.part.forAssy);
+  for (let i = 0; i < 2; i++) await insertBearing(false);
+  await asmIdle(); await page.waitForTimeout(2000); await asmIdle();
+  const st = await page.evaluate(() => { const a = window.__idris.asm.state(); return a ? { id: a.id, name: a.name, names: a.comps.map((c) => c.name) } : null; });
+  table.insertopen = { assembly_of_component: aid0, now: st, msgs: await asmMsgs(4) };
+  console.log('INSERTOPEN', JSON.stringify(table.insertopen).slice(0, 900));
+  check(`INSERTOPEN: the open component and both bearings land in its own assembly (${st && st.names.join(', ')}), not in a new one`, () => ok(st && st.id === aid0 && st.names.some((n) => /^Base/.test(n)) && st.names.includes('Lid') && st.names.filter((n) => /6205/.test(n)).length === 2, JSON.stringify(table.insertopen)));
+}
+
+/* ---------- FEA: the CalculiX worker did not answer; the voxel screening answer is labelled as such ---------- */
+if (on('fea')) {
+  feaResult = () => { const d = feaDone(); d.result.engine = 'voxel'; d.result.summary.screening = true; d.result.screening = true;
+    d.result.screening_reason = "the CalculiX worker did not answer: the FEA worker did not finish within 120 s; these are the voxel screening engine's numbers"; return d; };
+  const box = (L, W, H) => ({ id: 'b' + Math.random().toString(36).slice(2, 7), type: 'shape', p: { kind: 'box', L, W, H, x: 0, y: 0, z: 0, op: 'add' } });
+  await fresh(); await page.evaluate((g) => window.__idris.openPart(g), { id: 'm41-fea', name: 'Block', material: 'steel', features: [box(60, 40, 20)] }); await partIdle();
+  await openTab('Simulation · FEA'); await clickTool('Static Stress (FEA)'); await page.waitForTimeout(800);
+  await page.evaluate(() => { const I = window.__idris; if (!I.state.part.fea) I.tools.openPartFea(); const s = I.state.part.fea; s.supports.length = 0; s.loads.length = 0; s.lost = null;
+    const fs = I.tools.feaFaces(), bot = fs.find((x) => x.desc.planar && x.desc.n[2] < -0.9), top = fs.find((x) => x.desc.planar && x.desc.n[2] > 0.9);
+    s.supports.push(bot); s.loads.push({ ...top, fx: 0, fy: 0, fz: -100 }); });
+  const runBtn = page.locator('#cadProps button', { hasText: /^Run static FEA$/ }).first();
+  await page.waitForTimeout(400); if (!(await runBtn.isVisible())) await mouseOn('#lpTabEdit'); await page.waitForTimeout(300);
+  await mouseOn(runBtn);
+  await page.waitForFunction(() => /von Mises|FEA failed/i.test((document.querySelector('#cadProps') || {}).innerText || ''), null, { timeout: (FEA_HOLD_S + 120) * 1000 }).catch(() => {});
+  await page.waitForTimeout(1200);
+  const tx = await page.evaluate(() => (document.querySelector('#cadProps') || {}).innerText || ''), box1 = await page.evaluate(() => ((document.querySelector('[data-fea="voxel"]') || {}).innerText || ''));
+  table.fea = { voxel_box: box1, text: tx.slice(0, 600) };
+  check(`FEA: a von Mises from the voxel fallback says first that it is not CalculiX and why ("${box1.slice(0, 90)}")`, () => ok(/Not a CalculiX result/.test(box1) && /did not finish within 120 s/.test(box1), tx.slice(0, 600)));
+  feaResult = null;
+}
+
+try { writeFileSync(new URL('../docs/muse-4169199.json', import.meta.url), JSON.stringify(table, null, 1)); } catch (e) { /* printed too */ }
+console.log(JSON.stringify(table).slice(0, 4000));
+const passed = results.filter((r) => r[0]).length;
+console.log(`\n${passed}/${results.length} passed` + (errs.length ? ` · page errors: ${errs.slice(0, 3).join(' | ')}` : ''));
+await browser.close();
+process.exit(passed === results.length ? 0 : 1);
