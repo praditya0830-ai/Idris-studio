@@ -15307,7 +15307,19 @@ async function assyFix(fd, opt) {
 /* ---- picker: saved parts and Library parts */
 function assyPicker() {
   const d = h('div', { class: 'libdlg', id: 'libdlg', role: 'dialog', 'aria-modal': 'true', 'aria-label': L('Insert component', 'Masukkan komponen'), onclick: (e) => { if (e.target === d) closeLibrary(); } });
-  const card = (title, sub, tag, fn) => h('button', { class: 'lib-c', onclick: () => { closeLibrary(); fn(); } }, h('b', null, title), h('span', null, sub), h('em', null, tag));
+  /* Muse 31 Dec (700e68c), design 04: the 2nd, 3rd and 4th bearing "took 4 clicks each and said nothing". Every card
+     click now answers at once in the chat (what is being inserted, into which assembly, the how-many of that part),
+     and anything that stops the insert is said instead of being swallowed. */
+  const card = (title, sub, tag, fn) => h('button', { class: 'lib-c', onclick: () => { closeLibrary();
+    const a0 = state.assy2;
+    if (!a0) return say(h('div', { class: 'warnbox bad', 'data-asm-add': 'noassy' }, L(`${title} was not inserted: no assembly is open any more. Open the assembly (tree → Assemblies) and insert again.`, `${title} tidak di-insert: tidak ada assembly yang terbuka lagi. Buka assembly-nya (tree → Assemblies) lalu insert lagi.`)));
+    const n0 = a0.comps.length;
+    try { const r = fn(); if (r && r.catch) r.catch((e) => say(h('div', { class: 'warnbox bad', 'data-asm-add': 'error' }, L(`${title}: the insert failed — ${String((e && e.message) || e).slice(0, 200)}`, `${title}: insert gagal — ${String((e && e.message) || e).slice(0, 200)}`)))); }
+    catch (e) { return say(h('div', { class: 'warnbox bad', 'data-asm-add': 'error' }, L(`${title} was not inserted: ${String((e && e.message) || e).slice(0, 200)}`, `${title} tidak di-insert: ${String((e && e.message) || e).slice(0, 200)}`))); }
+    const a1 = state.assy2, got = a1 ? a1.comps.length - n0 : 0, last = a1 && a1.comps[a1.comps.length - 1], same = last ? a1.comps.filter((c) => c.name === last.name).length : 0;
+    say(h('p', { class: 'm', 'data-asm-add': got > 0 ? 'inserting' : 'none' }, got > 0
+      ? L(`Inserting ${last.name} into “${a1.name}”: component ${a1.comps.length}, ${same} × ${last.name} now. It is being built; where it lands is said next.`, `Meng-insert ${last.name} ke “${a1.name}”: komponen ke-${a1.comps.length}, kini ${same} × ${last.name}. Sedang dibangun; tempat mendaratnya disebut berikutnya.`)
+      : L(`${title}: nothing was added to “${a1 ? a1.name : '?'}” (still ${n0} components).`, `${title}: tidak ada yang ditambahkan ke “${a1 ? a1.name : '?'}” (tetap ${n0} komponen).`))); } }, h('b', null, title), h('span', null, sub), h('em', null, tag));
   const saved = loadParts();
   d.append(h('div', { class: 'lib-in' }, h('div', { class: 'lib-h' }, h('b', null, L('Insert component', 'Masukkan komponen')), h('button', { class: 'x', 'aria-label': L('Close', 'Tutup'), onclick: closeLibrary }, '✕')),
     h('h3', null, L('Your saved parts', 'Part tersimpan')), saved.length ? h('div', { class: 'lib-g' }, saved.map((x) => card(x.name, x.gen ? L('generated · parameters', 'generate · parameter') : L(`${x.features.length} steps`, `${x.features.length} langkah`), x.gen ? L('code', 'kode') : L('feature tree', 'pohon fitur'), () => assyInsertPart(x))))
@@ -16528,7 +16540,11 @@ function asmClickMatePanel() {
     h('div', { class: 'pact' }, asmClick.moving ? h('button', { class: 'chip', 'data-cm-reset': '1', onclick: () => { asmClick = { step: 1, last: asmClick.last }; renderCad(); } }, L('Pick the moving face again', 'Pilih ulang muka yang digerakkan')) : null,
       /* Muse 31 Dec (7af814d): after Done and opening the panel again, Undo was gone although the mate still held. The
          button now follows the assembly's own placement history, not this panel session. */
-      (state.assy2 && (state.assy2._undo || []).length) ? h('button', { class: 'chip', 'data-cm-undo': '1', title: L(`Undo: ${state.assy2._undo[state.assy2._undo.length - 1].label}`, `Batalkan: ${state.assy2._undo[state.assy2._undo.length - 1].label}`), onclick: () => { asmClick = { step: 1 }; asmUndoPlacement(); } }, L(`Undo last mate (${state.assy2._undo.length} step${state.assy2._undo.length === 1 ? '' : 's'} back)`, `Batalkan mate terakhir (${state.assy2._undo.length} langkah)`)) : null,
+      /* Muse 31 Dec (700e68c): with 0 mates the button still read "Undo last mate" and undid the bearing's first Move
+         (160 mm). It now names the step it will undo; a step that is not a mate says so. */
+      (state.assy2 && (state.assy2._undo || []).length) ? (() => { const u = state.assy2._undo, top = u[u.length - 1], isMate = /^mate\b/i.test(String(top.label || ''));
+        return h('button', { class: 'chip', 'data-cm-undo': isMate ? 'mate' : 'other', onclick: () => { asmClick = { step: 1 }; asmUndoPlacement(); } },
+          isMate ? L(`Undo last mate: ${top.label}`, `Batalkan mate terakhir: ${top.label}`) : L(`Undo last step (not a mate): ${top.label}`, `Batalkan langkah terakhir (bukan mate): ${top.label}`)); })() : null,
       h('button', { class: 'chip', onclick: () => { asmClick = null; viewer.setFaceSel(null, null); viewer.setHoverFace(null); assyHoverTip(0, 0, null); renderCad(); } }, L('Done', 'Selesai'))));
 }
 /** one click of the two-step mate, with the face under the pointer */
