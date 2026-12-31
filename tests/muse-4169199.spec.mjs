@@ -25,8 +25,11 @@ let feaT0 = 0;
 const feaDone = () => { const pos = [0, 0, 0, 60, 0, 0, 60, 40, 0, 0, 40, 0, 0, 0, 20, 60, 0, 20, 60, 40, 20, 0, 40, 20], idx = [0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3, 3, 7, 4, 3, 4, 0];
   return { success: true, status: 'done', job_id: 'j51', result: { engine: 'calculix', solver_version: 'stub', summary: { max_von_mises_mpa: 12.34, von_mises_p995_mpa: 11.9, max_displacement_mm: 0.0021, min_safety_factor: 19.04, screening: false, mass_kg: 0.377 }, material: { yield_mpa: 235 },
     surface: { positions: pos, indices: idx, von_mises: [1, 2, 3, 4, 12.34, 9, 8, 7], displacement: new Array(24).fill(0) } } }; };
+let workerCaps = { deployed: true, worker: 'idris-fea', version: '0.4.0', gate: { state: 'running', started_s_ago: 12, done: [] }, analyses: { static_linear: { available: true, validated: false } } };
 await page.route('**/*', async (r) => {
   const u = r.request().url();
+  if (/\/fea3d\/capabilities/.test(u)) return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(workerCaps) });
+  if (/\/fea3d\/wake/.test(u)) return r.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
   if (/\/part-check/.test(u)) {
     if (r.request().method() === 'POST') { feaT0 = Date.now(); return r.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ success: true, status: 'queued', job_id: 'j51', stage: 'Queued', progress: 0 }) }); }
     const el = (Date.now() - feaT0) / 1000;
@@ -164,7 +167,7 @@ if (on('addbusy')) {
 }
 
 /* ---------- D04 + CLICKMATE + ADD04 ---------- */
-if (on('d04') || on('clickmate') || on('add04')) {
+if (on('d04') || on('clickmate') || on('add04') || on('interf')) {
   const hErr = await buildD04(true);
   /* Muse: "insertBearing() 4x", right after the last Add, each from the Insert Component dialog with the mouse */
   const insSaid = [];
@@ -210,7 +213,11 @@ if (on('clickmate') && D04) {
   if (m3 && m3.moved_mm > 1) { await openTab('Assembly'); await clickTool('Undo placement'); await page.waitForTimeout(800); await asmIdle();
     m3.after_undo = await posOf(cover); m3.undo_back_mm = dist(m3.before, m3.after_undo); await clickTool('Mate by clicking faces').catch(() => {}); }
   table.clickmate = mates; console.log('CLICKMATE', JSON.stringify(mates));
-  for (const [nm, m] of mates) check(`CLICKMATE ${nm}: a seat that is already right does not move (${m.moved_mm} mm; Muse: bearing 110.5, cover 232), and the reply says why`, () => ok(!m.error && m.moved_mm != null && m.moved_mm < 0.01 && /already|stays|not moved|tidak/i.test(m.said), JSON.stringify(m)));
+  for (const [nm, m] of mates.filter(([n]) => n !== 'cover→housing')) check(`CLICKMATE ${nm}: a seat that is already right does not move (${m.moved_mm} mm; Muse: bearing 110.5), and the reply says why`, () => ok(!m.error && m.moved_mm != null && m.moved_mm < 0.01 && /already|stays|not moved|tidak/i.test(m.said), JSON.stringify(m)));
+  /* intentional change (Muse, da4b8cb retest, 31 Dec): the cover was never seated right (655 430 mm³ inside the housing);
+     it is no longer refused but rests on the housing: moved only along +Z, 0 mm³, never the 232 mm along X of 4169199 */
+  { const m = (mates.find(([n]) => n === 'cover→housing') || [])[1] || {}; const d = m.before && m.after ? m.after.map((x, k) => x - m.before[k]) : null;
+    check(`CLICKMATE cover→housing: the cover rests on the housing (moved ${d ? d.map((x) => x.toFixed(2)).join(', ') : '?'} mm, only along Z) with 0 mm³, not 232 mm along X`, () => ok(!m.error && d && Math.abs(d[0]) < 0.01 && Math.abs(d[1]) < 0.01 && d[2] > 0 && /rests on/.test(m.said) && /0\.000 mm³/.test(m.said), JSON.stringify(m))); }
   /* 4. Undo: a mate that does move (gear 1 lifted 40 mm off its shaft, then mated back), then Undo placement on the ribbon */
   const gear1 = D04[3]; const g0 = await posOf(gear1);
   await page.evaluate(([n, t]) => { const a = window.__idris.asm.state(), c = a.comps.find((x) => x.name === n); return window.__idris.asm.move(c.cid, { x: t[0], y: t[1], z: t[2] + 40, rx: 0, ry: 90, rz: 0 }); }, [gear1, g0]); await asmIdle();
@@ -231,6 +238,43 @@ if (on('clickmate') && D04) {
   console.log('UNDO', JSON.stringify(table.undo));
   check(`UNDO: Undo placement after a click mate puts the component back exactly (${dist(gUp, gUndo)} mm off; mate moved it ${dist(gUp, gMated)} mm)`, () => ok(dist(gUp, gMated) > 1 && dist(gUp, gUndo) < 0.001, JSON.stringify(table.undo)));
   /* 5. Undo the cover mate of step 3 with the panel's own "Undo last mate" leaves it where it was too */
+}
+/* ---------- INTERF (da4b8cb retest): Interference Detection on Muse's finished design 04 ---------- */
+if (on('interf') && D04) {
+  console.log('INTERF state', JSON.stringify(await page.evaluate(() => ({ asm: !!window.__idris.asm.state(), part: !!window.__idris.state.part, xrib: (() => { const r = document.querySelector('#xrib'); return r ? r.getBoundingClientRect().height : null; })(), dlg: [...document.querySelectorAll('[role=dialog]')].map((d) => d.id), inert: document.querySelectorAll('[inert]').length }))));
+  await page.keyboard.press('Escape').catch(() => {}); await page.waitForTimeout(300);
+  await openTab('Assembly'); await clickTool('Interference Detection'); await page.waitForTimeout(1500); await asmIdle();
+  await page.waitForFunction(() => window.__idris.asm.state().clashDone, null, { timeout: 300000 }).catch(() => {});
+  const cl = await page.evaluate(() => { const a = window.__idris.asm.state(); return (a.clash || []).map((x) => ({ a: x.a, b: x.b, v: x.vol != null ? +(+x.vol).toFixed(1) : x.v, thread: !!x.thread })); });
+  table.interf = cl; console.log('INTERF', JSON.stringify(cl));
+  /* Muse: "mate rapat benar tanpa overlap": each gear mated onto its shaft and the cover onto the housing, by clicking faces */
+  if (!(await page.locator('#asmClickMate').count())) { await openTab('Assembly'); await clickTool('Mate by clicking faces'); await page.waitForSelector('#asmClickMate'); }
+  const cm = async (mvName, mvRe, tgName, tgRe, view, near, tgNear) => {
+    const views = [view, 'iso', 'front', 'top', 'right'];
+    const nearP = near || (await posOf(mvName)); let p1 = null, p2 = null;
+    for (const v of views) { await page.evaluate((v) => window.__idris.asm.viewer().setView(v), v); await page.waitForTimeout(700); p1 = await findFace(mvName, mvRe, nearP); if (p1) break; }
+    if (!p1) return { error: 'no ' + mvRe + ' on ' + mvName };
+    const before = await posOf(mvName); await page.mouse.click(p1[0], p1[1]); await page.waitForTimeout(400);
+    p2 = await findFace(tgName, tgRe, tgNear || nearP);
+    for (const v of views) { if (p2) break; await page.evaluate((v) => window.__idris.asm.viewer().setView(v), v); await page.waitForTimeout(700); p2 = await findFace(tgName, tgRe, tgNear || nearP); }
+    if (!p2) { await mouseOn('#asmClickMate [data-cm-reset]').catch(() => {}); return { error: 'no ' + tgRe + ' on ' + tgName, moving: p1[2] }; }
+    await page.mouse.click(p2[0], p2[1]); await page.waitForTimeout(800); await asmIdle(); await page.waitForTimeout(800); await asmIdle();
+    return { moving: p1[2], target: p2[2], moved_mm: dist(before, await posOf(mvName)), said: (await asmMsgs(1)).join(' ').slice(0, 300) }; };
+  const N = D04, mates = [];
+  /* the shaft is found where it sticks out of the housing (its ends at X ±150), the gear where it is */
+  for (const [g, sh, y] of [[3, 2, -90], [5, 4, 0], [6, 4, 0], [8, 7, 75]]) mates.push([N[g] + '→' + N[sh], await cm(N[g], /face/, N[sh], /round face Ø (25|35)/, 'left', null, [-155, y, 100])]);
+  mates.push([N[1] + '→' + N[0], await cm(N[1], /extrusion|bspline|surface/i, N[0], /face/, 'iso', [0, 0, 200])]);
+  table.resolve = mates; console.log('RESOLVE', JSON.stringify(mates).slice(0, 2500));
+  await openTab('Assembly'); await clickTool('Interference Detection'); await page.waitForTimeout(1500); await asmIdle();
+  await page.waitForFunction(() => window.__idris.asm.state().clashDone, null, { timeout: 300000 }).catch(() => {});
+  const cl2 = await page.evaluate(() => (window.__idris.asm.state().clash || []).filter((x) => !x.thread).map((x) => ({ a: x.a, b: x.b, v: +(+x.v).toFixed(1) })));
+  table.interf_after = cl2; console.log('INTERF_AFTER', JSON.stringify(cl2));
+  const pairLeft = (nm) => cl2.find((x) => nm === x.b + '→' + x.a || nm === x.a + '→' + x.b);
+  check(`RESOLVE: every mate either leaves its pair clean or says NOT CLEAN with the volume and why (left: ${cl2.map((x) => x.a + '/' + x.b + ' ' + x.v).join('; ') || 'none'})`, () => ok(mates.every(([nm, m]) => !m.error && (!pairLeft(nm) || (/NOT CLEAN/.test(m.said) && new RegExp(String(Math.round(pairLeft(nm).v)).slice(0, 2)).test(m.said.replace(/,/g, ''))))), JSON.stringify({ cl2, mates })));
+  const slides = mates.slice(0, 4).map(([n, m]) => [n, +(((m.said || '').match(/slid ([\d.,]+) mm along the axis/) || [0, '0'])[1].replace(/,/g, ''))]);
+  check(`…no mate slides a gear along its shaft further than its own 30 mm width (${slides.map(([n, v]) => n + ' ' + v).join('; ')}; Muse 30 Dec: 80–352 mm)`, () => ok(slides.every(([, v]) => v <= 30.01), JSON.stringify(slides)));
+  check('…the cover mate forms (not refused) and says it rests on the housing with 0 mm³', () => { const m = mates[mates.length - 1][1]; ok(!m.error && /Mated/.test(m.said) && /0 mm³|0\.000 mm³/.test(m.said), JSON.stringify(m)); });
+  check(`INTERF: as Muse placed design 04 (typed positions, no mates) the overlaps are reported with their volumes (${cl.filter((x) => !x.thread).length} pairs)`, () => ok(cl.every((x) => x.v > 0 && x.a && x.b), JSON.stringify(cl)));
 }
 
 /* ---------- CONCENTRIC (7af814d retest): a bearing inserted beside its shaft, then Mate by clicking faces with the default
@@ -305,6 +349,11 @@ if (on('fea')) {
   await page.evaluate(() => { const I = window.__idris; if (!I.state.part.fea) I.tools.openPartFea(); const s = I.state.part.fea; s.supports.length = 0; s.loads.length = 0; s.lost = null;
     const fs = I.tools.feaFaces(), bot = fs.find((x) => x.desc.planar && x.desc.n[2] < -0.9), top = fs.find((x) => x.desc.planar && x.desc.n[2] > 0.9);
     s.supports.push(bot); s.loads.push({ ...top, fx: 0, fy: 0, fz: -100 }); });
+  /* Muse (da4b8cb): the worker version must be readable where Static Stress runs */
+  await page.waitForTimeout(1500);
+  const wl = await page.evaluate(() => { const e = document.querySelector('#feaWorkerLine'); if (!e) return null; const r = e.getBoundingClientRect(); return { text: e.textContent, onScreen: r.width > 0 && r.top >= 0 && r.bottom <= innerHeight, rect: [r.left, r.top, r.width, r.bottom], scroll: (e.closest("[class]") || {}).scrollTop, lpTab: (document.querySelector("#lpTabEdit") || {}).className }; });
+  table.fea_worker_line = wl;
+  check(`FEA: the Static Stress panel says which worker answers ("${wl && wl.text.slice(0, 80)}")`, () => ok(wl && wl.onScreen && /FEA worker: online · v0\.4\.0 · benchmark gate running/.test(wl.text), JSON.stringify(wl)));
   const runBtn = page.locator('#cadProps button', { hasText: /^Run static FEA$/ }).first();
   await page.waitForTimeout(400); if (!(await runBtn.isVisible())) await mouseOn('#lpTabEdit'); await page.waitForTimeout(300);
   await mouseOn(runBtn);
