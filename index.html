@@ -17376,7 +17376,7 @@ function feaPanel() {
          is never read as a CalculiX number. */
       const eng = String(o.engine || R.engine || '').toLowerCase(), fellBack = /calculix worker did not answer/i.test(String(o.screeningReason || ''));
       if (eng === 'voxel' || fellBack) pr.append(h('div', { class: 'warnbox', 'data-fea': 'voxel' }, fellBack
-        ? L(`Not a CalculiX result: the CalculiX worker did not answer (${String(o.screeningReason).replace(/^the CalculiX worker did not answer:\s*/i, '').split(';')[0]}), so these numbers come from the voxel screening engine: screening only, not a decision. Run again in a minute for the CalculiX solve.`,
+        ? L(`Not a CalculiX result: the CalculiX worker did not answer (${String(o.screeningReason).replace(/^the CalculiX worker did not answer:\s*/i, '').split(';')[0]}), so these numbers come from the voxel screening engine: screening only, not a decision. Run again in a minute for the CalculiX solve. (Simulation → 3D FEA shows the worker's version: v0.4.0 or later has the cold-start fixes.)`,
           `Bukan hasil CalculiX: worker CalculiX tidak menjawab (${String(o.screeningReason).replace(/^the CalculiX worker did not answer:\s*/i, '').split(';')[0]}), jadi angka ini dari engine voxel screening: hanya screening, bukan keputusan. Jalankan lagi semenit lagi untuk solve CalculiX.`)
         : L('Voxel screening engine (not CalculiX): screening only, not a decision.', 'Engine voxel screening (bukan CalculiX): hanya screening, bukan keputusan.')));
       else if (eng === 'calculix') pr.append(h('p', { class: 'hint', 'data-fea': 'calculix' }, L('Solved by CalculiX on the FEA worker.', 'Dihitung CalculiX di worker FEA.')));
@@ -25256,7 +25256,9 @@ function renderFea3d() {
   body.append(h('div', { class: 'f3' },
     h('div', { class: 'f3h' }, h('b', null, '3D FEA — CalculiX + gmsh'), h('span', null, 'real solve on the deployed worker')),
     h('div', { class: 'f3st' }, h('span', { class: 'f3dot ' + (dep ? 'ok' : 'no') }),
-      h('span', null, dep ? `worker online${caps.version ? ' · v' + caps.version : ''}${caps.ccx_version ? ' · ' + String(caps.ccx_version).replace(/^This is Version /, 'ccx ') : ''}${caps.gmsh_version ? ' · gmsh ' + caps.gmsh_version : ''}` : `worker not deployed: ${caps.reason || 'no reason given'}`),
+      /* Muse 31 Dec (4edc493): CalculiX live still fell back to voxel after a rebuild. The worker's version (0.4.0 or
+         later has the cold-start fixes) and its benchmark gate state are shown, so a tester can see what is live. */
+      h('span', { 'data-fea-worker': caps.version || '' }, dep ? `worker online${caps.version ? ' · v' + caps.version + (/^0\.[0-3]\./.test(String(caps.version)) ? ' (older than 0.4.0: the cold-start fixes are not live yet)' : '') : ''}${caps.gate ? ' · benchmark gate ' + caps.gate.state + (caps.gate.state === 'running' ? ` (${caps.gate.started_s_ago} s, ${(caps.gate.done || []).length} done)` : '') : ''}${caps.ccx_version ? ' · ' + String(caps.ccx_version).replace(/^This is Version /, 'ccx ') : ''}${caps.gmsh_version ? ' · gmsh ' + caps.gmsh_version : ''}` : `worker not deployed: ${caps.reason || 'no reason given'}`),
       h('button', { class: 'f3btn alt', onclick: () => f3open() }, 'Refresh')),
     h('div', { class: 'f3row' }, h('span', { class: 'f3note' }, 'Static:'),
       f3badge(anStat || (dep ? null : { available: false, reason: caps.reason })),
