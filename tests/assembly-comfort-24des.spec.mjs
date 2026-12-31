@@ -74,6 +74,7 @@ const cids = await page.evaluate(() => window.__idris.asm.state().comps.map((c) 
 const fBottom = await page.evaluate((c) => window.__idris.asm.faceAt(c, [100, 30, 40]), cids[1]);
 check('a click on the block\'s bottom is read as a flat face with normal −Z', () => ok(fBottom && fBottom.type === 'PLANE' && Math.abs(fBottom.n[2] + 1) < 1e-6, JSON.stringify(fBottom)));
 await clickTool('Mate by clicking faces');
+await page.waitForSelector('#asmClickMate'); await page.selectOption('#asmClickMate [data-cm-axial]', 'centre'); /* 31 Dec (Muse retest of 7af814d, intentional behaviour change): the default became "Concentric only"; this test checks the slide-in-to-the-middle option, so it chooses it, as a user would */
 const cmPanel = await page.evaluate(() => { const n = document.querySelector('#asmClickMate'); return n ? n.dataset.step : null; });
 check('Mate by clicking faces opens its two-step panel', () => ok(cmPanel === '1', String(cmPanel)));
 await page.evaluate((c) => window.__idris.asm.clickMate({ cid: c[1], pt: [100, 30, 40] }, { cid: c[0], pt: [0, 0, 10] }), cids); await idle();

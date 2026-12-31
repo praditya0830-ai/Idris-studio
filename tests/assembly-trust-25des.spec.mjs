@@ -54,6 +54,7 @@ const block = part('Block', [box(80, 80, 100), cyl(40.2, 102, -1, 'cut')]);
 const piston = part('Piston', [cyl(40, 50)]);
 let ids = await newAsm([block, piston], [{ t: [0, 0, 0] }, { t: [140, 30, 0] }]);
 await clickTool('Mate by clicking faces');
+await page.waitForSelector('#asmClickMate'); await page.selectOption('#asmClickMate [data-cm-axial]', 'centre'); /* 31 Dec (Muse retest of 7af814d, intentional behaviour change): the default became "Concentric only"; this test checks the slide-in-to-the-middle option, so it chooses it, as a user would */
 const pf = await findFace(ids[1], 'CYLINDRE'), bf = await findFace(ids[0], 'CYLINDRE');
 check('a point on the piston side and a point inside the bore are found on screen', () => ok(pf && bf, JSON.stringify({ pf, bf })));
 await page.mouse.move(pf[0], pf[1]); await page.waitForTimeout(600);
