@@ -15690,7 +15690,9 @@ async function asmAutoMateRun(mc, tc, type) {
   if (a._autoClash) { asmReplyWait++; renderCad(); try { await a._autoClash; } finally { asmReplyWait--; renderCad(); } }   /* the reply names the interference result; the page stays live while it runs in the second kernel */
   /* a component the mate did not move (it already sat right) is never slid by the overlap check either: an overlap
      there is reported, not "fixed" by moving the seat */
-  const tight = await asmTightenAfterMate(a, mc, tc, res.kind, { noSlide: Math.hypot(...res.delta) < 5e-4 });
+  /* 31 Dec (da4b8cb): a part that sits right has no overlap and is never slid; one that overlaps (a gear on the shaft's
+     collar) is slid to the nearest clean seat within its own length, even if the mate itself did not move it */
+  const tight = await asmTightenAfterMate(a, mc, tc, res.kind);
   const clash = (a.clash || []).filter((x) => x.a === mc.name || x.b === mc.name);
   say(para(L(`Mated, ${what}.${tight.text}${a.clashDone ? (clash.length ? ` Interference: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3${x.fit ? ' (' + x.fit + ')' : ''}`).join('; ')}.` : ' Interference: none (OpenCascade common volume).') : ''}`,
     `Ter-mate, ${what}.${tight.text}${a.clashDone ? (clash.length ? ` Interferensi: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3${x.fit ? ' (' + x.fit + ')' : ''}`).join('; ')}.` : ' Interferensi: tidak ada (volume irisan OpenCascade).') : ''}`), 'm'),
@@ -15706,6 +15708,23 @@ async function asmAutoMateRun(mc, tc, type) {
    said with its volume and never called clean. */
 let asmTightSeq = 0;
 const useWorkerOverlap = () => workerReady() && !(typeof window !== 'undefined' && window.__idrisBuildOnPage);
+/** rest one built component on another: the smallest move along the axis that separates their centres that leaves
+ *  no common volume (bisection, 4 positions per kernel round, to 0.01 mm). */
+async function asmRestOn(R, mi, ti) {
+  const TOL = 0.01, mb = mi.bounds, tb = ti.bounds; if (!mb || !tb) return { err: 'no bounds' };
+  const cm = [0, 1, 2].map((k) => (mb[0][k] + mb[1][k]) / 2), ct = [0, 1, 2].map((k) => (tb[0][k] + tb[1][k]) / 2), dd = cm.map((x, k) => x - ct[k]);
+  const k = [0, 1, 2].reduce((b, q) => (Math.abs(dd[q]) > Math.abs(dd[b]) ? q : b), 0), sg = dd[k] >= 0 ? 1 : -1, dir = [0, 0, 0]; dir[k] = sg;
+  let v0; try { [v0] = await asmPairOverlap(R, mi, ti, [[0, 0, 0]]); } catch (e) { return { err: String((e && e.message) || e) }; }
+  if (!(v0 > TOL)) return { v0, v1: v0, lift: 0, dir };
+  let lo = 0, hi = (sg > 0 ? tb[1][k] - mb[0][k] : mb[1][k] - tb[0][k]) + 0.02, vhi = 0;
+  for (let round = 0; round < 12 && hi - lo > TOL; round++) {
+    const pts = [1, 2, 3, 4].map((q) => lo + (hi - lo) * q / 5); let vs;
+    try { vs = await asmPairOverlap(R, mi, ti, pts.map((d) => dir.map((x) => x * d))); } catch (e) { return { err: String((e && e.message) || e) }; }
+    const j = vs.findIndex((v) => !(v > TOL));
+    if (j < 0) lo = pts[3]; else { hi = pts[j]; vhi = vs[j]; if (j > 0) lo = pts[j - 1]; }
+  }
+  return { v0, v1: vhi, lift: +hi.toFixed(4), dir };
+}
 async function asmPairOverlap(R, A, B, deltas, stopped) {
   if (!useWorkerOverlap()) return deltas.map((d) => R.measureVolume((d.some((x) => x) ? A.shape.clone().translate(d) : A.shape.clone()).intersect(B.shape.clone())));
   await CHK.ensure(); const oc = R.getOC(), key = 'mt' + (++asmTightSeq) + ':', out = [];
@@ -15738,7 +15757,12 @@ async function asmTighten(R, a, mc, tc, kind) {
   const cand = new Set();
   for (const m of mt.all) if (m.type === 'PLANE' && m.n && Math.abs(Math.abs(dot(m.n, ax)) - 1) < 1e-4)
     for (const t of tt.all) if (t.type === 'PLANE' && t.n && dot(m.n, t.n) < -0.9999) { const sl = dot(t.p, ax) - dot(m.p, ax); if (Math.abs(sl) > 1e-6 && engage(sl)) cand.add(+sl.toFixed(5)); }
-  const list = [...cand].sort((x, y) => Math.abs(x) - Math.abs(y)).slice(0, 24);
+  /* 31 Dec (da4b8cb, design 04): a gear over the shaft's collar found its first clean seat 91 mm away, off its mesh.
+     A seat slide is now at most the moving part's own length along the axis; past that the overlap is reported. */
+  const ownLen = Math.abs(ms[1] - ms[0]) + 1e-6;
+  const far = [...cand].filter((sl) => Math.abs(sl) > ownLen);
+  const list = [...cand].filter((sl) => Math.abs(sl) <= ownLen).sort((x, y) => Math.abs(x) - Math.abs(y)).slice(0, 24);
+  if (!list.length && far.length) return { v0, v1: v0, slid: 0, why: 'far', far: Math.min(...far.map(Math.abs)), ownLen };
   for (let i = 0; i < list.length; i += 4) {
     const chunk = list.slice(i, i + 4); let vs; try { vs = await asmPairOverlap(R, mi, ti, chunk.map((sl) => ax.map((x) => x * sl))); } catch (e) { return { v0, v1: v0, slid: 0, err: String((e && e.message) || e) }; }
     const j = vs.findIndex((v) => !(v > TOL)); if (j >= 0) return { v0, v1: vs[j], slid: chunk[j], ax };
@@ -15762,6 +15786,7 @@ async function asmTightenAfterMate(a, mc, tc, kind, opt) {
   }
   const why = r.why === 'seated' ? L('it was already seated where it is, so IDRIS does not slide it to hide the overlap', 'komponen ini sudah duduk di tempatnya, jadi IDRIS tidak menggesernya untuk menyembunyikan overlap')
     : r.why === 'flat' ? L('a flat-face mate has no free direction to slide without leaving the face', 'mate muka datar tidak punya arah bebas tanpa meninggalkan muka')
+    : r.why === 'far' ? L(`the nearest seat free of overlap is ${f(r.far, 1)} mm along the axis, more than its own length (${f(r.ownLen, 1)} mm), so IDRIS does not move it there (it would leave where it works, e.g. off its mesh)`, `dudukan bebas overlap terdekat berjarak ${f(r.far, 1)} mm sepanjang sumbu, lebih dari panjangnya sendiri (${f(r.ownLen, 1)} mm), jadi IDRIS tidak memindahkannya ke sana (akan keluar dari tempat kerjanya, mis. lepas dari pasangan gigi)`)
     : r.why === 'noseat' ? L('no seat along the axis is free of overlap (a press fit or a part that is too long)', 'tidak ada dudukan di sepanjang sumbu yang bebas overlap (press fit atau part terlalu panjang)')
       : L('no flat face square to the axis to seat on', 'tidak ada muka datar tegak lurus sumbu untuk duduk');
   return { text: L(` NOT CLEAN: ${mc.name} still overlaps ${tc.name} by ${f(r.v0, 2)} mm³ (OpenCascade common volume): ${why}. Check the sizes, or Undo.`, ` BELUM BERSIH: ${mc.name} masih overlap ${f(r.v0, 2)} mm³ dengan ${tc.name} (volume irisan OpenCascade): ${why}. Cek ukurannya, atau Undo.`), clean: false, overlap: r.v0 };
@@ -16504,10 +16529,24 @@ async function asmClickMateRun(movingPick, targetPick) {
   const bbOf = (inf) => inf && inf.bounds, touching = (() => { const p0 = bbOf(mi), q0 = bbOf(ti); if (!p0 || !q0) return false; const g = 0.05;
     return [0, 1, 2].every((k) => p0[0][k] <= q0[1][k] + g && q0[0][k] <= p0[1][k] + g); })();
   if (!res.refuse && subst.length && res.kind !== 'concentric' && touching && Math.hypot(...res.delta) > 0.05) {
+    /* Muse 31 Dec (da4b8cb): the cover mate onto the housing was refused (no swap of a far flat face, 30 Dec), so it was
+       never formed, and the cover stayed 655 430 mm³ inside the housing. A curved face clicked onto a part it already
+       touches now means "rest on it": the component is moved along the axis that separates the two (the larger
+       offset of their centres) by the smallest distance whose OpenCascade common volume is 0, found by bisection to
+       0.01 mm. Nothing else moves. */
     asmClick = { step: 1, last: asmClick && asmClick.last }; renderCad();
-    const away = f(Math.hypot(...res.delta), 3);
-    return say(h('div', { class: 'warnbox', 'data-cm-refused': 'swap' }, L(`Not mated, nothing moved: ${mc.name} already touches ${tc.name}. The face you clicked (${NMf(fm)} on ${mc.name}${ft !== ftU ? `, ${NMf(ft)} on ${tc.name}` : ''}) is not flat, and the only flat face IDRIS could swap in is ${away} mm away, so the mate would pull ${mc.name} ${away} mm off where it sits now. Click the flat face you want to touch directly.`,
-      `Tidak di-mate, tidak ada yang bergeser: ${mc.name} sudah menempel di ${tc.name}. Muka yang diklik (${NMf(fm)} di ${mc.name}${ft !== ftU ? `, ${NMf(ft)} di ${tc.name}` : ''}) tidak datar, dan satu-satunya muka datar pengganti berjarak ${away} mm, jadi mate ini akan menarik ${mc.name} ${away} mm dari tempat duduknya sekarang. Klik langsung muka datar yang ingin ditempelkan.`)));
+    asmReplyWait++; renderCad(); let seat;
+    try { seat = await asmRestOn(R, mi, ti); } finally { asmReplyWait--; }
+    if (!seat || seat.err || !(seat.v1 <= 0.01)) return say(h('div', { class: 'warnbox', 'data-cm-refused': 'rest' }, L(`Not mated, nothing moved: ${mc.name} could not be set to rest on ${tc.name} without overlap${seat && seat.err ? ' (' + seat.err.slice(0, 120) + ')' : ''}. Click two flat faces that should touch.`, `Tidak di-mate, tidak ada yang bergeser: ${mc.name} tidak bisa diletakkan di atas ${tc.name} tanpa overlap${seat && seat.err ? ' (' + seat.err.slice(0, 120) + ')' : ''}. Klik dua muka datar yang harus menempel.`)));
+    if (!(seat.lift > 0)) return say(para(L(`Mated, rests on ${tc.name}: ${mc.name} already sits on it with 0 mm³ overlap (OpenCascade common volume); nothing moved.`, `Di-mate, menumpu di ${tc.name}: ${mc.name} sudah duduk di atasnya dengan overlap 0 mm³ (volume irisan OpenCascade); tidak ada yang bergeser.`), 'm'));
+    asmSnapshot(L(`mate of ${mc.name}`, `mate ${mc.name}`));
+    asmMateRelease(mc);
+    mc.t = mc.t.map((x, k) => +(x + seat.dir[k] * seat.lift).toFixed(4)); mc.placed = true; a.clashDone = false;
+    a.clickMates = a.clickMates || []; a.clickMates.push({ kind: 'contact', moving: mc.cid, target: tc.cid, dir: seat.dir, lift: seat.lift, v0: seat.v0, by: 'click' });
+    await assyRebuild(false);
+    const ax = ['X', 'Y', 'Z'][seat.dir.findIndex((x) => x !== 0)], sg = seat.dir.some((x) => x < 0) ? '−' : '+';
+    return say(para(L(`Mated, rests on ${tc.name}: ${mc.name} overlapped it by ${f(seat.v0, 1)} mm³, so it was moved ${f(seat.lift, 3)} mm along ${sg}${ax} to the first position where the overlap is ${f(seat.v1, 3)} mm³ (OpenCascade common volume, found to 0.01 mm): touching, tight and clean. (You clicked ${NMf(fm)}, which is not flat, so IDRIS rested it instead of swapping in a far flat face.)`,
+      `Di-mate, menumpu di ${tc.name}: ${mc.name} tadinya overlap ${f(seat.v0, 1)} mm³, jadi digeser ${f(seat.lift, 3)} mm searah ${sg}${ax} ke posisi pertama dengan overlap ${f(seat.v1, 3)} mm³ (volume irisan OpenCascade, ketelitian 0,01 mm): menempel, rapat dan bersih. (Muka yang diklik, ${NMf(fm)}, tidak datar, jadi IDRIS meletakkannya menumpu, bukan menukar ke muka datar yang jauh.)`), 'm'));
   }
   if (res.refuse) {
     const nm = (t) => t === 'PLANE' ? L('flat', 'datar') : t === 'CYLINDRE' ? L('round (cylinder)', 'bulat (silinder)') : String(t || '?').toLowerCase();
@@ -17330,6 +17369,30 @@ function glanceBox(run) {
     h('div', { class: 'm' }, L(`Coarse voxels of ${f(o.element_size_mm, 2)} mm, ${o.seconds != null ? f(o.seconds, 2) + ' s' : ''}. Not a verdict: run static FEA (CalculiX) for the result that is judged.`,
       `Voxel kasar ${f(o.element_size_mm, 2)} mm, ${o.seconds != null ? f(o.seconds, 2) + ' s' : ''}. Bukan vonis: jalankan FEA statik (CalculiX) untuk hasil yang dinilai.`)));
 }
+/* Muse 31 Dec (da4b8cb): "the worker version panel must be readable". The 3D FEA tab lives in the results dock, which
+   the CAD workspace does not show, so the version line pointed to was out of reach. The Static Stress panel itself now
+   says what answers it: the FEA worker's version, its benchmark gate, or why it cannot be reached. */
+let feaWorkerAt = 0;
+function feaWorkerText(c) {
+  if (!c) return L('FEA worker: asking…', 'Worker FEA: menanyakan…');
+  if (c.deployed === false) return L(`FEA worker: not reachable (${String(c.reason || c.state || 'no reason given').slice(0, 160)}) — Static Stress will use the voxel screening engine`, `Worker FEA: tidak terjangkau (${String(c.reason || c.state || 'tanpa alasan').slice(0, 160)}) — Static Stress akan memakai engine voxel screening`);
+  if (c.state === 'waking') return L('FEA worker: waking up…', 'Worker FEA: sedang bangun…');
+  const v = String(c.version || '?'), old = /^0\.[0-3]\./.test(v), g = c.gate;
+  return L(`FEA worker: online · v${v}${old ? ' (older than 0.4.0: the cold-start fixes are not live yet)' : ''}${g ? ' · benchmark gate ' + g.state + (g.state === 'running' ? ` (${g.started_s_ago} s, ${(g.done || []).length} done)` : '') : ''}`,
+    `Worker FEA: online · v${v}${old ? ' (lebih lama dari 0.4.0: perbaikan cold start belum live)' : ''}${g ? ' · gate benchmark ' + g.state + (g.state === 'running' ? ` (${g.started_s_ago} s, ${(g.done || []).length} selesai)` : '') : ''}`);
+}
+function feaWorkerLine() {
+  const c = typeof F3 !== 'undefined' ? F3.caps : null;
+  const el = h('p', { class: 'hint', id: 'feaWorkerLine', 'data-fea-worker': c ? String(c.version || (c.deployed === false ? 'unreachable' : '')) : 'asking' }, feaWorkerText(c), ' ',
+    h('button', { class: 'chip', style: 'padding:0 8px;font-size:11px', onclick: () => { feaWorkerAt = 0; feaWorkerRefresh(); } }, L('Check again', 'Cek lagi')));
+  if (Date.now() - feaWorkerAt > 20000) feaWorkerRefresh();
+  return el;
+}
+async function feaWorkerRefresh() {
+  feaWorkerAt = Date.now();
+  try { await f3wake(); await f3caps(true); } catch (e) { /* f3caps names the reason */ }
+  const old = document.getElementById('feaWorkerLine'); if (old) old.replaceWith(feaWorkerLine());
+}
 function feaPanel() {
   const p = state.part, s = feaSetup(p), pr = $('#cadProps'), stale = s.key !== feaKey(p);
   pr.innerHTML = '';
@@ -17361,6 +17424,7 @@ function feaPanel() {
         h('button', { class: 'chip', 'data-do': 'feaModal', onclick: () => ribAct('modalAny') }, L('Natural frequencies (modal)', 'Frekuensi alami (modal)')),
         h('button', { class: 'chip', onclick: () => { feaOpen = false; feaPick = null; feaShow = false; feaHideContour(); rebuildPart(false); } }, L('Close', 'Tutup')))),
     h('p', { class: 'hint', 'data-sim-honest': '1' }, L('Static stress and natural frequencies come from the solver. 3D thermal, CFD and drop test are not benchmarked yet, so IDRIS gives no number for them.', 'Tegangan statik dan frekuensi alami dari solver. Termal 3D, CFD, dan drop test belum lolos benchmark, jadi IDRIS tidak memberi angka untuknya.')));
+  pr.firstChild && pr.firstChild.after ? pr.firstChild.after(feaWorkerLine()) : pr.prepend(feaWorkerLine());   /* right under the title, on screen */
   feaFloatSync();
   if (feaRun) { const r = feaRun;
     if (r.status === 'running') pr.append(h('div', { 'data-fea': 'running' }, para(L(`Solving (${Math.round((performance.now() - (r.t0 || performance.now())) / 1000)} s of at most ${FEA_LIMIT_S} s): `, `Menghitung (${Math.round((performance.now() - (r.t0 || performance.now())) / 1000)} s dari maks ${FEA_LIMIT_S} s): `) + (r.stage || ''), 'm'),
@@ -17451,7 +17515,7 @@ function feaExploreView() {
 /* hooks: ribbon tool, part render, worker face groups */
 { const set = (n, st, act, en, id) => { const t = RIB_ALL.find((x) => x.n === n); if (t) Object.assign(t, { st, act, en, id }); };
   set('Part Stress (FEA)', 'on', 'partFea', 'Pick support and load faces on the open part, type the forces, and the solver runs static FEA (POST /part-check): von Mises, displacement, safety factor, mesh convergence.', 'Pilih muka tumpuan dan beban di part yang terbuka, ketik gayanya, lalu solver menjalankan FEA statik (POST /part-check): von Mises, defleksi, safety factor, konvergensi mesh.');
-  const ra4 = ribAct; ribAct = function (act) { if (act === 'partFea') { if (!state.part || !(partShape || genRes)) return say(para(L('Open or build a part first, then run Part Stress (FEA).', 'Buka atau bangun part dulu, lalu jalankan Part Stress (FEA).'), 'm')); feaOpen = true; feaPick = 'support'; feaShowSetup(); return renderCad(); } return ra4.apply(this, arguments); };
+  const ra4 = ribAct; ribAct = function (act) { if (act === 'partFea') { if (!state.part || !(partShape || genRes)) return say(para(L('Open or build a part first, then run Part Stress (FEA).', 'Buka atau bangun part dulu, lalu jalankan Part Stress (FEA).'), 'm')); feaOpen = true; feaPick = 'support'; feaShowSetup(); renderCad(); if (typeof setLpTab === 'function') setLpTab('edit'); /* the panel opens where it can be seen (Muse 31 Dec) */ return; } return ra4.apply(this, arguments); };
   /* the Checks bar itself now prints the strength line with its age and source (feaResultState), so this wrapper
      only refreshes the Part Stress panel; it no longer appends a second, provenance-free Strength line */
   const rp = renderPartCad; renderPartCad = function () {
