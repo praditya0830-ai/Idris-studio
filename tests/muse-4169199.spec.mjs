@@ -160,7 +160,9 @@ if (on('addbusy')) {
 if (on('d04') || on('clickmate') || on('add04')) {
   const hErr = await buildD04(true);
   /* Muse: "insertBearing() 4x", right after the last Add, each from the Insert Component dialog with the mouse */
-  for (let i = 0; i < 4; i++) { await insertBearing(false); if (FAST) await moveRow(9 + i, i % 2 ? 112 : -112, i < 2 ? -90 : 75, 100, 0, 90, 0); }
+  const insSaid = [];
+  for (let i = 0; i < 4; i++) { const m0 = await page.evaluate(() => document.querySelectorAll('[data-asm-add]').length); await insertBearing(false);
+    insSaid.push(await page.evaluate((m0) => { const all = [...document.querySelectorAll('[data-asm-add]')].slice(m0); return all.map((x) => x.dataset.asmAdd + ': ' + x.textContent.slice(0, 120)).join(' | '); }, m0)); if (FAST) await moveRow(9 + i, i % 2 ? 112 : -112, i < 2 ? -90 : 75, 100, 0, 90, 0); }
   await asmIdle(); await page.waitForTimeout(3000); await asmIdle();
   const r0 = await rows();
   const bearRows = r0.map((r, i) => [i, r[1]]).filter((x) => /6205/.test(x[1]));
@@ -173,6 +175,7 @@ if (on('d04') || on('clickmate') || on('add04')) {
   check(`ADD04: 13 components with 4 bearings 6205 (${st.n} / ${bearRows.length}; Muse: 10/13, 1 of 4)`, () => ok(st.n === 13 && bearRows.length === 4 && st.ok === 13, JSON.stringify(table.add04).slice(0, 900)));
   const exact = st.names.filter((n) => n === 'Deep groove ball bearing 6205').length;
   check(`…the four identical bearings carry one name, "Deep groove ball bearing 6205" × ${exact} (7af814d: 1, then "6205 2/3/4")`, () => ok(exact === 4, JSON.stringify(st.names)));
+  check(`…every one of the 4 bearing clicks answers at once ("Inserting … n × Deep groove ball bearing 6205")`, () => ok(insSaid.length === 4 && insSaid.every((t, k) => new RegExp('inserting: Inserting Deep groove ball bearing 6205 .* ' + (k + 1) + ' × Deep groove ball bearing 6205').test(t)), JSON.stringify(insSaid)));
   check('…each bearing insert is said in the chat ("Added … 6205" or where it was put)', () => ok((addSaid.match(/6205/g) || []).length >= 1, addSaid.slice(0, 600)));
   if (FULL) await unfill();
   D04 = st.names;
@@ -245,6 +248,11 @@ if (on('concentric')) {
   const count = await page.evaluate(() => (document.querySelector('#asmClickMate [data-cm-count]') || {}).textContent || '');
   if (undoVisible) { await mouseOn('#asmClickMate [data-cm-undo]'); await page.waitForTimeout(800); await asmIdle(); }
   const b2 = await posOf(bearN);
+  /* Muse (700e68c): with mates = 0 a second Undo still read "Undo last mate" and undid the bearing's first Move */
+  await page.waitForTimeout(500);
+  const second = await page.evaluate(() => { const b = document.querySelector('#asmClickMate [data-cm-undo]'), c = document.querySelector('#asmClickMate [data-cm-count]'); return { text: b ? b.textContent : null, kind: b ? b.dataset.cmUndo : null, count: c ? c.textContent : '' }; });
+  table.undo_second = second;
+  check(`UNDO with 0 mates names the step it would undo, not "last mate" ("${second.text}"; ${second.count.trim()})`, () => ok(/: 0$/.test(second.count.trim()) && (second.text == null || (second.kind === 'other' && /not a mate/.test(second.text) && /move of/.test(second.text))), JSON.stringify(second)));
   table.concentric = { default_option: optDefault, picks: [p1 && p1[2], p2 && p2[2]], before: b0, mated: b1, axial_mm: b0 && b1 ? +Math.abs(b1[0] - b0[0]).toFixed(3) : null, lateral_mm: b0 && b1 ? +Math.hypot(b1[1] - b0[1], b1[2] - b0[2]).toFixed(3) : null, said, undo_after_reopen: undoVisible, count, after_undo: b2 };
   console.log('CONCENTRIC', JSON.stringify(table.concentric));
   check(`CONCENTRIC: default "Concentric only" lines the bearing up with the shaft without sliding along it (axial ${table.concentric.axial_mm} mm, sideways ${table.concentric.lateral_mm} mm; 7af814d slid it to the middle)`, () => ok(optDefault === 'keep' && p1 && p2 && table.concentric.axial_mm < 0.01 && table.concentric.lateral_mm > 1, JSON.stringify(table.concentric)));
