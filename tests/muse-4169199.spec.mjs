@@ -308,6 +308,36 @@ if (on('interf') && D04) {
   check('…the cover mate forms (not refused) and says it rests on the housing with 0 mm³', () => { const m = mates[mates.length - 1][1]; ok(!m.error && /Mated/.test(m.said) && /0 mm³|0\.000 mm³/.test(m.said), JSON.stringify(m)); });
   check(`INTERF: as Muse placed design 04 (typed positions, no mates) the overlaps are reported with their volumes (${cl.filter((x) => !x.thread).length} pairs)`, () => ok(cl.every((x) => x.v > 0 && x.a && x.b), JSON.stringify(cl)));
 }
+/* ---------- REDESIGN (965f7f8 retest): the design change for the 2 pairs no placement can clear, proven by the kernel ----------
+   Design 04 as typed: gears 20 and 30 at X 45 span X 45…75; the shafts' collar Ø35 spans X 48…76 (12 723.5 mm³ = 27 mm of
+   the Ø35/Ø25 annulus), the key 8×8 spans X −16…28 at radius 10…18, the bearings start at X 104.5. Free length on the
+   shaft: 28…48 = 20 mm and 76…104.5 = 28.5 mm, both shorter than the 30 mm gear, so no X clears them as modelled.
+   The design-correct change: the two gears sit on the key (that is what the key is for): X = −14 (span −14…16, inside the
+   key's −16…28), each with a keyway cut through its bore for the 8×8 key (+0.1 mm each side), 2 mm clear of gear 36 /
+   gear 24 (X −48…−18 after Seat clean). Mesh phase stays (it does not depend on X). */
+if (on('interf') && D04) {
+  const N = D04;
+  const keyway = (gid) => ({ id: gid, type: 'shape', p: { kind: 'box', L: 8.2, W: 8.2, H: 32, x: 14, y: 0, z: -1, op: 'cut' } });
+  const before = await page.evaluate(() => (window.__idris.asm.state().clash || []).filter((x) => !x.thread).map((x) => [x.a, x.b, +(+x.v).toFixed(1)]));
+  /* the keyway in each gear part (as the engineer adds it to the saved part), then a full rebuild */
+  await page.evaluate(async ([g20, g30, k1, k2]) => { const I = window.__idris, a = I.asm.state();
+    for (const [n, k] of [[g20, k1], [g30, k2]]) { const c = a.comps.find((x) => x.name === n); c.part.features.push({ ...k, p: { ...I.tools.featDefaults('shape'), ...k.p } }); c.linkT = Date.now() + 1e7; }
+    await I.asm.rebuild(true); }, [N[6], N[8], keyway('kw20'), keyway('kw30')]);
+  await asmIdle();
+  /* then the two gears moved onto the key: X −14, their Y and Z as typed */
+  /* their concentric mates hold them where they were ("Not moved: … placed by a mate"): Release the mate and move */
+  for (const [row, y] of [[6, 0], [8, 75]]) { await moveRow(row, -14, y, 100, 0, 90, 0);
+    const chip = page.locator('button', { hasText: /^Release the mate and move$/ }).last();
+    if (await chip.count()) { await mouseOn(chip); await page.waitForTimeout(800); await asmIdle(); } }
+  await asmIdle(); await page.waitForTimeout(1500); await asmIdle();
+  const pos = await page.evaluate(([a, b]) => window.__idris.asm.state().comps.filter((c) => c.name === a || c.name === b).map((c) => [c.name, c.t]), [N[6], N[8]]);
+  console.log('REDESIGN pos', JSON.stringify(pos));
+  await openTab('Assembly'); await clickTool('Interference Detection'); await page.waitForTimeout(1500); await asmIdle();
+  await page.waitForFunction(() => window.__idris.asm.state().clashDone, null, { timeout: 300000 }).catch(() => {});
+  const after = await page.evaluate(() => { const a = window.__idris.asm.state(); return { clash: (a.clash || []).filter((x) => !x.thread).map((x) => [x.a, x.b, +(+x.v).toFixed(1)]), built: (a.info || []).filter((x) => x.ok).length, n: a.comps.length, vol: (a.info || []).map((x) => [x.name, x.vol != null ? +(+x.vol).toFixed(1) : null]) }; });
+  table.redesign = { before, after }; console.log('REDESIGN', JSON.stringify(table.redesign).slice(0, 2000));
+  check(`REDESIGN: gears 20 and 30 at X −14 on the key with a keyway 8.2 × 8.2: Interference ${after.clash.length} pairs (before: ${before.map((x) => x.join('/')).join('; ')}); all ${after.n} built`, () => ok(after.clash.length === 0 && after.built === after.n, JSON.stringify(table.redesign)));
+}
 
 /* ---------- CONCENTRIC (7af814d retest): a bearing inserted beside its shaft, then Mate by clicking faces with the default
    option; then Done, the panel opened again: Undo and the mate count ---------- */
@@ -355,6 +385,22 @@ if (on('add04muse')) {
   table.add04muse = { clicked: hit, rows_after_each: rowsAfter, said };
   console.log('ADD04MUSE', JSON.stringify(table.add04muse).slice(0, 1600));
   check(`ADD04MUSE: four bearings by name + mouse: rows ${rowsAfter.join(' → ')} (4edc493: stays at the first), each click lands on the card in the dialog (${hit.join(', ')})`, () => ok(rowsAfter.join() === '2,3,4,5' && hit.every((h) => h === 'card'), JSON.stringify(table.add04muse)));
+}
+
+/* ---------- KWPROBE: one shaft + gear 20 of design 04, the keyway change measured on its own ---------- */
+if (on('kwprobe')) {
+  await fresh();
+  const shaft = [...H.cyl(25, 320, 0, 0, -160), ...H.cyl(35, 28, 0, 0, -76), ...H.cyl(35, 28, 0, 0, 48), ...H.box(8, 8, 44, 14, 0, -16)];
+  await page.evaluate(() => window.__idris.openPart({ id: 'kw-shaft', name: 'Shaft', material: 'steel', features: [] })); await addAll(shaft);
+  await newComp(); await addAll(H.gearTurn(20, 30, 25, 0)); await addToAsm();
+  await moveRow(0, 0, 0, 100, 0, 90, 0); await moveRow(1, 45, 0, 100, 0, 90, 0);
+  const run = async () => { await page.evaluate(() => window.__idris.asm.interference(true)); await asmIdle(); await page.waitForTimeout(500);
+    return page.evaluate(() => { const a = window.__idris.asm.state(); return { clash: (a.clash || []).map((x) => [x.a, x.b, +(+x.v).toFixed(1)]), t: a.comps.map((c) => [c.name, c.t]), vol: (a.info || []).map((x) => +(+x.vol).toFixed(1)), bounds: (a.info || []).map((x) => x.bounds && x.bounds.map((b) => b.map((v) => Math.round(v)))) }; }); };
+  const r0 = await run();
+  await page.evaluate(async () => { const I = window.__idris, a = I.asm.state(), c = a.comps[1]; c.part.features.push({ id: 'kw', type: 'shape', p: { ...I.tools.featDefaults('shape'), kind: 'box', L: 8.2, W: 8.2, H: 32, x: 14, y: 0, z: -1, op: 'cut' } }); c.linkT = Date.now() + 1e7; await I.asm.rebuild(true); });
+  await asmIdle(); const r1 = await run();
+  for (const X of [-14, -12, -10]) { await moveRow(1, X, 0, 100, 0, 90, 0); const r = await run(); console.log('KW X', X, JSON.stringify(r).slice(0, 600)); }
+  console.log('KW0', JSON.stringify(r0).slice(0, 700)); console.log('KW1', JSON.stringify(r1).slice(0, 700));
 }
 
 /* ---------- INSERTOPEN: Insert Component pressed while a new component is still open (no Add pressed) ---------- */
