@@ -14990,6 +14990,24 @@ async function asmClashFeatures(a, nameA, nameB, opt) {
    centres lie along the gear's local X; these two lie along local Y, where the right phase is different. "Mesh the
    teeth" finds it with the kernel: the turn of the second gear over one pitch (12 steps, then 8 finer) whose common
    volume with the first is smallest, and sets it only if that volume is 0 mm³. */
+/* Muse 31 Dec (2551c34), design 04: after Mesh the teeth 4 pairs stayed (gears typed over the shafts' collars) unless
+   every gear was mated again. "Seat clean" on the Interference row does the same seat search as a concentric mate,
+   for that pair only: the smaller part slides along the shared axis to the nearest seat with 0 mm³, never further than
+   its own length; if there is none, the row says so with the distance, and nothing moves. */
+async function asmSeatClean(a, nameA, nameB) {
+  a = a || state.assy2; if (!a || !a.info) return;
+  const ca = a.comps.find((c) => c.name === nameA), cb = a.comps.find((c) => c.name === nameB); if (!ca || !cb) return;
+  /* the part that moves is the shorter one (a gear, not the shaft it sits on): the smaller largest bounding-box size */
+  const ia = assyInfo(ca.cid), ib = assyInfo(cb.cid), ext = (i) => (i && i.bounds ? Math.max(...[0, 1, 2].map((k) => i.bounds[1][k] - i.bounds[0][k])) : Infinity);
+  const small = ext(ia) <= ext(ib) ? [ca, cb] : [cb, ca];
+  const [mc, tc] = small;
+  asmSnapshot(L(`seat of ${mc.name}`, `dudukan ${mc.name}`));
+  const tight = await asmTightenAfterMate(a, mc, tc, 'concentric');
+  if (!(tight && tight.clean)) { const u = a._undo; if (u && u.length && /^seat of|^dudukan/.test(String(u[u.length - 1].label))) u.pop(); }
+  say(h('p', { class: 'm', 'data-seat': tight && tight.clean ? 'clean' : 'not' }, L(`Seat clean, ${mc.name} on ${tc.name}:`, `Dudukan bersih, ${mc.name} di ${tc.name}:`), (tight && tight.text) || L(' the two parts share no round axis, so there is no seat to slide to; nothing moved.', ' kedua part tidak berbagi sumbu bulat, jadi tidak ada dudukan untuk digeser; tidak ada yang bergeser.')));
+  if (!a.clashDone) { try { await assyInterference(true); } catch (e) { /* the check says its own failure */ } }
+  renderCad();
+}
 const gearFeatOf = (c) => c && c.src === 'part' && c.part && Array.isArray(c.part.features) ? c.part.features.find((g) => g.type === 'gear' && !g.off && (!g.p.kind || g.p.kind === 'spur' || g.p.kind === 'helical')) : null;
 async function asmMeshPhase(a, nameA, nameB) {
   a = a || state.assy2; if (!a || !a.info) return null;
@@ -15819,7 +15837,7 @@ async function asmTightenAfterMate(a, mc, tc, kind, opt) {
   const why = r.why === 'seated' ? L('it was already seated where it is, so IDRIS does not slide it to hide the overlap', 'komponen ini sudah duduk di tempatnya, jadi IDRIS tidak menggesernya untuk menyembunyikan overlap')
     : r.why === 'flat' ? L('a flat-face mate has no free direction to slide without leaving the face', 'mate muka datar tidak punya arah bebas tanpa meninggalkan muka')
     : r.why === 'far' ? L(`the nearest seat free of overlap is ${f(r.far, 1)} mm along the axis, more than its own length (${f(r.ownLen, 1)} mm), so IDRIS does not move it there (it would leave where it works, e.g. off its mesh)`, `dudukan bebas overlap terdekat berjarak ${f(r.far, 1)} mm sepanjang sumbu, lebih dari panjangnya sendiri (${f(r.ownLen, 1)} mm), jadi IDRIS tidak memindahkannya ke sana (akan keluar dari tempat kerjanya, mis. lepas dari pasangan gigi)`)
-    : r.why === 'noseat' ? L('no seat along the axis is free of overlap (a press fit or a part that is too long)', 'tidak ada dudukan di sepanjang sumbu yang bebas overlap (press fit atau part terlalu panjang)')
+    : r.why === 'noseat' ? L('no seat along the axis within its own length is free of overlap (the steps that overlap are named next: one of them, or the typed position, has to change)', 'tidak ada dudukan di sepanjang sumbu yang bebas overlap (press fit atau part terlalu panjang)')
       : L('no flat face square to the axis to seat on', 'tidak ada muka datar tegak lurus sumbu untuk duduk');
   /* 31 Dec (147aea5): say which steps make the overlap that remains (e.g. a shaft's key in a bore with no keyway) */
   setTimeout(() => { try { asmClashFeatures(a, mc.name, tc.name, { noRender: true }); } catch (e) { /* the overlap is still said above */ } }, 0);
@@ -16100,7 +16118,8 @@ function renderAssyCad() {
     ...(a.clashDone ? clash.slice(0, 12).map((x) => h('li', { class: 'clash-row', 'data-clash': `${x.a}|${x.b}` }, h('span', { class: 'cdot bad', 'aria-hidden': 'true' }), h('b', null, `${x.a} ↔ ${x.b}`),
       h('span', null, `${f(x.v, 1)} mm³${x.fit ? ' · ' + x.fit : ''}${x.feat ? ' · ' + [x.feat.a, x.feat.b].map((S) => S.whole ? S.name : S.causes.length ? `${S.name} ${L('step', 'langkah')} ${S.causes.map((c) => c.k).join('+')}` : S.name).join(' / ') : ''} `,
         h('button', { class: 'chip', 'data-idris-action': 'clash-features', onclick: () => asmClashFeatures(a, x.a, x.b) }, L('Which feature?', 'Fitur mana?')),
-        (() => { const ca = a.comps.find((c) => c.name === x.a), cb = a.comps.find((c) => c.name === x.b); return gearFeatOf(ca) && gearFeatOf(cb) ? h('button', { class: 'chip', 'data-idris-action': 'mesh-teeth', onclick: () => asmMeshPhase(a, x.a, x.b) }, L('Mesh the teeth', 'Tautkan gigi')) : null; })()))) : []),
+        (() => { const ca = a.comps.find((c) => c.name === x.a), cb = a.comps.find((c) => c.name === x.b); return gearFeatOf(ca) && gearFeatOf(cb) ? h('button', { class: 'chip', 'data-idris-action': 'mesh-teeth', onclick: () => asmMeshPhase(a, x.a, x.b) }, L('Mesh the teeth', 'Tautkan gigi'))
+          : h('button', { class: 'chip', 'data-idris-action': 'seat-clean', onclick: () => asmSeatClean(a, x.a, x.b) }, L('Seat clean', 'Dudukkan bersih')); })()))) : []),
     h('li', null, h('span', { class: 'cdot ' + (!a.mates.length ? '' : errs.length ? 'bad' : 'ok'), 'aria-hidden': 'true' }), h('b', null, L('Bolts', 'Baut')), h('span', null, a.mates.length ? L(`${a.mates.length} · ${errs.length} to answer`, `${a.mates.length} · ${errs.length} perlu dijawab`) : '—')),
     /* manual path (20 Dec): verdicts measured by the kernel (alignment, bolts placed, total mass) */
     ...(() => { const all = assyAllChecks(a);
@@ -17481,7 +17500,11 @@ function feaPanel() {
       else if (eng === 'calculix') pr.append(h('p', { class: 'hint', 'data-fea': 'calculix' }, L('Solved by CalculiX on the FEA worker.', 'Dihitung CalculiX di worker FEA.')));
       pr.append(h('ul', { class: 'gen-checks' },
         li(o.sf == null ? 'warn' : ss.dot, L('Safety factor', 'Safety factor') + ` ${o.sf != null ? f(o.sf, 2) : '—'}`
-          + (ss.screening ? L(' · SCREENING — not converged, not a decision number', ' · SCREENING — belum konvergen, bukan angka keputusan') : ''),
+          + (ss.screening ? L(' · SCREENING — not converged, not a decision number', ' · SCREENING — belum konvergen, bukan angka keputusan') : '')
+          /* Muse 31 Dec (2551c34): the same screening as before because the live worker is still older than 0.5.0, which
+             judges convergence on displacement + 99.5 % von Mises (a singular peak no longer blocks it). Said, not guessed. */
+          + (ss.screening && typeof F3 !== 'undefined' && F3.caps && /^0\.[0-4]\./.test(String(F3.caps.version || '')) && /mesh|converg/i.test(String(o.screeningReason || ''))
+            ? L(` (the live FEA worker is v${F3.caps.version}: its convergence test is on the peak von Mises, which at a sharp edge never converges; v0.5.0 decides on displacement + 99.5 % von Mises — not live yet)`, ` (worker FEA live v${F3.caps.version}: uji konvergensinya pada puncak von Mises, yang di tepi tajam tak pernah konvergen; v0.5.0 memutuskan pada perpindahan + 99,5 % von Mises — belum live)`) : ''),
           [R.criterion && R.criterion.label ? `${R.criterion.label} · ${R.criterion.strength_symbol || ''} ${f(R.strength_MPa ?? o.yield, 0)} MPa${mat.name ? ` · ${mat.name}` : ''}` : L(`design factor ${s.sf}${o.yield ? ` · yield ${f(o.yield, 0)} MPa` : ''}${mat.name ? ` · ${mat.name}` : ''}`, `design factor ${s.sf}${o.yield ? ` · luluh ${f(o.yield, 0)} MPa` : ''}${mat.name ? ` · ${mat.name}` : ''}`),
             L(`design factor ${s.sf}`, `design factor ${s.sf}`), ss.screening && o.screeningReason ? L(`reason: ${o.screeningReason}`, `alasan: ${o.screeningReason}`) : null].filter(Boolean).join(' · ')),
         prov.solver || prov.material ? li('ok', L('Solved with', 'Dihitung dengan'), [prov.solver, prov.material, prov.name ? L(`material ${prov.name}`, `material ${prov.name}`) : null, prov.source ? L(`source: ${prov.source}`, `sumber: ${prov.source}`) : null].filter(Boolean).join(' · ')) : null,

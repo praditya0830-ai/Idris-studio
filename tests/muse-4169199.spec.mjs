@@ -237,6 +237,8 @@ if (on('clickmate') && D04) {
   check(`UNDO: the panel's "Undo last mate" and Ctrl+Z put it back exactly too (${dist(gUp, gPanel)} / ${dist(gUp, gCtrl)} mm off)`, () => ok(dist(gUp, gPanel) < 0.001 && dist(gUp, gCtrl) < 0.001, JSON.stringify(table.undo)));
   console.log('UNDO', JSON.stringify(table.undo));
   check(`UNDO: Undo placement after a click mate puts the component back exactly (${dist(gUp, gUndo)} mm off; mate moved it ${dist(gUp, gMated)} mm)`, () => ok(dist(gUp, gMated) > 1 && dist(gUp, gUndo) < 0.001, JSON.stringify(table.undo)));
+  /* leave design 04 as Muse built it for the sections after this one: gear 1 back where she typed it */
+  await page.evaluate(([n, t]) => { const a = window.__idris.asm.state(), c = a.comps.find((x) => x.name === n); return window.__idris.asm.move(c.cid, { x: t[0], y: t[1], z: t[2], rx: 0, ry: 90, rz: 0 }); }, [gear1, g0]); await asmIdle();
   /* 5. Undo the cover mate of step 3 with the panel's own "Undo last mate" leaves it where it was too */
 }
 /* ---------- INTERF (da4b8cb retest): Interference Detection on Muse's finished design 04 ---------- */
@@ -275,6 +277,20 @@ if (on('interf') && D04) {
     await page.waitForFunction(() => /Meshed:|No turn of/.test([...document.querySelectorAll('.ai-body')].slice(-3).map((x) => x.textContent).join(' ')), null, { timeout: 300000 }).catch(() => {});
     await asmIdle(); meshSaid = meshSaid || (await asmMsgs(2)).join(' ').slice(0, 400); }
   table.mesh = meshSaid; console.log('MESH', meshSaid);
+  /* Muse's order (2551c34 retest): after Mesh, the 4 gear/shaft rows; each gets "Seat clean" with the mouse */
+  await page.waitForFunction(() => window.__idris.asm.state().clashDone, null, { timeout: 300000 }).catch(() => {});
+  const seatSaid = [];
+  for (let k = 0; k < 4; k++) {
+    const rows = await page.evaluate(() => [...document.querySelectorAll('.clash-row')].filter((r) => r.querySelector('[data-idris-action="seat-clean"]')).map((r) => r.dataset.clash));
+    const todo = rows.find((r) => !seatSaid.some(([d]) => d === r)); if (!todo) break;
+    const m0 = await page.evaluate(() => document.querySelectorAll('[data-seat]').length);
+    await mouseOn(page.locator(`[data-clash="${todo}"] [data-idris-action="seat-clean"]`));
+    await page.waitForFunction((m0) => document.querySelectorAll('[data-seat]').length > m0, m0, { timeout: 300000 }).catch(() => {});
+    await asmIdle(); await page.waitForFunction(() => window.__idris.asm.state().clashDone, null, { timeout: 300000 }).catch(() => {});
+    seatSaid.push([todo, await page.evaluate(() => { const e = [...document.querySelectorAll('[data-seat]')].pop(); return e ? e.dataset.seat + ': ' + e.textContent.slice(0, 400) : ''; })]); }
+  const clS = await page.evaluate(() => (window.__idris.asm.state().clash || []).filter((x) => !x.thread).map((x) => ({ a: x.a, b: x.b, v: +(+x.v).toFixed(1) })));
+  table.seat = { said: seatSaid, left: clS }; console.log('SEAT', JSON.stringify(table.seat).slice(0, 2500));
+  check(`SEAT: after Mesh, "Seat clean" on each gear/shaft row clears the gears that have a clean seat within their width; the rest stay with the distance said (left: ${clS.map((x) => x.a + '/' + x.b + ' ' + x.v).join('; ') || 'none'})`, () => ok(seatSaid.length >= 2 && seatSaid.every(([, t]) => /^clean: .*0\.000 mm³|^not: .*(more than its own length|NOT CLEAN)/.test(t)) && clS.length < 4, JSON.stringify(table.seat)));
   if (!(await page.locator('#asmClickMate').count())) { await openTab('Assembly'); await clickTool('Mate by clicking faces'); await page.waitForSelector('#asmClickMate'); }
   for (const [g, sh, y] of [[3, 2, -90], [5, 4, 0], [6, 4, 0], [8, 7, 75]]) mates.push([N[g] + '→' + N[sh], await cm(N[g], /face/, N[sh], /round face Ø (25|35)/, 'left', null, [-155, y, 100])]);
   mates.push([N[1] + '→' + N[0], coverMate]);
@@ -357,6 +373,23 @@ if (on('insertopen')) {
 
 /* ---------- FEA: the CalculiX worker did not answer; the voxel screening answer is labelled as such ---------- */
 if (on('fea')) {
+  /* 2551c34 retest: a mesh-convergence screening from a worker older than 0.5.0 says so */
+  {
+    const was = workerCaps; workerCaps = { ...workerCaps, version: '0.1.0', gate: undefined };
+    feaResult = () => { const d = feaDone(); d.result.engine = 'calculix'; d.result.summary.screening = true; d.result.screening = true; d.result.screening_reason = 'the two mesh sizes moved more than the limit'; return d; };
+    const box0 = { id: 'bq', type: 'shape', p: { kind: 'box', L: 60, W: 40, H: 20, x: 0, y: 0, z: 0, op: 'add' } };
+    await fresh(); await page.evaluate((g) => window.__idris.openPart(g), { id: 'm41-fea0', name: 'Block', material: 'steel', features: [box0] }); await partIdle();
+    await openTab('Simulation · FEA'); await clickTool('Static Stress (FEA)'); await page.waitForTimeout(2500);
+    await page.evaluate(() => { const I = window.__idris; if (!I.state.part.fea) I.tools.openPartFea(); const s = I.state.part.fea; s.supports.length = 0; s.loads.length = 0; s.lost = null;
+      const fs = I.tools.feaFaces(), bot = fs.find((x) => x.desc.planar && x.desc.n[2] < -0.9), top = fs.find((x) => x.desc.planar && x.desc.n[2] > 0.9); s.supports.push(bot); s.loads.push({ ...top, fx: 0, fy: 0, fz: -100 }); });
+    const rb = page.locator('#cadProps button', { hasText: /^Run static FEA$/ }).first(); await page.waitForTimeout(400); await mouseOn(rb);
+    await page.waitForFunction(() => /von Mises|FEA failed/i.test((document.querySelector('#cadProps') || {}).innerText || ''), null, { timeout: (FEA_HOLD_S + 120) * 1000 }).catch(() => {});
+    await page.waitForTimeout(1200);
+    const t0 = await page.evaluate(() => (document.querySelector('#cadProps') || {}).innerText || '');
+    table.fea_old_worker = t0.slice(0, 900);
+    check('FEA: a mesh-convergence SCREENING from a worker older than 0.5.0 says the new rule is not live yet', () => ok(/SCREENING/.test(t0) && /live FEA worker is v0\.1\.0.*not live yet/s.test(t0), t0.slice(0, 900)));
+    workerCaps = was; feaResult = null;
+  }
   feaResult = () => { const d = feaDone(); d.result.engine = 'voxel'; d.result.summary.screening = true; d.result.screening = true;
     d.result.screening_reason = "the CalculiX worker did not answer: the FEA worker did not finish within 120 s; these are the voxel screening engine's numbers"; return d; };
   const box = (L, W, H) => ({ id: 'b' + Math.random().toString(36).slice(2, 7), type: 'shape', p: { kind: 'box', L, W, H, x: 0, y: 0, z: 0, op: 'add' } });
@@ -367,6 +400,7 @@ if (on('fea')) {
     s.supports.push(bot); s.loads.push({ ...top, fx: 0, fy: 0, fz: -100 }); });
   /* Muse (da4b8cb): the worker version must be readable where Static Stress runs */
   await page.waitForTimeout(1500);
+  await mouseOn(page.locator('#feaWorkerLine button', { hasText: /Check again/ })).catch(() => {}); await page.waitForTimeout(1500);
   const wl = await page.evaluate(() => { const e = document.querySelector('#feaWorkerLine'); if (!e) return null; const r = e.getBoundingClientRect(); return { text: e.textContent, onScreen: r.width > 0 && r.top >= 0 && r.bottom <= innerHeight, rect: [r.left, r.top, r.width, r.bottom], scroll: (e.closest("[class]") || {}).scrollTop, lpTab: (document.querySelector("#lpTabEdit") || {}).className }; });
   table.fea_worker_line = wl;
   check(`FEA: the Static Stress panel says which worker answers ("${wl && wl.text.slice(0, 80)}")`, () => ok(wl && wl.onScreen && /FEA worker: online · v0\.5\.0 · benchmark gate running/.test(wl.text), JSON.stringify(wl)));
