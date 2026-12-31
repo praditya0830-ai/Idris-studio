@@ -2659,6 +2659,22 @@ function chips(list) {
   if (busyNow) { const b = document.createElement('button'); b.className = 'chip'; b.setAttribute('data-idris-action', 'rebuild-cancel');
     b.style.cssText = 'margin-left:8px;padding:1px 8px;font-size:11px'; b.textContent = (typeof L === 'function' ? L('Stop', 'Hentikan') : 'Stop');
     b.onclick = () => { partCancelReq = true; b.disabled = true; b.textContent = (typeof L === 'function' ? L('Stopping…', 'Menghentikan…') : 'Stopping…'); }; d.append(b); } }
+/* Muse 31 Dec (7af814d): the Static Stress progress line and its Cancel were in the page but not on her screen (the
+   properties panel was scrolled or on another tab). While a static FEA runs they also float over the model view, at
+   the bottom middle, with the seconds and the stage, and Cancel there stops it. */
+function feaFloatSync() {
+  const r = typeof feaRun !== 'undefined' ? feaRun : null, run = r && r.status === 'running'; let d = document.getElementById('feaFloat');
+  if (!run) { if (d) d.remove(); return; }
+  if (!d) { d = document.createElement('div'); d.id = 'feaFloat'; d.setAttribute('data-fea', 'float'); d.setAttribute('role', 'status');
+    const t = document.createElement('span'); t.className = 'ff-t'; const b = document.createElement('button'); b.className = 'chip'; b.setAttribute('data-do', 'feaCancelFloat');
+    b.style.cssText = 'margin-left:10px;padding:1px 10px;font-size:12px'; b.textContent = L('Cancel', 'Batal'); b.onclick = () => { const q = feaRun; if (q && q.ctl) q.ctl.abort(); };
+    d.append(t, b); document.body.append(d); }
+  const cv = (typeof viewer !== 'undefined' && viewer && viewer.canvas) ? viewer.canvas.getBoundingClientRect() : { left: 0, width: innerWidth, bottom: innerHeight };
+  d.style.cssText = `position:fixed;left:${Math.round(cv.left + cv.width / 2)}px;transform:translateX(-50%);bottom:${Math.max(12, Math.round(innerHeight - cv.bottom + 100))}px;z-index:260;background:rgba(20,24,32,.94);color:#fff;padding:7px 14px;border-radius:9px;font-size:12.5px;box-shadow:0 4px 18px rgba(0,0,0,.25);pointer-events:auto;max-width:80vw`;
+  const secs = Math.round((performance.now() - (r.t0 || performance.now())) / 1000);
+  d.querySelector('.ff-t').textContent = L(`Static FEA: solving ${secs} s of at most ${FEA_LIMIT_S} s`, `FEA statik: menghitung ${secs} s dari maks ${FEA_LIMIT_S} s`) + (r.stage ? ' · ' + r.stage : '');
+}
+setInterval(() => { try { feaFloatSync(); } catch (e) { /* the page is still loading */ } }, 1000);
 let partCancelReq = false, heavyBusy = false;
 /* 30 Dec: the progress line with its Stop button, for any long kernel job (rebuild, assembly, interference, drawing) */
 function setBusyLine(text) { setDoneWorking(null, null, text); }
@@ -14524,9 +14540,14 @@ function assyStart() {
 }
 function assyLeave() { saveAssy(); state.assy2 = null; assySel = null; assyMesh = null; viewer.clear(); $('#vempty').classList.remove('hide'); renderCad(); renderTree(); }
 function assyNextId() { const a = state.assy2; let i = a.comps.length + 1; while (a.comps.some((c) => c.cid === 'c' + i)) i++; return 'c' + i; }
+/* Muse 31 Dec (7af814d), design 04: "bearing 1/4". A Library part gets new feature ids (a time stamp) at every
+   insert, and the name check compared those ids, so four identical bearings came in as "… 6205", "… 6205 2", "… 3",
+   "… 4": three different parts in the tree and the BOM, and only one "Deep groove ball bearing 6205". Geometry is now
+   compared without ids, so identical copies keep one name and count as one part × n. */
+const geoSig = (p) => JSON.stringify([((p && p.features) || []).map((f) => [f.type, f.p, !!f.off]), p && p.gen && p.gen.code, p && p.gen && p.gen.params, p && p.params, p && p.config]);
 function assyInsertPart(part) { const a = state.assy2; const base = String(part.name || 'Part').slice(0, 60);
-  const geoKey = JSON.stringify([part.features || [], part.gen && part.gen.code, part.gen && part.gen.params, part.params, part.config]);
-  const geoOf = (x) => JSON.stringify([(x.part && x.part.features) || [], x.part && x.part.gen && x.part.gen.code, x.part && x.part.gen && x.part.gen.params, x.part && x.part.params, x.part && x.part.config]);
+  const geoKey = geoSig(part);
+  const geoOf = (x) => geoSig(x.part);
   let name = base, k = 1;
   for (; ;) { const cand = k === 1 ? base : `${base} ${k}`, same = a.comps.filter((x) => x.src === 'part' && x.name === cand);
     if (!same.length || same.every((x) => geoOf(x) === geoKey)) { name = cand; break; } k++; }
@@ -14542,7 +14563,8 @@ function assyInsertPart(part) { const a = state.assy2; const base = String(part.
    assembly and the chat says from where to where. A user placement (Move, mate, typed position) is never touched. */
 async function asmAfterInsert(c, pr) {
   try { await pr; } catch (e) { /* the rebuild reports its own error */ }
-  let a = state.assy2; if (!a || !a.comps.includes(c)) return;
+  let a = state.assy2;
+  if (!a || !a.comps.includes(c)) { say(h('div', { class: 'warnbox bad', 'data-asm-add': 'lost' }, L(`${c.name} was inserted, but the assembly was reopened from its saved copy before the insert was saved, so it is not in “${a ? a.name : 'the assembly'}” now. Insert it again.`, `${c.name} sudah di-insert, tetapi assembly dibuka ulang dari salinan tersimpannya sebelum insert itu tersimpan, jadi sekarang tidak ada di “${a ? a.name : 'assembly'}”. Insert lagi.`))); return; }
   let inf = (a.info || []).find((x) => x.cid === c.cid);
   for (let k = 0; !inf && k < 20; k++) { await assyRebuildChain; await new Promise((r) => setTimeout(r, 100)); a = state.assy2; if (!a || !a.comps.includes(c)) return; inf = (a.info || []).find((x) => x.cid === c.cid);
     if (!inf && !assyBusy && k > 2) await assyRebuild(false); }
@@ -16355,7 +16377,10 @@ function assyMateDelta(m, t, opt) {
   }
   return { refuse: 'mixed', m: m.type, t: t.type };
 }
-let asmClick = null, asmClickOpt = { axial: 'centre' };
+/* Muse 31 Dec (7af814d): the default "slide in to the middle" moved a bearing 110.5 mm along its shaft. The default is
+   now Concentric only: the axis is lined up and the axial position stays where it was placed; sliding to the middle
+   is the second option, chosen on purpose. */
+let asmClick = null, asmClickOpt = { axial: 'keep' };
 function assyPickPoint(hit) {
   const a = state.assy2, st = hit || (viewer && viewer.selTri); if (!a || !st || !Array.isArray(a.viewCids)) return null;
   const cid = a.viewCids[st.i], p = viewer.parts && viewer.parts[st.i]; if (!cid || !p || !p.tris) return null;
@@ -16495,12 +16520,15 @@ function asmClickMatePanel() {
   if (!asmClick || !state.assy2) return null;
   const a = state.assy2, mv = asmClick.moving ? a.comps.find((x) => x.cid === asmClick.moving.cid) : null;
   return h('div', { class: 'gen-src', id: 'asmClickMate', 'data-step': String(asmClick.moving ? 2 : 1) }, h('b', null, L('Mate by clicking faces', 'Mate dengan klik muka')),
+    (() => { const a = state.assy2, n = ((a && a.clickMates) || []).length; return h('p', { class: 'hint', 'data-cm-count': String(n) }, L(`Mates in force in this assembly: ${n}`, `Mate yang berlaku di assembly ini: ${n}`)); })(),
     h('p', { class: 'hint' }, asmClick.moving ? L(`Step 2: click a face of the target. Moving: ${mv ? mv.name : ''} — ${NMf(asmClick.moving.rec)}.`, `Langkah 2: klik muka tujuan. Digerakkan: ${mv ? mv.name : ''} — ${NMf(asmClick.moving.rec)}.`)
       : L('Step 1: point at a face of the component to move (it lights up and its name shows), then click. Flat on flat = touching, round on round = concentric.', 'Langkah 1: arahkan ke muka komponen yang digerakkan (muka menyala dan namanya tampil), lalu klik. Datar ke datar = menempel, bulat ke bulat = konsentris.')),
     h('label', { class: 'skrow' }, h('span', null, L('Round on round', 'Bulat ke bulat')), h('select', { 'data-cm-axial': '1', onchange: (e) => { asmClickOpt.axial = e.target.value; } },
-      h('option', { value: 'centre', selected: asmClickOpt.axial !== 'keep' }, L('Concentric and slide in to the middle', 'Konsentris dan masuk ke tengah')), h('option', { value: 'keep', selected: asmClickOpt.axial === 'keep' }, L('Concentric only (keep the axial position)', 'Konsentris saja (posisi aksial tetap)')))),
+      h('option', { value: 'keep', selected: asmClickOpt.axial === 'keep' }, L('Concentric only (keep the axial position)', 'Konsentris saja (posisi aksial tetap)')), h('option', { value: 'centre', selected: asmClickOpt.axial === 'centre' }, L('Concentric and slide in to the middle', 'Konsentris dan masuk ke tengah')))),
     h('div', { class: 'pact' }, asmClick.moving ? h('button', { class: 'chip', 'data-cm-reset': '1', onclick: () => { asmClick = { step: 1, last: asmClick.last }; renderCad(); } }, L('Pick the moving face again', 'Pilih ulang muka yang digerakkan')) : null,
-      asmClick.last ? h('button', { class: 'chip', 'data-cm-undo': '1', onclick: () => { /* one Undo for every path (Muse 30 Dec: the panel's own undo put back only the moving part's position, and left the placement history behind it, so the next Undo did not match) */ asmClick = { step: 1 }; asmUndoPlacement(); } }, L('Undo last mate', 'Batalkan mate terakhir')) : null,
+      /* Muse 31 Dec (7af814d): after Done and opening the panel again, Undo was gone although the mate still held. The
+         button now follows the assembly's own placement history, not this panel session. */
+      (state.assy2 && (state.assy2._undo || []).length) ? h('button', { class: 'chip', 'data-cm-undo': '1', title: L(`Undo: ${state.assy2._undo[state.assy2._undo.length - 1].label}`, `Batalkan: ${state.assy2._undo[state.assy2._undo.length - 1].label}`), onclick: () => { asmClick = { step: 1 }; asmUndoPlacement(); } }, L(`Undo last mate (${state.assy2._undo.length} step${state.assy2._undo.length === 1 ? '' : 's'} back)`, `Batalkan mate terakhir (${state.assy2._undo.length} langkah)`)) : null,
       h('button', { class: 'chip', onclick: () => { asmClick = null; viewer.setFaceSel(null, null); viewer.setHoverFace(null); assyHoverTip(0, 0, null); renderCad(); } }, L('Done', 'Selesai'))));
 }
 /** one click of the two-step mate, with the face under the pointer */
@@ -17304,6 +17332,7 @@ function feaPanel() {
         h('button', { class: 'chip', 'data-do': 'feaModal', onclick: () => ribAct('modalAny') }, L('Natural frequencies (modal)', 'Frekuensi alami (modal)')),
         h('button', { class: 'chip', onclick: () => { feaOpen = false; feaPick = null; feaShow = false; feaHideContour(); rebuildPart(false); } }, L('Close', 'Tutup')))),
     h('p', { class: 'hint', 'data-sim-honest': '1' }, L('Static stress and natural frequencies come from the solver. 3D thermal, CFD and drop test are not benchmarked yet, so IDRIS gives no number for them.', 'Tegangan statik dan frekuensi alami dari solver. Termal 3D, CFD, dan drop test belum lolos benchmark, jadi IDRIS tidak memberi angka untuknya.')));
+  feaFloatSync();
   if (feaRun) { const r = feaRun;
     if (r.status === 'running') pr.append(h('div', { 'data-fea': 'running' }, para(L(`Solving (${Math.round((performance.now() - (r.t0 || performance.now())) / 1000)} s of at most ${FEA_LIMIT_S} s): `, `Menghitung (${Math.round((performance.now() - (r.t0 || performance.now())) / 1000)} s dari maks ${FEA_LIMIT_S} s): `) + (r.stage || ''), 'm'),
       h('button', { class: 'chip', 'data-do': 'feaCancel', onclick: () => { if (r.ctl) r.ctl.abort(); } }, L('Cancel', 'Batal'))));

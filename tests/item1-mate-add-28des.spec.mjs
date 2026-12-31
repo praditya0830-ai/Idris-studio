@@ -42,6 +42,7 @@ const ids = await page.evaluate((ps) => { const I = window.__idris; I.asm.leave(
   return a.comps.map((c) => c.cid); }, [part('Block', [box(80, 80, 100), cyl(40.2, 102, 0, 0, -1, 'cut')]), part('Pin', [cyl(40, 50)]), heavy]);
 await idle();
 const toolOn = await clickTool('Mate by clicking faces');
+await page.waitForSelector('#asmClickMate'); await page.selectOption('#asmClickMate [data-cm-axial]', 'centre'); /* 31 Dec (Muse retest of 7af814d, intentional behaviour change): the default became "Concentric only"; this test checks the slide-in-to-the-middle option, so it chooses it, as a user would */
 check('Mate by clicking faces is on the Assembly ribbon', () => ok(toolOn, 'tool not found'));
 const pf = await findFace(ids[1], 'CYLINDRE'), bf = await findFace(ids[0], 'CYLINDRE');
 check('a point on the pin and a point inside the bore are found on screen', () => ok(pf && bf, JSON.stringify({ pf, bf })));

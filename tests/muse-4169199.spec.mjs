@@ -63,8 +63,9 @@ const addF = async (type, p) => { const okp = await page.evaluate(() => !!window
 const addAll = async (list) => { for (const [type, p] of list) await addF(type, p); };
 const asmIdle = () => page.waitForFunction(() => { const a = window.__idris.asm.state(); return !a || (!window.__idris.asm.busy() && !document.querySelector('#assyLive')); }, null, { timeout: 600000 });
 const rows = () => page.evaluate(() => { const a = window.__idris.asm.state(); return a ? a.comps.map((c) => [c.cid, c.name]) : []; });
-const moveRow = async (row, x, y, z, rx = 0, ry = 0, rz = 0) => { await asmIdle(); const r = await rows(); const cid = (r[row] || [])[0];   /* Muse's rows count from 0 (row 0 = the first component) */ if (!cid) return false;
-  await page.evaluate(([cid, ed]) => window.__idris.asm.move(cid, ed), [cid, { x, y, z, rx, ry, rz }]); await asmIdle(); return true; };
+const FAST = process.env.MUSE_FAST === '1';
+const moveRow = async (row, x, y, z, rx = 0, ry = 0, rz = 0) => { if (FAST) await page.waitForTimeout(200); else await asmIdle(); const r = await rows(); const cid = (r[row] || [])[0];   /* Muse's rows count from 0 (row 0 = the first component) */ if (!cid) return false;
+  await page.evaluate(([cid, ed]) => window.__idris.asm.move(cid, ed), [cid, { x, y, z, rx, ry, rz }]); if (!FAST) await asmIdle(); return true; };
 const newComp = async () => { await asmIdle(); await page.evaluate(() => window.__idris.manual.newComp()); await page.waitForTimeout(300); };
 const addToAsm = async () => { await page.evaluate(() => window.__idris.manual.finish()); await page.waitForTimeout(500); await asmIdle(); };
 const asmMsgs = (k = 6) => page.evaluate((k) => [...document.querySelectorAll('.ai-body')].slice(-k).map((m) => m.innerText.slice(0, 220)), k);
@@ -159,7 +160,7 @@ if (on('addbusy')) {
 if (on('d04') || on('clickmate') || on('add04')) {
   const hErr = await buildD04(true);
   /* Muse: "insertBearing() 4x", right after the last Add, each from the Insert Component dialog with the mouse */
-  for (let i = 0; i < 4; i++) await insertBearing(false);
+  for (let i = 0; i < 4; i++) { await insertBearing(false); if (FAST) await moveRow(9 + i, i % 2 ? 112 : -112, i < 2 ? -90 : 75, 100, 0, 90, 0); }
   await asmIdle(); await page.waitForTimeout(3000); await asmIdle();
   const r0 = await rows();
   const bearRows = r0.map((r, i) => [i, r[1]]).filter((x) => /6205/.test(x[1]));
@@ -170,6 +171,8 @@ if (on('d04') || on('clickmate') || on('add04')) {
   console.log('ADD04', JSON.stringify(table.add04).slice(0, 1500));
   const addSaid = table.add04.msgs.join(' | ');
   check(`ADD04: 13 components with 4 bearings 6205 (${st.n} / ${bearRows.length}; Muse: 10/13, 1 of 4)`, () => ok(st.n === 13 && bearRows.length === 4 && st.ok === 13, JSON.stringify(table.add04).slice(0, 900)));
+  const exact = st.names.filter((n) => n === 'Deep groove ball bearing 6205').length;
+  check(`…the four identical bearings carry one name, "Deep groove ball bearing 6205" × ${exact} (7af814d: 1, then "6205 2/3/4")`, () => ok(exact === 4, JSON.stringify(st.names)));
   check('…each bearing insert is said in the chat ("Added … 6205" or where it was put)', () => ok((addSaid.match(/6205/g) || []).length >= 1, addSaid.slice(0, 600)));
   if (FULL) await unfill();
   D04 = st.names;
@@ -220,6 +223,34 @@ if (on('clickmate') && D04) {
   /* 5. Undo the cover mate of step 3 with the panel's own "Undo last mate" leaves it where it was too */
 }
 
+/* ---------- CONCENTRIC (7af814d retest): a bearing inserted beside its shaft, then Mate by clicking faces with the default
+   option; then Done, the panel opened again: Undo and the mate count ---------- */
+if (on('concentric')) {
+  await fresh();
+  await page.evaluate(() => window.__idris.openPart({ id: 'm41-cc-shaft', name: 'Shaft', material: 'steel', features: [] }));
+  await addAll(H.circX(25, -160, 0, 0, 320));
+  await insertBearing(true); await asmIdle(); await page.waitForTimeout(1000); await asmIdle();
+  const names = await page.evaluate(() => window.__idris.asm.state().comps.map((c) => c.name)); const shaftN = names[0], bearN = names.find((n) => /6205/.test(n));
+  await page.evaluate((n) => { const a = window.__idris.asm.state(), c = a.comps.find((x) => x.name === n); return window.__idris.asm.move(c.cid, { x: -120, y: 0, z: 80, rx: 0, ry: 90, rz: 0 }); }, bearN); await asmIdle();
+  const b0 = await posOf(bearN);
+  await openTab('Assembly'); await clickTool('Mate by clicking faces'); await page.waitForSelector('#asmClickMate');
+  const optDefault = await page.evaluate(() => (document.querySelector('#asmClickMate [data-cm-axial]') || {}).value);
+  await page.evaluate(() => window.__idris.asm.viewer().setView('front')); await page.waitForTimeout(900);
+  const p1 = await findFace(bearN, /face/, b0); if (p1) { await page.mouse.click(p1[0], p1[1]); await page.waitForTimeout(400); }
+  const p2 = await findFace(shaftN, /round face Ø 25/, [b0[0], 0, 0]); if (p2) { await page.mouse.click(p2[0], p2[1]); await page.waitForTimeout(800); await asmIdle(); await page.waitForTimeout(600); await asmIdle(); }
+  const b1 = await posOf(bearN), said = (await asmMsgs(1)).join(' ').slice(0, 400);
+  await mouseOn(page.locator('#asmClickMate button', { hasText: /^Done$/ })); await page.waitForTimeout(400);
+  await openTab('Assembly'); await clickTool('Mate by clicking faces'); await page.waitForSelector('#asmClickMate');
+  const undoVisible = await page.locator('#asmClickMate [data-cm-undo]').isVisible().catch(() => false);
+  const count = await page.evaluate(() => (document.querySelector('#asmClickMate [data-cm-count]') || {}).textContent || '');
+  if (undoVisible) { await mouseOn('#asmClickMate [data-cm-undo]'); await page.waitForTimeout(800); await asmIdle(); }
+  const b2 = await posOf(bearN);
+  table.concentric = { default_option: optDefault, picks: [p1 && p1[2], p2 && p2[2]], before: b0, mated: b1, axial_mm: b0 && b1 ? +Math.abs(b1[0] - b0[0]).toFixed(3) : null, lateral_mm: b0 && b1 ? +Math.hypot(b1[1] - b0[1], b1[2] - b0[2]).toFixed(3) : null, said, undo_after_reopen: undoVisible, count, after_undo: b2 };
+  console.log('CONCENTRIC', JSON.stringify(table.concentric));
+  check(`CONCENTRIC: default "Concentric only" lines the bearing up with the shaft without sliding along it (axial ${table.concentric.axial_mm} mm, sideways ${table.concentric.lateral_mm} mm; 7af814d slid it to the middle)`, () => ok(optDefault === 'keep' && p1 && p2 && table.concentric.axial_mm < 0.01 && table.concentric.lateral_mm > 1, JSON.stringify(table.concentric)));
+  check(`UNDO after Done and reopening the panel is there and works (${undoVisible}, ${dist(b0, b2)} mm off); the mate count is a number ("${count}")`, () => ok(undoVisible && dist(b0, b2) < 0.001 && /: \d+$/.test(count.trim()), JSON.stringify(table.concentric)));
+}
+
 /* ---------- INSERTOPEN: Insert Component pressed while a new component is still open (no Add pressed) ---------- */
 if (on('insertopen')) {
   await fresh();
@@ -247,11 +278,22 @@ if (on('fea')) {
   const runBtn = page.locator('#cadProps button', { hasText: /^Run static FEA$/ }).first();
   await page.waitForTimeout(400); if (!(await runBtn.isVisible())) await mouseOn('#lpTabEdit'); await page.waitForTimeout(300);
   await mouseOn(runBtn);
+  await page.waitForTimeout(2500);
+  const flt = await page.evaluate(() => { const d = document.querySelector('#feaFloat'); if (!d) return null; const r = d.getBoundingClientRect(), b = d.querySelector('button').getBoundingClientRect(), e = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+    return { text: d.textContent, inView: r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth, cancelOnTop: !!(e && e.closest('#feaFloat')) }; });
+  table.fea_float = flt;
+  check(`FEA: while it runs, the progress and Cancel are on screen over the model ("${flt && flt.text.slice(0, 70)}")`, () => ok(flt && flt.inView && flt.cancelOnTop && /solving \d+ s of at most 240 s/.test(flt.text), JSON.stringify(flt)));
   await page.waitForFunction(() => /von Mises|FEA failed/i.test((document.querySelector('#cadProps') || {}).innerText || ''), null, { timeout: (FEA_HOLD_S + 120) * 1000 }).catch(() => {});
   await page.waitForTimeout(1200);
   const tx = await page.evaluate(() => (document.querySelector('#cadProps') || {}).innerText || ''), box1 = await page.evaluate(() => ((document.querySelector('[data-fea="voxel"]') || {}).innerText || ''));
   table.fea = { voxel_box: box1, text: tx.slice(0, 600) };
   check(`FEA: a von Mises from the voxel fallback says first that it is not CalculiX and why ("${box1.slice(0, 90)}")`, () => ok(/Not a CalculiX result/.test(box1) && /did not finish within 120 s/.test(box1), tx.slice(0, 600)));
+  /* Cancel on the floating line, with the mouse */
+  await page.waitForTimeout(500); const runB = page.locator('#cadProps button', { hasText: /^Run static FEA$/ }).first();
+  if (await runB.isVisible().catch(() => false)) { await mouseOn(runB); await page.waitForSelector('#feaFloat button', { timeout: 15000 }).catch(() => {}); await page.waitForTimeout(1000);
+    await mouseOn('#feaFloat button').catch(() => {}); await page.waitForTimeout(1500); }
+  const cancelled = await page.evaluate(() => !!document.querySelector('[data-fea="cancelled"]') && !document.querySelector('#feaFloat'));
+  check('FEA: Cancel on the floating line stops the run ("Stopped after … Nothing here is a result")', () => ok(cancelled, 'not cancelled'));
   feaResult = null;
 }
 
