@@ -25,7 +25,7 @@ let feaT0 = 0;
 const feaDone = () => { const pos = [0, 0, 0, 60, 0, 0, 60, 40, 0, 0, 40, 0, 0, 0, 20, 60, 0, 20, 60, 40, 20, 0, 40, 20], idx = [0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3, 3, 7, 4, 3, 4, 0];
   return { success: true, status: 'done', job_id: 'j51', result: { engine: 'calculix', solver_version: 'stub', summary: { max_von_mises_mpa: 12.34, von_mises_p995_mpa: 11.9, max_displacement_mm: 0.0021, min_safety_factor: 19.04, screening: false, mass_kg: 0.377 }, material: { yield_mpa: 235 },
     surface: { positions: pos, indices: idx, von_mises: [1, 2, 3, 4, 12.34, 9, 8, 7], displacement: new Array(24).fill(0) } } }; };
-let workerCaps = { deployed: true, worker: 'idris-fea', version: '0.4.0', gate: { state: 'running', started_s_ago: 12, done: [] }, analyses: { static_linear: { available: true, validated: false } } };
+let workerCaps = { deployed: true, worker: 'idris-fea', version: '0.5.0', gate: { state: 'running', started_s_ago: 12, done: [] }, analyses: { static_linear: { available: true, validated: false } } };
 await page.route('**/*', async (r) => {
   const u = r.request().url();
   if (/\/fea3d\/capabilities/.test(u)) return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(workerCaps) });
@@ -259,11 +259,25 @@ if (on('interf') && D04) {
     for (const v of views) { if (p2) break; await page.evaluate((v) => window.__idris.asm.viewer().setView(v), v); await page.waitForTimeout(700); p2 = await findFace(tgName, tgRe, tgNear || nearP); }
     if (!p2) { await mouseOn('#asmClickMate [data-cm-reset]').catch(() => {}); return { error: 'no ' + tgRe + ' on ' + tgName, moving: p1[2] }; }
     await page.mouse.click(p2[0], p2[1]); await page.waitForTimeout(800); await asmIdle(); await page.waitForTimeout(800); await asmIdle();
-    return { moving: p1[2], target: p2[2], moved_mm: dist(before, await posOf(mvName)), said: (await asmMsgs(1)).join(' ').slice(0, 300) }; };
+    await page.waitForTimeout(1500); return { moving: p1[2], target: p2[2], moved_mm: dist(before, await posOf(mvName)), said: (await asmMsgs(3)).filter((t) => /Mated|Not mated|Interference .* by feature/.test(t)).join(' | ').slice(0, 900) }; };
   const N = D04, mates = [];
   /* the shaft is found where it sticks out of the housing (its ends at X ±150), the gear where it is */
+  /* Muse's order (147aea5 retest): the cover mate first, then Interference: 5 pairs */
+  const coverMate = await cm(N[1], /extrusion|bspline|surface/i, N[0], /face/, 'iso', [0, 0, 200]);
+  await openTab('Assembly'); await clickTool('Interference Detection'); await page.waitForTimeout(1500); await asmIdle();
+  await page.waitForFunction(() => window.__idris.asm.state().clashDone, null, { timeout: 300000 }).catch(() => {});
+  const cl1 = await page.evaluate(() => (window.__idris.asm.state().clash || []).filter((x) => !x.thread).map((x) => ({ a: x.a, b: x.b, v: +(+x.v).toFixed(1) })));
+  table.interf_after_cover = cl1; console.log('INTERF_AFTER_COVER', JSON.stringify(cl1));
+  /* the gear pair: "Mesh the teeth" on its row, with the mouse */
+  const gearRow = cl1.find((x) => [x.a, x.b].every((n) => [N[6], N[8]].includes(n)));
+  let meshSaid = '';
+  if (gearRow) { await mouseOn(page.locator(`[data-clash="${gearRow.a}|${gearRow.b}"] [data-idris-action="mesh-teeth"]`)).catch((e) => { meshSaid = 'no button: ' + e.message; });
+    await page.waitForFunction(() => /Meshed:|No turn of/.test([...document.querySelectorAll('.ai-body')].slice(-3).map((x) => x.textContent).join(' ')), null, { timeout: 300000 }).catch(() => {});
+    await asmIdle(); meshSaid = meshSaid || (await asmMsgs(2)).join(' ').slice(0, 400); }
+  table.mesh = meshSaid; console.log('MESH', meshSaid);
+  if (!(await page.locator('#asmClickMate').count())) { await openTab('Assembly'); await clickTool('Mate by clicking faces'); await page.waitForSelector('#asmClickMate'); }
   for (const [g, sh, y] of [[3, 2, -90], [5, 4, 0], [6, 4, 0], [8, 7, 75]]) mates.push([N[g] + '→' + N[sh], await cm(N[g], /face/, N[sh], /round face Ø (25|35)/, 'left', null, [-155, y, 100])]);
-  mates.push([N[1] + '→' + N[0], await cm(N[1], /extrusion|bspline|surface/i, N[0], /face/, 'iso', [0, 0, 200])]);
+  mates.push([N[1] + '→' + N[0], coverMate]);
   table.resolve = mates; console.log('RESOLVE', JSON.stringify(mates).slice(0, 2500));
   await openTab('Assembly'); await clickTool('Interference Detection'); await page.waitForTimeout(1500); await asmIdle();
   await page.waitForFunction(() => window.__idris.asm.state().clashDone, null, { timeout: 300000 }).catch(() => {});
@@ -273,6 +287,8 @@ if (on('interf') && D04) {
   check(`RESOLVE: every mate either leaves its pair clean or says NOT CLEAN with the volume and why (left: ${cl2.map((x) => x.a + '/' + x.b + ' ' + x.v).join('; ') || 'none'})`, () => ok(mates.every(([nm, m]) => !m.error && (!pairLeft(nm) || (/NOT CLEAN/.test(m.said) && new RegExp(String(Math.round(pairLeft(nm).v)).slice(0, 2)).test(m.said.replace(/,/g, ''))))), JSON.stringify({ cl2, mates })));
   const slides = mates.slice(0, 4).map(([n, m]) => [n, +(((m.said || '').match(/slid ([\d.,]+) mm along the axis/) || [0, '0'])[1].replace(/,/g, ''))]);
   check(`…no mate slides a gear along its shaft further than its own 30 mm width (${slides.map(([n, v]) => n + ' ' + v).join('; ')}; Muse 30 Dec: 80–352 mm)`, () => ok(slides.every(([, v]) => v <= 30.01), JSON.stringify(slides)));
+  check(`INTERF after the cover mate (Muse's order): the cover pair is gone (${cl1.length} pairs left: ${cl1.map((x) => x.a + '/' + x.b + ' ' + x.v).join('; ')})`, () => ok(!cl1.some((x) => [x.a, x.b].includes(N[0]) && [x.a, x.b].includes(N[1])), JSON.stringify(cl1)));
+  check(`MESH: "Mesh the teeth" on gear 20 / gear 30 finds the phase and the pair is gone ("${meshSaid.slice(0, 140)}")`, () => ok(/Meshed: .* 0 mm³/.test(meshSaid) && !cl2.some((x) => [x.a, x.b].every((n) => [N[6], N[8]].includes(n))), JSON.stringify({ meshSaid, cl2 })));
   check('…the cover mate forms (not refused) and says it rests on the housing with 0 mm³', () => { const m = mates[mates.length - 1][1]; ok(!m.error && /Mated/.test(m.said) && /0 mm³|0\.000 mm³/.test(m.said), JSON.stringify(m)); });
   check(`INTERF: as Muse placed design 04 (typed positions, no mates) the overlaps are reported with their volumes (${cl.filter((x) => !x.thread).length} pairs)`, () => ok(cl.every((x) => x.v > 0 && x.a && x.b), JSON.stringify(cl)));
 }
@@ -353,7 +369,7 @@ if (on('fea')) {
   await page.waitForTimeout(1500);
   const wl = await page.evaluate(() => { const e = document.querySelector('#feaWorkerLine'); if (!e) return null; const r = e.getBoundingClientRect(); return { text: e.textContent, onScreen: r.width > 0 && r.top >= 0 && r.bottom <= innerHeight, rect: [r.left, r.top, r.width, r.bottom], scroll: (e.closest("[class]") || {}).scrollTop, lpTab: (document.querySelector("#lpTabEdit") || {}).className }; });
   table.fea_worker_line = wl;
-  check(`FEA: the Static Stress panel says which worker answers ("${wl && wl.text.slice(0, 80)}")`, () => ok(wl && wl.onScreen && /FEA worker: online · v0\.4\.0 · benchmark gate running/.test(wl.text), JSON.stringify(wl)));
+  check(`FEA: the Static Stress panel says which worker answers ("${wl && wl.text.slice(0, 80)}")`, () => ok(wl && wl.onScreen && /FEA worker: online · v0\.5\.0 · benchmark gate running/.test(wl.text), JSON.stringify(wl)));
   const runBtn = page.locator('#cadProps button', { hasText: /^Run static FEA$/ }).first();
   await page.waitForTimeout(400); if (!(await runBtn.isVisible())) await mouseOn('#lpTabEdit'); await page.waitForTimeout(300);
   await mouseOn(runBtn);

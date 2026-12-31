@@ -14950,7 +14950,7 @@ async function asmDrawingOpen() {
     say(para(L(`Assembly drawing: ${r.items.length} items, each with a balloon on its own iso outline; BOM ${r.items.map((x) => `${x.item}. ${x.name} ×${x.qty}`).join(', ')}.`, `Gambar assembly: ${r.items.length} item, masing-masing dengan balon di garis iso-nya sendiri; BOM ${r.items.map((x) => `${x.item}. ${x.name} ×${x.qty}`).join(', ')}.`), 'm')); }
   catch (e) { say(h('div', { class: 'warnbox bad' }, L('The assembly drawing could not be made: ', 'Gambar assembly tidak bisa dibuat: ') + (e.message || e))); }
 }
-async function asmClashFeatures(a, nameA, nameB) {
+async function asmClashFeatures(a, nameA, nameB, opt) {
   a = a || state.assy2; if (!a || !a.info) return null;
   const R = await kernel(), byName = (n) => a.comps.find((c) => c.name === n);
   const ca = byName(nameA), cb = byName(nameB); if (!ca || !cb) return null;
@@ -14981,8 +14981,40 @@ async function asmClashFeatures(a, nameA, nameB) {
     : S.causes.length ? `${S.name}: ` + S.causes.map((x) => L(`step ${x.k} ${x.label} +${f(x.dv, 1)} mm³`, `langkah ${x.k} ${x.label} +${f(x.dv, 1)} mm³`)).join(', ')
     : L(`${S.name}: no single step (the overlap comes from its base shape)`, `${S.name}: tidak ada satu langkah (tumpang tindih dari bentuk dasarnya)`);
   say(para(L(`Interference ${nameA} ↔ ${nameB} ${f(res.v, 1)} mm³, by feature: ${txt(A)} · ${txt(B)}. Change one of these steps (or the placement) to clear it.`, `Interferensi ${nameA} ↔ ${nameB} ${f(res.v, 1)} mm³, per fitur: ${txt(A)} · ${txt(B)}. Ubah salah satu langkah ini (atau posisinya) untuk menghilangkannya.`), 'm'));
-  try { if (state.assy2 === a) renderAssyCad(); } catch (e) { /* panel not open */ }
+  /* called from a mate reply it must not redraw the panel: a form being filled in would be reset under the user */
+  if (!(opt && opt.noRender)) try { if (state.assy2 === a) renderAssyCad(); } catch (e) { /* panel not open */ }
   return res;
+}
+/* Muse 31 Dec (147aea5), design 04: after the cover mate, 5 pairs were left; one was gear 20 against gear 30, tooth on
+   tooth (1 240.3 mm³). Her "Turn the teeth" of 6° came from the old rule 180°/z, which holds only when the two
+   centres lie along the gear's local X; these two lie along local Y, where the right phase is different. "Mesh the
+   teeth" finds it with the kernel: the turn of the second gear over one pitch (12 steps, then 8 finer) whose common
+   volume with the first is smallest, and sets it only if that volume is 0 mm³. */
+const gearFeatOf = (c) => c && c.src === 'part' && c.part && Array.isArray(c.part.features) ? c.part.features.find((g) => g.type === 'gear' && !g.off && (!g.p.kind || g.p.kind === 'spur' || g.p.kind === 'helical')) : null;
+async function asmMeshPhase(a, nameA, nameB) {
+  a = a || state.assy2; if (!a || !a.info) return null;
+  const byName = (n) => a.comps.find((c) => c.name === n), ca = byName(nameA), cb = byName(nameB);
+  const gA = gearFeatOf(ca), gB = gearFeatOf(cb);
+  if (!gA || !gB) return say(para(L(`Mesh the teeth needs two spur gears; ${!gA ? nameA : nameB} is not one.`, `Mesh the teeth butuh dua spur gear; ${!gA ? nameA : nameB} bukan spur gear.`), 'm'));
+  const R = await kernel(), infoA = a.info.find((x) => x.cid === ca.cid && x.ok); if (!infoA) return null;
+  const place = (sh, c) => { sh = assyOrient(sh, c).translate(c.t); return c.mir ? sh.mirror(c.mir) : sh; };
+  const pitch = 360 / Math.max(3, Math.round(+gB.p.z || 20)), r0 = +gB.p.rot || 0;
+  const vol = async (rot) => { const sub = JSON.parse(JSON.stringify(cb.part)); const g = sub.features.find((q) => q.id === gB.id); g.p.rot = +rot.toFixed(4);
+    const got = await shapeOfPartLenient(sub); if (!got || !got.body) return Infinity;
+    return R.measureVolume(place(got.body, cb).intersect(infoA.shape.clone())); };
+  asmReplyWait++; renderCad(); let best = { rot: r0, v: Infinity };
+  try {
+    say(para(L(`Mesh the teeth: turning ${nameB}'s teeth over one pitch (${f(pitch, 3)}°) and measuring the common volume with ${nameA} at each step (OpenCascade)…`, `Mesh the teeth: memutar gigi ${nameB} sepanjang satu pitch (${f(pitch, 3)}°) dan mengukur volume irisan dengan ${nameA} di tiap langkah (OpenCascade)…`), 'm'));
+    for (let k = 0; k < 12; k++) { const rot = r0 + k * pitch / 12, v = await vol(rot); if (v < best.v) best = { rot, v }; await new Promise((r) => setTimeout(r, 0)); }
+    const step = pitch / 12;
+    for (let k = -4; k <= 4; k++) { if (!k) continue; const rot = best.rot + k * step / 5, v = await vol(rot); if (v < best.v) best = { rot, v }; await new Promise((r) => setTimeout(r, 0)); }
+  } finally { asmReplyWait--; }
+  const now = ((best.rot % 360) + 360) % 360;
+  if (!(best.v <= 0.01)) { say(h('div', { class: 'warnbox', 'data-mesh': 'none' }, L(`No turn of ${nameB}'s teeth clears ${nameA}: the smallest common volume over one pitch is ${f(best.v, 1)} mm³ at ${f(now, 2)}°. The centre distance or the sizes are wrong for these two gears; nothing was changed.`, `Tidak ada putaran gigi ${nameB} yang membebaskan ${nameA}: volume irisan terkecil sepanjang satu pitch ${f(best.v, 1)} mm³ di ${f(now, 2)}°. Jarak sumbu atau ukurannya salah untuk pasangan ini; tidak ada yang diubah.`))); renderCad(); return best; }
+  const old = +gB.p.rot || 0; gB.p.rot = +now.toFixed(3); cb.linkT = Date.now(); a.clashDone = false;
+  await assyRebuild(false);
+  say(para(L(`Meshed: ${nameB} "Turn the teeth" ${f(old, 2)}° → ${f(gB.p.rot, 3)}°, common volume with ${nameA} 0 mm³ (OpenCascade). (180°/z is right only when the centres lie along the gear's own X.)`, `Bertautan: "Turn the teeth" ${nameB} ${f(old, 2)}° → ${f(gB.p.rot, 3)}°, volume irisan dengan ${nameA} 0 mm³ (OpenCascade). (180°/z hanya benar bila kedua pusat segaris dengan sumbu X gear itu sendiri.)`), 'm'));
+  return best;
 }
 /* 30 Dec: a mate or move whose reply waits for the automatic interference check counts as running */
 let asmReplyWait = 0;
@@ -15789,6 +15821,8 @@ async function asmTightenAfterMate(a, mc, tc, kind, opt) {
     : r.why === 'far' ? L(`the nearest seat free of overlap is ${f(r.far, 1)} mm along the axis, more than its own length (${f(r.ownLen, 1)} mm), so IDRIS does not move it there (it would leave where it works, e.g. off its mesh)`, `dudukan bebas overlap terdekat berjarak ${f(r.far, 1)} mm sepanjang sumbu, lebih dari panjangnya sendiri (${f(r.ownLen, 1)} mm), jadi IDRIS tidak memindahkannya ke sana (akan keluar dari tempat kerjanya, mis. lepas dari pasangan gigi)`)
     : r.why === 'noseat' ? L('no seat along the axis is free of overlap (a press fit or a part that is too long)', 'tidak ada dudukan di sepanjang sumbu yang bebas overlap (press fit atau part terlalu panjang)')
       : L('no flat face square to the axis to seat on', 'tidak ada muka datar tegak lurus sumbu untuk duduk');
+  /* 31 Dec (147aea5): say which steps make the overlap that remains (e.g. a shaft's key in a bore with no keyway) */
+  setTimeout(() => { try { asmClashFeatures(a, mc.name, tc.name, { noRender: true }); } catch (e) { /* the overlap is still said above */ } }, 0);
   return { text: L(` NOT CLEAN: ${mc.name} still overlaps ${tc.name} by ${f(r.v0, 2)} mm³ (OpenCascade common volume): ${why}. Check the sizes, or Undo.`, ` BELUM BERSIH: ${mc.name} masih overlap ${f(r.v0, 2)} mm³ dengan ${tc.name} (volume irisan OpenCascade): ${why}. Cek ukurannya, atau Undo.`), clean: false, overlap: r.v0 };
 }
 /** the fit of a round pair, from the two diameters: clearance or interference on the diameter */
@@ -16065,7 +16099,8 @@ function renderAssyCad() {
     h('li', null, h('span', { class: 'cdot ' + (!a.clashDone ? '' : clash.length ? 'bad' : 'ok'), 'aria-hidden': 'true' }), h('b', null, L('Interference', 'Interferensi')), h('span', null, !a.clashDone ? L('not checked', 'belum dicek') : clash.length ? `${clash.length}` : L('none', 'tidak ada'))),
     ...(a.clashDone ? clash.slice(0, 12).map((x) => h('li', { class: 'clash-row', 'data-clash': `${x.a}|${x.b}` }, h('span', { class: 'cdot bad', 'aria-hidden': 'true' }), h('b', null, `${x.a} ↔ ${x.b}`),
       h('span', null, `${f(x.v, 1)} mm³${x.fit ? ' · ' + x.fit : ''}${x.feat ? ' · ' + [x.feat.a, x.feat.b].map((S) => S.whole ? S.name : S.causes.length ? `${S.name} ${L('step', 'langkah')} ${S.causes.map((c) => c.k).join('+')}` : S.name).join(' / ') : ''} `,
-        h('button', { class: 'chip', 'data-idris-action': 'clash-features', onclick: () => asmClashFeatures(a, x.a, x.b) }, L('Which feature?', 'Fitur mana?'))))) : []),
+        h('button', { class: 'chip', 'data-idris-action': 'clash-features', onclick: () => asmClashFeatures(a, x.a, x.b) }, L('Which feature?', 'Fitur mana?')),
+        (() => { const ca = a.comps.find((c) => c.name === x.a), cb = a.comps.find((c) => c.name === x.b); return gearFeatOf(ca) && gearFeatOf(cb) ? h('button', { class: 'chip', 'data-idris-action': 'mesh-teeth', onclick: () => asmMeshPhase(a, x.a, x.b) }, L('Mesh the teeth', 'Tautkan gigi')) : null; })()))) : []),
     h('li', null, h('span', { class: 'cdot ' + (!a.mates.length ? '' : errs.length ? 'bad' : 'ok'), 'aria-hidden': 'true' }), h('b', null, L('Bolts', 'Baut')), h('span', null, a.mates.length ? L(`${a.mates.length} · ${errs.length} to answer`, `${a.mates.length} · ${errs.length} perlu dijawab`) : '—')),
     /* manual path (20 Dec): verdicts measured by the kernel (alignment, bolts placed, total mass) */
     ...(() => { const all = assyAllChecks(a);
@@ -17377,9 +17412,9 @@ function feaWorkerText(c) {
   if (!c) return L('FEA worker: asking…', 'Worker FEA: menanyakan…');
   if (c.deployed === false) return L(`FEA worker: not reachable (${String(c.reason || c.state || 'no reason given').slice(0, 160)}) — Static Stress will use the voxel screening engine`, `Worker FEA: tidak terjangkau (${String(c.reason || c.state || 'tanpa alasan').slice(0, 160)}) — Static Stress akan memakai engine voxel screening`);
   if (c.state === 'waking') return L('FEA worker: waking up…', 'Worker FEA: sedang bangun…');
-  const v = String(c.version || '?'), old = /^0\.[0-3]\./.test(v), g = c.gate;
-  return L(`FEA worker: online · v${v}${old ? ' (older than 0.4.0: the cold-start fixes are not live yet)' : ''}${g ? ' · benchmark gate ' + g.state + (g.state === 'running' ? ` (${g.started_s_ago} s, ${(g.done || []).length} done)` : '') : ''}`,
-    `Worker FEA: online · v${v}${old ? ' (lebih lama dari 0.4.0: perbaikan cold start belum live)' : ''}${g ? ' · gate benchmark ' + g.state + (g.state === 'running' ? ` (${g.started_s_ago} s, ${(g.done || []).length} selesai)` : '') : ''}`);
+  const v = String(c.version || '?'), old = /^0\.[0-4]\./.test(v), g = c.gate;
+  return L(`FEA worker: online · v${v}${old ? ' (older than 0.5.0: the cold-start and convergence fixes are not live yet)' : ''}${g ? ' · benchmark gate ' + g.state + (g.state === 'running' ? ` (${g.started_s_ago} s, ${(g.done || []).length} done)` : '') : ''}`,
+    `Worker FEA: online · v${v}${old ? ' (lebih lama dari 0.5.0: perbaikan cold start dan konvergensi belum live)' : ''}${g ? ' · gate benchmark ' + g.state + (g.state === 'running' ? ` (${g.started_s_ago} s, ${(g.done || []).length} selesai)` : '') : ''}`);
 }
 function feaWorkerLine() {
   const c = typeof F3 !== 'undefined' ? F3.caps : null;
@@ -17440,7 +17475,7 @@ function feaPanel() {
          is never read as a CalculiX number. */
       const eng = String(o.engine || R.engine || '').toLowerCase(), fellBack = /calculix worker did not answer/i.test(String(o.screeningReason || ''));
       if (eng === 'voxel' || fellBack) pr.append(h('div', { class: 'warnbox', 'data-fea': 'voxel' }, fellBack
-        ? L(`Not a CalculiX result: the CalculiX worker did not answer (${String(o.screeningReason).replace(/^the CalculiX worker did not answer:\s*/i, '').split(';')[0]}), so these numbers come from the voxel screening engine: screening only, not a decision. Run again in a minute for the CalculiX solve. (Simulation → 3D FEA shows the worker's version: v0.4.0 or later has the cold-start fixes.)`,
+        ? L(`Not a CalculiX result: the CalculiX worker did not answer (${String(o.screeningReason).replace(/^the CalculiX worker did not answer:\s*/i, '').split(';')[0]}), so these numbers come from the voxel screening engine: screening only, not a decision. Run again in a minute for the CalculiX solve. (Simulation → 3D FEA shows the worker's version: v0.5.0 or later has the cold-start and convergence fixes.)`,
           `Bukan hasil CalculiX: worker CalculiX tidak menjawab (${String(o.screeningReason).replace(/^the CalculiX worker did not answer:\s*/i, '').split(';')[0]}), jadi angka ini dari engine voxel screening: hanya screening, bukan keputusan. Jalankan lagi semenit lagi untuk solve CalculiX.`)
         : L('Voxel screening engine (not CalculiX): screening only, not a decision.', 'Engine voxel screening (bukan CalculiX): hanya screening, bukan keputusan.')));
       else if (eng === 'calculix') pr.append(h('p', { class: 'hint', 'data-fea': 'calculix' }, L('Solved by CalculiX on the FEA worker.', 'Dihitung CalculiX di worker FEA.')));
@@ -25322,7 +25357,7 @@ function renderFea3d() {
     h('div', { class: 'f3st' }, h('span', { class: 'f3dot ' + (dep ? 'ok' : 'no') }),
       /* Muse 31 Dec (4edc493): CalculiX live still fell back to voxel after a rebuild. The worker's version (0.4.0 or
          later has the cold-start fixes) and its benchmark gate state are shown, so a tester can see what is live. */
-      h('span', { 'data-fea-worker': caps.version || '' }, dep ? `worker online${caps.version ? ' · v' + caps.version + (/^0\.[0-3]\./.test(String(caps.version)) ? ' (older than 0.4.0: the cold-start fixes are not live yet)' : '') : ''}${caps.gate ? ' · benchmark gate ' + caps.gate.state + (caps.gate.state === 'running' ? ` (${caps.gate.started_s_ago} s, ${(caps.gate.done || []).length} done)` : '') : ''}${caps.ccx_version ? ' · ' + String(caps.ccx_version).replace(/^This is Version /, 'ccx ') : ''}${caps.gmsh_version ? ' · gmsh ' + caps.gmsh_version : ''}` : `worker not deployed: ${caps.reason || 'no reason given'}`),
+      h('span', { 'data-fea-worker': caps.version || '' }, dep ? `worker online${caps.version ? ' · v' + caps.version + (/^0\.[0-4]\./.test(String(caps.version)) ? ' (older than 0.5.0: the cold-start and convergence fixes are not live yet)' : '') : ''}${caps.gate ? ' · benchmark gate ' + caps.gate.state + (caps.gate.state === 'running' ? ` (${caps.gate.started_s_ago} s, ${(caps.gate.done || []).length} done)` : '') : ''}${caps.ccx_version ? ' · ' + String(caps.ccx_version).replace(/^This is Version /, 'ccx ') : ''}${caps.gmsh_version ? ' · gmsh ' + caps.gmsh_version : ''}` : `worker not deployed: ${caps.reason || 'no reason given'}`),
       h('button', { class: 'f3btn alt', onclick: () => f3open() }, 'Refresh')),
     h('div', { class: 'f3row' }, h('span', { class: 'f3note' }, 'Static:'),
       f3badge(anStat || (dep ? null : { available: false, reason: caps.reason })),
