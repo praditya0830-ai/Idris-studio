@@ -69,6 +69,13 @@ const moveRow = async (row, x, y, z, rx = 0, ry = 0, rz = 0) => { if (FAST) awai
 const newComp = async () => { await asmIdle(); await page.evaluate(() => window.__idris.manual.newComp()); await page.waitForTimeout(300); };
 const addToAsm = async () => { await page.evaluate(() => window.__idris.manual.finish()); await page.waitForTimeout(500); await asmIdle(); };
 const asmMsgs = (k = 6) => page.evaluate((k) => [...document.querySelectorAll('.ai-body')].slice(-k).map((m) => m.innerText.slice(0, 220)), k);
+/* Muse's own way (31 Dec, 4edc493 retest): her tool finds the button by its name on the page, then clicks its centre
+   with the mouse. Once a bearing is in the assembly, the first button named "Deep groove ball bearing 6205" on the
+   page is its tree row, under the dialog, not the card in it. */
+const insertBearingMuse = async () => { await openTab('Assembly'); await clickTool('Insert Component'); await page.waitForSelector('#libdlg'); await page.waitForTimeout(200);
+  const el = page.getByRole('button', { name: /Deep groove ball bearing 6205/ }).first(); const bb = await el.boundingBox().catch(() => null);
+  const what = await el.evaluate((e) => (e.closest('#libdlg') ? 'card' : (e.className || e.tagName))).catch(() => 'none');
+  if (bb) await page.mouse.click(bb.x + bb.width / 2, bb.y + bb.height / 2); await page.waitForTimeout(300); return what; };
 const insertBearing = async (wait = true) => { if (wait) await asmIdle(); await openTab('Assembly'); await clickTool('Insert Component'); await page.waitForSelector('#libdlg'); await mouseOn(page.locator('#libdlg .lib-c', { hasText: 'Deep groove ball bearing 6205' })); await page.waitForTimeout(300); };
 /** a feature through its real form: ribbon tab → tool → type each field → Add & build, with the mouse; returns what went wrong */
 const uiFeat = async (tab, tool, vals) => {
@@ -161,7 +168,7 @@ if (on('d04') || on('clickmate') || on('add04')) {
   const hErr = await buildD04(true);
   /* Muse: "insertBearing() 4x", right after the last Add, each from the Insert Component dialog with the mouse */
   const insSaid = [];
-  for (let i = 0; i < 4; i++) { const m0 = await page.evaluate(() => document.querySelectorAll('[data-asm-add]').length); await insertBearing(false);
+  for (let i = 0; i < 4; i++) { const m0 = await page.evaluate(() => document.querySelectorAll('[data-asm-add]').length); await insertBearingMuse();
     insSaid.push(await page.evaluate((m0) => { const all = [...document.querySelectorAll('[data-asm-add]')].slice(m0); return all.map((x) => x.dataset.asmAdd + ': ' + x.textContent.slice(0, 120)).join(' | '); }, m0)); if (FAST) await moveRow(9 + i, i % 2 ? 112 : -112, i < 2 ? -90 : 75, 100, 0, 90, 0); }
   await asmIdle(); await page.waitForTimeout(3000); await asmIdle();
   const r0 = await rows();
@@ -257,6 +264,21 @@ if (on('concentric')) {
   console.log('CONCENTRIC', JSON.stringify(table.concentric));
   check(`CONCENTRIC: default "Concentric only" lines the bearing up with the shaft without sliding along it (axial ${table.concentric.axial_mm} mm, sideways ${table.concentric.lateral_mm} mm; 7af814d slid it to the middle)`, () => ok(optDefault === 'keep' && p1 && p2 && table.concentric.axial_mm < 0.01 && table.concentric.lateral_mm > 1, JSON.stringify(table.concentric)));
   check(`UNDO after Done and reopening the panel is there and works (${undoVisible}, ${dist(b0, b2)} mm off); the mate count is a number ("${count}")`, () => ok(undoVisible && dist(b0, b2) < 0.001 && /: \d+$/.test(count.trim()), JSON.stringify(table.concentric)));
+}
+
+/* ---------- ADD04MUSE: four bearings inserted the way Muse's tool does it (find the button by name, click its centre) ---------- */
+if (on('add04muse')) {
+  await fresh();
+  await page.evaluate(() => window.__idris.openPart({ id: 'm41-am-base', name: 'Base', material: 'steel', features: [{ id: 'b0', type: 'shape', p: { kind: 'box', L: 120, W: 80, H: 20, x: 0, y: 0, z: 0, op: 'add' } }] }));
+  await partIdle();
+  const hit = [], rowsAfter = [], said = [];
+  for (let i = 0; i < 4; i++) { const m0 = await page.evaluate(() => document.querySelectorAll('.ai-body').length);
+    hit.push(await insertBearingMuse()); await page.waitForTimeout(1500); await asmIdle();
+    rowsAfter.push(await page.evaluate(() => (window.__idris.asm.state() || { comps: [] }).comps.length));
+    said.push(await page.evaluate((m0) => [...document.querySelectorAll('.ai-body')].slice(m0).map((x) => x.textContent.slice(0, 110)).join(' | '), m0)); }
+  table.add04muse = { clicked: hit, rows_after_each: rowsAfter, said };
+  console.log('ADD04MUSE', JSON.stringify(table.add04muse).slice(0, 1600));
+  check(`ADD04MUSE: four bearings by name + mouse: rows ${rowsAfter.join(' → ')} (4edc493: stays at the first), each click lands on the card in the dialog (${hit.join(', ')})`, () => ok(rowsAfter.join() === '2,3,4,5' && hit.every((h) => h === 'card'), JSON.stringify(table.add04muse)));
 }
 
 /* ---------- INSERTOPEN: Insert Component pressed while a new component is still open (no Add pressed) ---------- */
