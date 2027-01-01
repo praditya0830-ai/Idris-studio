@@ -243,6 +243,12 @@ if (on('clickmate') && D04) {
 }
 /* ---------- INTERF (da4b8cb retest): Interference Detection on Muse's finished design 04 ---------- */
 if (on('interf') && D04) {
+  /* Muse's browser: every part component of 04 is linked to its saved part (her keyway edit in Library → Saved parts
+     reached both gears). In this run the parts were built in a filled storage, so link them the same way first. */
+  if ((process.env.EDIT_PATH || 'button') === 'library') console.log('LINKED', JSON.stringify(await page.evaluate(() => { const a = window.__idris.asm.state(), l = JSON.parse(localStorage.getItem('idris-parts') || '[]'), out = [];
+    for (const c of a.comps) { if (c.src !== 'part' || !c.part) continue; if (c.link && l.some((x) => x.id === c.link)) { out.push([c.name, 'linked']); continue; }
+      const id = 'mu' + Math.random().toString(36).slice(2, 8), t = Date.now(); l.unshift({ ...JSON.parse(JSON.stringify(c.part)), id, name: c.name, t }); c.link = id; c.linkT = t; out.push([c.name, 'linked now']); }
+    try { localStorage.setItem('idris-parts', JSON.stringify(l)); } catch (e) { out.push(['storage', String(e)]); } return out; })));
   console.log('INTERF state', JSON.stringify(await page.evaluate(() => ({ asm: !!window.__idris.asm.state(), part: !!window.__idris.state.part, xrib: (() => { const r = document.querySelector('#xrib'); return r ? r.getBoundingClientRect().height : null; })(), dlg: [...document.querySelectorAll('[role=dialog]')].map((d) => d.id), inert: document.querySelectorAll('[inert]').length }))));
   await page.keyboard.press('Escape').catch(() => {}); await page.waitForTimeout(300);
   await openTab('Assembly'); await clickTool('Interference Detection'); await page.waitForTimeout(1500); await asmIdle();
@@ -319,16 +325,45 @@ if (on('interf') && D04) {
   const N = D04;
   const keyway = (gid) => ({ id: gid, type: 'shape', p: { kind: 'box', L: 8.2, W: 8.2, H: 32, x: 14, y: 0, z: -1, op: 'cut' } });
   const before = await page.evaluate(() => (window.__idris.asm.state().clash || []).filter((x) => !x.thread).map((x) => [x.a, x.b, +(+x.v).toFixed(1)]));
-  /* the keyway in each gear part (as the engineer adds it to the saved part), then a full rebuild */
-  await page.evaluate(async ([g20, g30, k1, k2]) => { const I = window.__idris, a = I.asm.state();
-    for (const [n, k] of [[g20, k1], [g30, k2]]) { const c = a.comps.find((x) => x.name === n); c.part.features.push({ ...k, p: { ...I.tools.featDefaults('shape'), ...k.p } }); c.linkT = Date.now() + 1e7; }
-    await I.asm.rebuild(true); }, [N[6], N[8], keyway('kw20'), keyway('kw30')]);
-  await asmIdle();
+  /* the keyway in each gear part, the way Muse did it (EDIT_PATH=library: Library → Saved parts → open, add, back to the
+     assembly) or with the new button (default: click the gear, Edit this part, add, Back to the assembly) */
+  const EDIT_PATH = process.env.EDIT_PATH || 'button';
+  if (await page.locator('#asmClickMate').count()) await mouseOn(page.locator('#asmClickMate button', { hasText: /^Done$/ })).catch(() => {});
+  const editPath = [];
+  for (const [row, kid] of [[6, 'kw20'], [8, 'kw30']]) {
+    const nm = N[row];
+    if (EDIT_PATH === 'library') {
+      const aid = await page.evaluate(() => window.__idris.asm.state().id);
+      await page.evaluate((nm) => { const I = window.__idris, a = I.asm.state(), c = a.comps.find((x) => x.name === nm); const sp = JSON.parse(localStorage.getItem('idris-parts') || '[]').find((x) => x.id === c.link) || null; window.__kwSaved = sp ? { id: sp.id, rot: (sp.features.find((f) => f.type === 'gear') || { p: {} }).p.rot } : null; return I.openPart(sp); }, nm);
+      await addAll([['shape', keyway(kid).p]]);
+      await page.evaluate((aid) => window.__idris.manual.openAssy(aid), aid); await asmIdle(); await page.waitForTimeout(1200); await asmIdle();
+      editPath.push([nm, 'library', await page.evaluate(() => window.__kwSaved)]);
+    } else {
+      /* the engineer clicks the component's row in the assembly tree (left panel) */
+      const rowBtn = page.locator('#cadLeft .pft li button.pfn', { hasText: nm }).first(); const p1 = (await rowBtn.count()) ? [0, 0, 'tree row'] : null;
+      if (p1) { await mouseOn(rowBtn); await page.waitForTimeout(600); }
+      const btn = page.locator('[data-assy-row-edit]'); const has = await btn.count();
+      const step = async (k, fn) => { console.log('EDITSTEP', nm, k); await Promise.race([fn(), new Promise((_, r) => setTimeout(() => r(new Error('step ' + k + ' over 120 s')), 120000))]); };
+      if (has) { await step('edit', () => mouseOn(btn.first())); await step('partIdle', () => partIdle()); console.log('EDITSTEP part', JSON.stringify(await page.evaluate(() => { const p = window.__idris.state.part; return p && { name: p.name, n: p.features.length, editOf: p.editOf, back: !!document.querySelector('#backAsmBtn') }; })));
+        await step('add', () => addAll([['shape', keyway(kid).p]])); await step('back', () => mouseOn('#backAsmBtn')); await page.waitForTimeout(800); await step('asmIdle', () => asmIdle()); await page.waitForTimeout(1200); await asmIdle(); }
+      editPath.push([nm, 'button', has ? 'edited' : 'no Edit this part button', p1 && p1[2]]);
+    }
+  }
+  console.log('REDESIGN edit', JSON.stringify(editPath));
+  const rots = await page.evaluate(([a, b]) => window.__idris.asm.state().comps.filter((c) => c.name === a || c.name === b).map((c) => [c.name, (c.part.features.find((f) => f.type === 'gear') || { p: {} }).p.rot, c.part.features.length]), [N[6], N[8]]);
+  console.log('REDESIGN rots', JSON.stringify(rots));
   /* then the two gears moved onto the key: X −14, their Y and Z as typed */
   /* their concentric mates hold them where they were ("Not moved: … placed by a mate"): Release the mate and move */
+  const moveSaid = [];
   for (const [row, y] of [[6, 0], [8, 75]]) { await moveRow(row, -14, y, 100, 0, 90, 0);
-    const chip = page.locator('button', { hasText: /^Release the mate and move$/ }).last();
-    if (await chip.count()) { await mouseOn(chip); await page.waitForTimeout(800); await asmIdle(); } }
+    const chip = page.locator('button', { hasText: /^Release the mate and move$/ }).last(); const hasChip = await chip.count();
+    if (hasChip) { await mouseOn(chip); await page.waitForTimeout(800); await asmIdle(); }
+    moveSaid.push([N[row], hasChip ? 'chip' : 'no chip', (await asmMsgs(2)).join(' | ').slice(-260)]); }
+  /* with its mate released (or in Muse's path, with no mate at all) a move is free and says so */
+  await moveRow(6, -14, 0, 100, 0, 90, 0); moveSaid.push([N[6], 'again', (await asmMsgs(1)).join(' | ').slice(-260)]);
+  console.log('REDESIGN moves', JSON.stringify(moveSaid));
+  check('REDESIGN: a move with no mate holding it says "No mate holds it, so it moved freely"', () => ok(/No mate holds it/.test(moveSaid[moveSaid.length - 1][2]), JSON.stringify(moveSaid)));
+  check('REDESIGN: each move either offers Release the mate and move (a mate holds it) or says no mate holds it', () => ok(moveSaid.every(([, c, t]) => c === 'chip' || /No mate holds it/.test(t)), JSON.stringify(moveSaid)));
   await asmIdle(); await page.waitForTimeout(1500); await asmIdle();
   const pos = await page.evaluate(([a, b]) => window.__idris.asm.state().comps.filter((c) => c.name === a || c.name === b).map((c) => [c.name, c.t]), [N[6], N[8]]);
   console.log('REDESIGN pos', JSON.stringify(pos));
@@ -336,6 +371,7 @@ if (on('interf') && D04) {
   await page.waitForFunction(() => window.__idris.asm.state().clashDone, null, { timeout: 300000 }).catch(() => {});
   const after = await page.evaluate(() => { const a = window.__idris.asm.state(); return { clash: (a.clash || []).filter((x) => !x.thread).map((x) => [x.a, x.b, +(+x.v).toFixed(1)]), built: (a.info || []).filter((x) => x.ok).length, n: a.comps.length, vol: (a.info || []).map((x) => [x.name, x.vol != null ? +(+x.vol).toFixed(1) : null]) }; });
   table.redesign = { before, after }; console.log('REDESIGN', JSON.stringify(table.redesign).slice(0, 2000));
+  check(`REDESIGN (${EDIT_PATH}): after the edits gear 30 keeps the meshed phase (${JSON.stringify(rots)})`, () => ok(rots.every(([, , n]) => n >= 2) && rots.filter(([nm]) => nm === N[8]).every(([, r]) => { const m = ((+r % 12) + 12) % 12; return m < 0.01 || m > 11.99; }), JSON.stringify({ rots, editPath })));
   check(`REDESIGN: gears 20 and 30 at X −14 on the key with a keyway 8.2 × 8.2: Interference ${after.clash.length} pairs (before: ${before.map((x) => x.join('/')).join('; ')}); all ${after.n} built`, () => ok(after.clash.length === 0 && after.built === after.n, JSON.stringify(table.redesign)));
 }
 
