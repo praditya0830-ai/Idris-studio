@@ -13028,7 +13028,7 @@ function renderPartCad() {
   /* manual path (20 Dec): undo, and the way to a second, separate component */
   if (!p.gen) lf.append(h('div', { class: 'pact', id: 'manualBar', style: 'padding:6px 12px;flex-wrap:wrap' },
     h('button', { class: 'chip', id: 'partUndoBtn', disabled: partBusy || !partCanUndo(), title: 'Ctrl+Z', onclick: () => partUndo() }, L('Undo', 'Batalkan')),
-    p.forAssy ? h('button', { class: 'chip primary', id: 'finishCompBtn', 'data-queued': finishQueued ? '1' : undefined, onclick: () => finishComponent() }, finishQueued ? L('Adding when the build ends…', 'Ditambahkan setelah build selesai…') : L('Add to assembly', 'Tambah ke assembly'))
+    p.editOf ? h('button', { class: 'chip primary', id: 'backAsmBtn', onclick: () => assyBackFromEdit() }, L('Back to the assembly', 'Kembali ke assembly')) : p.forAssy ? h('button', { class: 'chip primary', id: 'finishCompBtn', 'data-queued': finishQueued ? '1' : undefined, onclick: () => finishComponent() }, finishQueued ? L('Adding when the build ends…', 'Ditambahkan setelah build selesai…') : L('Add to assembly', 'Tambah ke assembly'))
       : h('button', { class: 'chip', id: 'newCompBtn', disabled: partBusy || !p.features.length, onclick: () => newComponent() }, L('New component', 'Komponen baru'))));
   lf.append(h('div', { class: 'lpsep' }));
   lf.append(lpProperties());
@@ -15008,6 +15008,17 @@ async function asmSeatClean(a, nameA, nameB) {
   if (!a.clashDone) { try { await assyInterference(true); } catch (e) { /* the check says its own failure */ } }
   renderCad();
 }
+/* Muse 31 Dec (d05fa7f): Mesh the teeth set gear 30 to 12° in the assembly's copy only; the saved part kept 6°, and when
+   the engineer then edited that part (keyway, from the Library) the assembly took the newer saved part back: 6°, tooth on
+   tooth again, 1 240.3 mm³. A change IDRIS makes to a component's part is now written to its saved part too. */
+function assyPersistPart(c) {
+  if (!c || c.src !== 'part' || !c.part) return false;
+  const id = c.link || c.part.id; if (!id) return false;
+  try { const l = loadParts(), i = l.findIndex((x) => x.id === id), t = Date.now();
+    const rec = { ...(i >= 0 ? l[i] : {}), ...JSON.parse(JSON.stringify(c.part)), id, name: (i >= 0 && l[i].name) || c.part.name || c.name, t };
+    if (i >= 0) l.splice(i, 1); l.unshift(rec); localStorage.setItem(PARTS_KEY, JSON.stringify(l)); c.link = id; c.linkT = t; return true; }
+  catch (e) { storeFull('part', e); return false; }
+}
 const gearFeatOf = (c) => c && c.src === 'part' && c.part && Array.isArray(c.part.features) ? c.part.features.find((g) => g.type === 'gear' && !g.off && (!g.p.kind || g.p.kind === 'spur' || g.p.kind === 'helical')) : null;
 async function asmMeshPhase(a, nameA, nameB) {
   a = a || state.assy2; if (!a || !a.info) return null;
@@ -15029,9 +15040,9 @@ async function asmMeshPhase(a, nameA, nameB) {
   } finally { asmReplyWait--; }
   const now = ((best.rot % 360) + 360) % 360;
   if (!(best.v <= 0.01)) { say(h('div', { class: 'warnbox', 'data-mesh': 'none' }, L(`No turn of ${nameB}'s teeth clears ${nameA}: the smallest common volume over one pitch is ${f(best.v, 1)} mm³ at ${f(now, 2)}°. The centre distance or the sizes are wrong for these two gears; nothing was changed.`, `Tidak ada putaran gigi ${nameB} yang membebaskan ${nameA}: volume irisan terkecil sepanjang satu pitch ${f(best.v, 1)} mm³ di ${f(now, 2)}°. Jarak sumbu atau ukurannya salah untuk pasangan ini; tidak ada yang diubah.`))); renderCad(); return best; }
-  const old = +gB.p.rot || 0; gB.p.rot = +now.toFixed(3); cb.linkT = Date.now(); a.clashDone = false;
+  const old = +gB.p.rot || 0; gB.p.rot = +now.toFixed(3); a.clashDone = false; const kept = assyPersistPart(cb); if (!kept) cb.linkT = Date.now();
   await assyRebuild(false);
-  say(para(L(`Meshed: ${nameB} "Turn the teeth" ${f(old, 2)}° → ${f(gB.p.rot, 3)}°, common volume with ${nameA} 0 mm³ (OpenCascade). (180°/z is right only when the centres lie along the gear's own X.)`, `Bertautan: "Turn the teeth" ${nameB} ${f(old, 2)}° → ${f(gB.p.rot, 3)}°, volume irisan dengan ${nameA} 0 mm³ (OpenCascade). (180°/z hanya benar bila kedua pusat segaris dengan sumbu X gear itu sendiri.)`), 'm'));
+  say(para(L(`Meshed: ${nameB} "Turn the teeth" ${f(old, 2)}° → ${f(gB.p.rot, 3)}°, common volume with ${nameA} 0 mm³ (OpenCascade)${kept ? `; written to the saved part “${cb.name}” too, so editing it later keeps this phase` : ''}. (180°/z is right only when the centres lie along the gear's own X.)`, `Bertautan: "Turn the teeth" ${nameB} ${f(old, 2)}° → ${f(gB.p.rot, 3)}°, volume irisan dengan ${nameA} 0 mm³ (OpenCascade). (180°/z hanya benar bila kedua pusat segaris dengan sumbu X gear itu sendiri.)`), 'm'));
   return best;
 }
 /* 30 Dec: a mate or move whose reply waits for the automatic interference check counts as running */
@@ -16134,7 +16145,9 @@ function renderAssyCad() {
     h('ol', { class: 'pft' }, a.comps.map((c) => { const inf = info.find((x) => x.cid === c.cid);
       return h('li', { class: (assySel === c.cid ? 'on ' : '') + (inf && !inf.ok ? 'err' : '') }, h('button', { class: 'pfn', onclick: () => { assySel = c.cid; renderCad(); } },
         h('span', { class: 'cdot ' + (inf ? inf.ok ? (inf.failed ? 'warn' : 'ok') : 'bad' : ''), 'aria-hidden': 'true' }), h('span', { class: 'cswatch', 'data-swatch': assyColourCss(state.assy2.comps.indexOf(c), ['bolt', 'nut', 'washer'].includes(c.src)), style: `display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;background:${assyColourCss(state.assy2.comps.indexOf(c), ['bolt', 'nut', 'washer'].includes(c.src))}`, 'aria-hidden': 'true' }), h('b', null, c.name + (inf && inf.failed ? L(` · ${inf.failed.length} step(s) left out`, ` · ${inf.failed.length} step dilewati`) : '')),
-        h('span', { 'data-assy-row-pos': c.cid }, c.mir ? L(`mirror across ${c.mir} of ${(a.comps.find((q) => q.cid === c.mirrorOf) || {}).name || 'the component'}`, `cermin ${c.mir} dari ${(a.comps.find((q) => q.cid === c.mirrorOf) || {}).name || 'komponen'}`) : `x ${f(c.t[0], 1)} · y ${f(c.t[1], 1)} · z ${f(c.t[2], 1)} · ${(+c.rx || +c.ry) ? `${f(+c.rx || 0, 0)}/${f(+c.ry || 0, 0)}/` : ''}${f(+c.rz || 0, 0)}°${['bolt', 'nut', 'washer'].includes(c.src) ? L(' · catalog', ' · katalog') : ''}`))); })),
+        h('span', { 'data-assy-row-pos': c.cid }, c.mir ? L(`mirror across ${c.mir} of ${(a.comps.find((q) => q.cid === c.mirrorOf) || {}).name || 'the component'}`, `cermin ${c.mir} dari ${(a.comps.find((q) => q.cid === c.mirrorOf) || {}).name || 'komponen'}`) : `x ${f(c.t[0], 1)} · y ${f(c.t[1], 1)} · z ${f(c.t[2], 1)} · ${(+c.rx || +c.ry) ? `${f(+c.rx || 0, 0)}/${f(+c.ry || 0, 0)}/` : ''}${f(+c.rz || 0, 0)}°${['bolt', 'nut', 'washer'].includes(c.src) ? L(' · catalog', ' · katalog') : ''}`)),
+        /* Muse 31 Dec: the way to edit a component was only Library → Saved parts; the selected row now has it */
+        assySel === c.cid && c.src === 'part' ? h('button', { class: 'chip', 'data-assy-row-edit': c.cid, disabled: assyBusy, style: 'margin:2px 0 4px 18px', onclick: () => assyEditComponent(c) }, L('Edit this part', 'Edit part ini')) : null); })),
     a.mates.length ? h('div', { class: 'gen-src' }, h('b', null, L('Mates', 'Mate')), ...a.mates.map((m) => h('p', { class: 'hint' }, L(`${m.M}×${m.L || '?'} · concentric + flush · ${a.comps.find((c) => c.cid === m.upper).name} → ${a.comps.find((c) => c.cid === m.lower).name}`, `${m.M}×${m.L || '?'} · konsentris + rata · ${a.comps.find((c) => c.cid === m.upper).name} → ${a.comps.find((c) => c.cid === m.lower).name}`)))) : '',
     h('div', { class: 'pact', style: 'padding:8px 12px;flex-wrap:wrap' }, h('button', { class: 'chip', disabled: assyBusy, onclick: assyPicker }, L('Insert component', 'Masukkan komponen')),
       h('button', { class: 'chip', id: 'assyNewComp', disabled: assyBusy, onclick: () => newComponent() }, L('New component', 'Komponen baru')),
@@ -16164,6 +16177,7 @@ function renderAssyCad() {
         : h('p', { class: 'm' }, L('Not linked: this copy keeps its own feature tree.', 'Tidak terhubung: salinan ini memakai pohon fiturnya sendiri.'))) : null,
       h('div', { class: 'pform' }, num('x', L('Position X', 'Posisi X')), num('y', L('Position Y', 'Posisi Y')), num('z', L('Position Z', 'Posisi Z')), num('rx', L('Rotation about X', 'Putaran sumbu X')), num('ry', L('Rotation about Y', 'Putaran sumbu Y')), num('rz', L('Rotation about Z', 'Putaran sumbu Z')),
         h('div', { class: 'pact' }, h('button', { class: 'chip primary', 'data-assy-move': '1', onclick: () => assyMoveApply(c, ed) }, L('Move', 'Pindahkan')),
+          c.src === 'part' ? h('button', { class: 'chip', 'data-assy-edit': '1', disabled: assyBusy, title: L('Open this component\'s part to add or change features; Back to the assembly brings the change in.', 'Buka part komponen ini untuk menambah/mengubah fitur; Kembali ke assembly membawa perubahannya.'), onclick: () => assyEditComponent(c) }, L('Edit this part', 'Edit part ini')) : null,
           h('button', { class: 'chip', disabled: assyBusy, onclick: () => { a.comps = a.comps.filter((x) => x.cid !== c.cid); a.mates = a.mates.filter((m) => m.upper !== c.cid && m.lower !== c.cid && m.bolt !== c.cid); assySel = null; a.clashDone = false; assyRebuild(false); } }, L('Remove', 'Hapus')))),
       h('div', { class: 'pact', style: 'flex-wrap:wrap' }, h('button', { class: 'chip', id: 'assyPlaceFace', disabled: assyBusy, title: L('Click a face of another component in the 3D view first.', 'Klik dulu muka komponen lain di tampilan 3D.'),
         onclick: () => assyPlaceOnFace(c) }, L('Place on picked face', 'Taruh di muka terpilih'))),
@@ -16347,6 +16361,32 @@ document.addEventListener('keydown', (e) => {
   if (/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '')) return;
   e.preventDefault(); asmUndoPlacement();
 });
+/* Muse 31 Dec (d05fa7f): "edit component: the Edit tab has no button; the way is Library → Saved parts". A selected
+   component now has Edit this part: its part opens in the editor (the saved part it links to, so both stay one), and
+   Back to the assembly saves it and reopens the assembly, which takes the edited part in. */
+function assyEditComponent(c) {
+  const a = state.assy2; if (!a || !c || c.src !== 'part') return;
+  assyPersistPart(c);
+  saveAssy(); assyHoldId = a.id; assyHoldMem = JSON.parse(JSON.stringify({ ...a, info: undefined }, (k, v) => (k && k[0] === '_' ? undefined : ArrayBuffer.isView(v) ? undefined : v)));
+  const part = JSON.parse(JSON.stringify(c.part)); part.id = c.link || part.id; part.name = c.name; part.editOf = { assy: a.id, cid: c.cid };
+  state.assy2 = null; assySel = null; startPart(part);
+  say(para(L(`Editing “${c.name}” of “${a.name}”: add or change features, then press Back to the assembly (left panel, under the features).`, `Mengedit “${c.name}” dari “${a.name}”: tambah atau ubah fitur, lalu tekan Kembali ke assembly (panel kiri, di bawah fitur).`), 'm'),
+    chips([{ label: L('Back to the assembly', 'Kembali ke assembly'), fn: () => assyBackFromEdit() }]));
+}
+async function assyBackFromEdit() {
+  const p = state.part; if (!p || !p.editOf) return;
+  if (finishQueued) await finishQueued; while (partBusy) await new Promise((r) => setTimeout(r, 120));
+  const { assy: id, cid } = p.editOf; delete p.editOf; savePart();
+  const saved = (assyHoldMem && assyHoldMem.id === id ? assyHoldMem : null) || loadAssys().find((x) => x.id === id);
+  if (!saved) return say(h('div', { class: 'warnbox bad' }, L('The assembly to go back to is not found any more; the part was saved.', 'Assembly tujuan tidak ditemukan lagi; part sudah disimpan.')));
+  const part = JSON.parse(JSON.stringify(p)); state.part = null; partShape = null; partInfo = null;
+  state.assy2 = JSON.parse(JSON.stringify(saved)); assySel = null;
+  const c = state.assy2.comps.find((x) => x.cid === cid);
+  if (c) { c.part = part; c.link = part.id; c.linkT = Date.now(); }
+  state.assy2.clashDone = false;
+  await assyRebuild(true);
+  say(para(L(`Back in “${state.assy2.name}”: “${c ? c.name : part.name}” now has the edited part (${part.features.length} features). Run Interference Detection to check it.`, `Kembali di “${state.assy2.name}”: “${c ? c.name : part.name}” kini memakai part yang diedit (${part.features.length} fitur). Jalankan Interference Detection untuk memeriksanya.`), 'm'));
+}
 async function assyMoveApply(c, ed) {
   const a = state.assy2; if (!a || !c) return;
   /* Muse 30 Dec (51cdd35), design 04: a move typed while the assembly was still rebuilding was refused, so a shaft kept no
@@ -16375,8 +16415,10 @@ async function assyMoveApply(c, ed) {
   if (!inf || !inf.ok) return say(para(L(`${c.name} was moved but did not build there: ${(inf && inf.err) || 'no geometry'}.`, `${c.name} dipindah tapi tidak terbangun di sana: ${(inf && inf.err) || 'tanpa geometri'}.`), 'm'));
   if (a._autoClash) { asmReplyWait++; renderCad(); try { await a._autoClash; } finally { asmReplyWait--; renderCad(); } }   /* the reply names the interference result; the page stays live while it runs in the second kernel */
   const clash = (a.clash || []).filter((x) => x.a === c.name || x.b === c.name);
-  say(para(L(`${c.name} moved to X ${f(c.t[0], 2)}, Y ${f(c.t[1], 2)}, Z ${f(c.t[2], 2)} mm, rotation X ${f(c.rx, 1)}°, Y ${f(c.ry, 1)}°, Z ${f(c.rz, 1)}°.${a.clashDone ? (clash.length ? ` It overlaps ${clash.length} component(s) (see Interference).` : ' No overlap with the other components (OpenCascade common volume).') : ''}`,
-    `${c.name} dipindah ke X ${f(c.t[0], 2)}, Y ${f(c.t[1], 2)}, Z ${f(c.t[2], 2)} mm, putaran X ${f(c.rx, 1)}°, Y ${f(c.ry, 1)}°, Z ${f(c.rz, 1)}°.${a.clashDone ? (clash.length ? ` Bertumpuk dengan ${clash.length} komponen (lihat Interference).` : ' Tidak bertumpuk dengan komponen lain (volume irisan OpenCascade).') : ''}`), 'm'));
+  /* Muse 31 Dec: "Release the mate and move did not appear": it appears only when a mate places the component; a free move now says so */
+  const free = ed.__release ? '' : L(' No mate holds it, so it moved freely (Release the mate and move appears only when a mate places it).', ' Tidak ada mate yang menahannya, jadi bebas dipindah (Lepaskan mate dan pindahkan hanya muncul bila mate menempatkannya).');
+  say(para(L(`${c.name} moved to X ${f(c.t[0], 2)}, Y ${f(c.t[1], 2)}, Z ${f(c.t[2], 2)} mm, rotation X ${f(c.rx, 1)}°, Y ${f(c.ry, 1)}°, Z ${f(c.rz, 1)}°.${free}${a.clashDone ? (clash.length ? ` It overlaps ${clash.length} component(s) (see Interference).` : ' No overlap with the other components (OpenCascade common volume).') : ''}`,
+    `${c.name} dipindah ke X ${f(c.t[0], 2)}, Y ${f(c.t[1], 2)}, Z ${f(c.t[2], 2)} mm, putaran X ${f(c.rx, 1)}°, Y ${f(c.ry, 1)}°, Z ${f(c.rz, 1)}°.${free}${a.clashDone ? (clash.length ? ` Bertumpuk dengan ${clash.length} komponen (lihat Interference).` : ' Tidak bertumpuk dengan komponen lain (volume irisan OpenCascade).') : ''}`), 'm'));
 }
 /* Assembly test v5: Mate by clicking geometry. First click: a face of the component to move. Second click: a face of
    the target. The picked point is matched to the nearest B-rep face of each built solid, then:
