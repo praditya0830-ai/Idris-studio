@@ -15737,6 +15737,7 @@ async function asmAutoMateRun(mc, tc, type) {
   if (res.refuse) return say(para({ noflat: L(`Not mated: ${mc.name} and ${tc.name} have no flat faces that face each other and overlap side to side. Turn ${mc.name} first, or pick the faces with Mate by clicking faces.`, `Tidak di-mate: ${mc.name} dan ${tc.name} tidak punya muka datar yang saling berhadapan dan bertumpuk ke samping. Putar ${mc.name} dulu, atau pilih mukanya dengan Mate dengan klik muka.`),
     noround: L(`Not mated: ${mc.name} and ${tc.name} have no round faces with parallel axes. Turn ${mc.name} so the axes are parallel (Move / Rotate), then mate.`, `Tidak di-mate: ${mc.name} dan ${tc.name} tidak punya muka bulat dengan sumbu sejajar. Putar ${mc.name} agar sumbunya sejajar (Move / Rotate), lalu mate.`) }[res.refuse], 'm'));
   a.clickMates = a.clickMates || [];
+  const vBefore = await asmPairOverlapNow(mc, tc);
   const old = [...mc.t]; mc.t = mc.t.map((x, k) => +(x + res.delta[k]).toFixed(4)); mc.manual = true; mc.placed = true; a.clashDone = false;
   const dia = (r) => `Ø ${f(2 * r, 3)} mm`;
   const fit = res.kind === 'concentric' ? assyFitText(res.m, res.t) : '';
@@ -15754,6 +15755,7 @@ async function asmAutoMateRun(mc, tc, type) {
   /* 31 Dec (da4b8cb): a part that sits right has no overlap and is never slid; one that overlaps (a gear on the shaft's
      collar) is slid to the nearest clean seat within its own length, even if the mate itself did not move it */
   const tight = await asmTightenAfterMate(a, mc, tc, res.kind);
+  if (await asmMateGuard(a, mc, tc, old, vBefore, fit, tight, a.clickMates[a.clickMates.length - 1])) return;
   const clash = (a.clash || []).filter((x) => x.a === mc.name || x.b === mc.name);
   say(para(L(`Mated, ${what}.${tight.text}${a.clashDone ? (clash.length ? ` Interference: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3${x.fit ? ' (' + x.fit + ')' : ''}`).join('; ')}.` : ' Interference: none (OpenCascade common volume).') : ''}`,
     `Ter-mate, ${what}.${tight.text}${a.clashDone ? (clash.length ? ` Interferensi: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3${x.fit ? ' (' + x.fit + ')' : ''}`).join('; ')}.` : ' Interferensi: tidak ada (volume irisan OpenCascade).') : ''}`), 'm'),
@@ -15830,6 +15832,32 @@ async function asmTighten(R, a, mc, tc, kind) {
   }
   return { v0, v1: v0, slid: 0, why: list.length ? 'noseat' : 'nofaces' };
 }
+/* Muse 30 Dec (306e9cc), designs 01/03/10: three "Mated" replies wrecked the layout — an intake put on the block's
+   Ø152 axis ended inside the block (1 227 747 mm³), an Inline-4 part 260 918.7 mm³ into its target, a housing
+   swallowing its cover (624 583.8 mm³). A mate that makes an overlap the two parts did not have before, and that no
+   clean seat within the part's own length removes, is now undone: nothing moves, the reply gives the volume, and
+   "Mate anyway" applies it if the engineer means it. A press fit (a shaft larger than its bore) is kept: its overlap
+   is the fit itself, said as interference on diameter. */
+async function asmPairOverlapNow(mc, tc) {
+  try { const mi = assyInfo(mc.cid), ti = assyInfo(tc.cid); if (!mi || !mi.ok || !ti || !ti.ok) return null; const R = await kernel(); const [v] = await asmPairOverlap(R, mi, ti, [[0, 0, 0]]); return v; }
+  catch (e) { return null; }
+}
+async function asmMateGuard(a, mc, tc, old, vBefore, fit, tight, mateRec) {
+  if (!tight || tight.clean || !(tight.v0 > 0.01) || vBefore == null || vBefore > 0.01 || /press fit/.test(String(fit || ''))) return false;
+  mc._mateUndone = Date.now();   // the overlap's feature list is not said for a mate that is undone
+  const moved = [...mc.t], vol = tight.v0;
+  mc.t = [...old]; a.clickMates = (a.clickMates || []).filter((m) => m !== mateRec); a.clashDone = false;
+  const u = a._undo; if (u && u.length && /^mate of|^mate /.test(String(u[u.length - 1].label))) u.pop();
+  asmClick = asmClick ? { step: 1, last: null } : null;
+  await assyRebuild(false);
+  say(h('div', { class: 'warnbox', 'data-cm-refused': 'overlap' }, L(`Not mated, nothing moved: this mate would put ${mc.name} ${f(vol, 1)} mm³ into ${tc.name} (OpenCascade common volume), and before it the two did not overlap. No seat along the axis within ${mc.name}'s own length is free of overlap. Check the faces you clicked (the outside of a part instead of its bore or its facing side) or the sizes.`,
+    `Tidak di-mate, tidak ada yang bergeser: mate ini akan memasukkan ${mc.name} ${f(vol, 1)} mm³ ke dalam ${tc.name} (volume irisan OpenCascade), padahal sebelumnya keduanya tidak overlap. Tidak ada dudukan bebas overlap sepanjang sumbu dalam panjang ${mc.name} sendiri. Periksa muka yang diklik (sisi luar part, bukan lubang atau sisi yang berhadapan) atau ukurannya.`)),
+    chips([{ label: L(`Mate anyway (overlap ${f(vol, 1)} mm³)`, `Tetap mate (overlap ${f(vol, 1)} mm³)`), fn: async () => {
+      const c = a.comps.find((x) => x.cid === mc.cid); if (!c) return; asmSnapshot(L(`mate of ${c.name}`, `mate ${c.name}`));
+      c.t = moved; c.placed = true; a.clickMates = a.clickMates || []; a.clickMates.push({ ...mateRec, anyway: true }); a.clashDone = false; await assyRebuild(false);
+      say(para(L(`Mated anyway: ${c.name} on ${tc.name}, overlapping it by ${f(vol, 1)} mm³ (OpenCascade common volume). NOT CLEAN; Undo takes it back.`, `Tetap di-mate: ${c.name} di ${tc.name}, overlap ${f(vol, 1)} mm³ (volume irisan OpenCascade). BELUM BERSIH; Undo mengembalikannya.`), 'm')); renderCad(); } }]));
+  renderCad(); return true;
+}
 /** after a mate: tighten it, rebuild when it slid, and give the sentence the reply carries */
 async function asmTightenAfterMate(a, mc, tc, kind, opt) {
   const R = await kernel(); asmReplyWait++; renderCad(); let r;
@@ -15851,8 +15879,8 @@ async function asmTightenAfterMate(a, mc, tc, kind, opt) {
     : r.why === 'noseat' ? L('no seat along the axis within its own length is free of overlap (the steps that overlap are named next: one of them, or the typed position, has to change)', 'tidak ada dudukan di sepanjang sumbu yang bebas overlap (press fit atau part terlalu panjang)')
       : L('no flat face square to the axis to seat on', 'tidak ada muka datar tegak lurus sumbu untuk duduk');
   /* 31 Dec (147aea5): say which steps make the overlap that remains (e.g. a shaft's key in a bore with no keyway) */
-  setTimeout(() => { try { asmClashFeatures(a, mc.name, tc.name, { noRender: true }); } catch (e) { /* the overlap is still said above */ } }, 0);
-  return { text: L(` NOT CLEAN: ${mc.name} still overlaps ${tc.name} by ${f(r.v0, 2)} mm³ (OpenCascade common volume): ${why}. Check the sizes, or Undo.`, ` BELUM BERSIH: ${mc.name} masih overlap ${f(r.v0, 2)} mm³ dengan ${tc.name} (volume irisan OpenCascade): ${why}. Cek ukurannya, atau Undo.`), clean: false, overlap: r.v0 };
+  setTimeout(() => { if (mc._mateUndone && Date.now() - mc._mateUndone < 5000) return; try { asmClashFeatures(a, mc.name, tc.name, { noRender: true }); } catch (e) { /* the overlap is still said above */ } }, 0);
+  return { text: L(` NOT CLEAN: ${mc.name} still overlaps ${tc.name} by ${f(r.v0, 2)} mm³ (OpenCascade common volume): ${why}. Check the sizes, or Undo.`, ` BELUM BERSIH: ${mc.name} masih overlap ${f(r.v0, 2)} mm³ dengan ${tc.name} (volume irisan OpenCascade): ${why}. Cek ukurannya, atau Undo.`), clean: false, overlap: r.v0 , v0: r.v0, why: r.why };
 }
 /** the fit of a round pair, from the two diameters: clearance or interference on the diameter */
 function assyFitText(m, t) {
@@ -16653,6 +16681,7 @@ async function asmClickMateRun(movingPick, targetPick) {
     asmClick = { step: 1, last: asmClick && asmClick.last }; renderCad();
     return say(para(L(`Not mated: ${why}`, `Tidak di-mate: ${why}`), 'm'));
   }
+  const vBefore = await asmPairOverlapNow(mc, tc);
   asmSnapshot(L(`mate of ${mc.name}`, `mate ${mc.name}`));
   asmMateRelease(mc);   // a new mate of this component replaces its old one
   const old = [...mc.t]; mc.t = mc.t.map((x, k) => +(x + res.delta[k]).toFixed(4)); mc.manual = true; mc.placed = true; a.clashDone = false;
@@ -16671,6 +16700,7 @@ async function asmClickMateRun(movingPick, targetPick) {
   await assyRebuild(false);
   if (a._autoClash) { asmReplyWait++; renderCad(); try { await a._autoClash; } finally { asmReplyWait--; renderCad(); } }   /* the reply names the interference result; the page stays live while it runs in the second kernel */
   const tight = await asmTightenAfterMate(a, mc, tc, res.kind);
+  if (await asmMateGuard(a, mc, tc, old, vBefore, fit, tight, a.clickMates[a.clickMates.length - 1])) return;
   const clash = (a.clash || []).filter((x) => x.a === mc.name || x.b === mc.name);
   say(para(L(`Mated, ${what}.${tight.text}${res.subst ? ` (${res.subst}.)` : ''}${a.clashDone ? (clash.length ? ` Interference: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3`).join('; ')}.` : ' Interference: none (OpenCascade common volume).') : ' Run Interference Detection to check overlaps.'}`,
     `Ter-mate, ${what}.${tight.text}${res.subst ? ` (${res.subst}.)` : ''}${a.clashDone ? (clash.length ? ` Interferensi: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3`).join('; ')}.` : ' Interferensi: tidak ada (volume irisan OpenCascade).') : ' Jalankan Interference Detection untuk cek tumpang.'}`), 'm'));
@@ -26161,7 +26191,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
     move: (cid, ed) => { const c = state.assy2 && state.assy2.comps.find((x) => x.cid === cid); return c ? assyMoveApply(c, ed) : null; },
     snap: async (cid, d) => { const a = state.assy2, inf = assyInfo(cid), R = await kernel(); const diag = Math.max(1, ...a.info.filter((x) => x.ok).map((x) => Math.hypot(...[0, 1, 2].map((k) => x.bounds[1][k] - x.bounds[0][k]))));
       return asmSnap(assyFaceTable(R, inf), a.info.filter((x) => x.ok && x.cid !== cid).map((x) => ({ cid: x.cid, name: (a.comps.find((q) => q.cid === x.cid) || {}).name, tab: assyFaceTable(R, x) })), d, Math.max(1.5, diag * 0.04)); },
-    dragMode: (on) => { asmDrag = on ? { on: false } : null; asmClick = null; renderCad(); }, hoverAt: async (x, y) => { const hv = await assyHoverAt(x, y); return hv ? { cid: hv.cid, name: hv.name, type: hv.rec && hv.rec.type, r: hv.rec && hv.rec.r, rec: hv.rec ? { n: hv.rec.n || null } : null } : null; }, busy: () => assyBusy || asmReplyWait > 0,
+    dragMode: (on) => { asmDrag = on ? { on: false } : null; asmClick = null; renderCad(); }, hoverAt: async (x, y) => { const hv = await assyHoverAt(x, y); return hv ? { cid: hv.cid, name: hv.name, type: hv.rec && hv.rec.type, r: hv.rec && hv.rec.r, rec: hv.rec ? { n: hv.rec.n || null, p: hv.rec.p || null, i: hv.rec.i } : null } : null; }, busy: () => assyBusy || asmReplyWait > 0,
     viewer: () => viewer, undo: () => asmUndoPlacement(), undoDepth: () => ((state.assy2 && state.assy2._undo) || []).length, patternArgs: () => ASM_ARGS.pattern, insertBolt: (M, len) => assyInsertBolt(M, len), autoMate: (m, t, type) => asmMateRun({ moving: m, target: t, type }), clashStats: () => state.assy2 && state.assy2.clashStats, pairCacheClear: () => ASM_PAIR_CACHE.clear(), turnAbout: (c, o, d, deg) => assyTurnAbout(c, o, d, deg), clickOpt: asmClickOpt,
     nutWasher: (k, M) => assyInsertNutWasher(k, M), keyPart: (i) => stdKeyPart(i), sealPart: (i) => stdSealPart(i), clashFeatures: (x, y) => asmClashFeatures(state.assy2, x, y), drawing: () => asmDrawingSVG(state.assy2), STD_KEYS, STD_SEALS }, vis: { VIS, visModal, visShapeMatch }, tools: { asmFaces: async (name) => { const a = state.assy2, c = a && a.comps.find((x) => x.name === name), inf = c && assyInfo(c.cid); if (!inf || !inf.ok) return null; const R = await kernel(), t = assyFaceTable(R, inf); return { n: t.all.length, cyl: t.all.filter((x) => x.type === 'CYLINDRE').map((x) => [x.r, x.d && x.d.map((v) => +v.toFixed(3)), !!x.o]).slice(0, 12) }; }, sketch: () => (partArm && partArm.type === 'sketch' && partArm.p && partArm.p.prof === 'ents' ? { tool: partArm.tool, ents: (partArm.p.ents || []).map((e) => ({ id: e.id, t: e.t, blk: e.blk ? e.blk.n : null })), sel: [...skSel], note: partArm.note || '', blocks: Object.keys((state.part && state.part.blocks) || {}), binst: Object.keys(partArm.p.binst || {}).length } : null), cancelReq: () => partCancelReq, lastSanityPost: () => lastSanityPost, clearKernelCaches: () => { PART_SHAPES.clear(); ASM_MESH_CACHE.clear(); ASM_SHAPE_CACHE.clear(); ASM_STL_CACHE.clear(); if (typeof ASM_PAIR_CACHE !== 'undefined') ASM_PAIR_CACHE.clear(); }, feaFaces: () => { const m = feaMeshNow(); if (!m) return []; const map = feaTriFace(m); return [...new Set(Array.from(map))].filter((x) => x >= 0).map((id) => ({ face: id, desc: feaFaceDesc(m, map, id) })); }, featDefaults: (t) => Object.fromEntries(((typeof FEAT[t].fields === "function" ? FEAT[t].fields() : FEAT[t].fields) || []).map((x) => [x.k, x.def])), dxfToEnts: (t) => { let n = 0; return dxfToEnts(t, () => 'd' + (++n)); }, skImportDxf: (t, n) => skImportDxf(t, n), feaPressure: (x, v) => feaPressure(x, v), ribWhyOf: (n) => { for (const tab of RIBBON) for (const g of (tab[3] || [])) for (const t of ((g && g[1]) || [])) if (t && t.n === n) return ribWhy(t); return null; }, pipeBom: () => pipeBomShow(), pipeSpool: () => pipeSpool(state.part && state.part.features), mouldTools: () => ((lastKernelBuild && lastKernelBuild.tools) || []).map((x) => ({ name: x.name, vol: lastKernelBuild.R.measureVolume(x.shape) })), exportMould: () => exportMould(), sheet2: (o) => partSheet2SVG(state.part, o), partBusy: () => partBusy, partSeq: () => partSeq, p1Solve: (e, r, d) => p1Solve(e, r, d), p1Conflicts: (e, r, d) => p1Conflicts(e, r, d), p1TryAdd: (a, x) => p1TryAdd(a, x), splineSegs: (pts) => p1SplineSegs({ pts }), formFields: () => FEAT.form.fields, openPartFea: () => ribAct('partFea'), autoFixBox, libPart, LIB_PARTS, requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
