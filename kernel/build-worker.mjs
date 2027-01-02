@@ -4554,9 +4554,9 @@ var FEAT; try { FEAT = /*@src*/{
     label: (p) => p.kind === 'cooling' ? `${L('Cooling', 'Pendingin')} ${p.cn || 2}× Ø${p.d} · ${p.half || 'both'}` : p.kind === 'ejector' ? `${L('Ejector pins', 'Pin ejector')} Ø${p.d}` : p.kind === 'runner' ? `${L('Runner', 'Runner')} Ø${p.d} · ${L('sprue', 'sprue')} Ø${p.ds}` : `${L('Slider', 'Slider')} ${p.side}` },
   member: { en: 'Structural Member', id: 'Structural Member', get fields() {
       return [S('profile', 'Profile', 'Profil', weldProfileOptions(), 'SHS 40x40x3'),
-        S('trim', 'Ends', 'Ujung', [['none', ['To the sketch line (no trim)', 'Sampai garis sketch (tanpa potong)']], ['miter', ['Butt joints at shared corners (closed corners)', 'Sambungan butt di sudut bersama (sudut tertutup)']]], 'none'),
+        S('trim', 'Ends', 'Ujung', [['none', ['To the sketch line (no trim)', 'Sampai garis sketch (tanpa potong)']], ['miter', ['Butt joints at shared corners (closed corners)', 'Sambungan butt di sudut bersama (sudut tertutup)']], ['mitre', ['Mitre joints: both members cut on the corner\'s bisector (45° at a square corner)', 'Sambungan mitre: kedua member dipotong di garis bagi sudut (45° di sudut siku)']]], 'none'),
         S('op', 'Result', 'Hasil', OPS, 'add')]; },
-    label: (p) => `${p.profile}${p.trim === 'miter' ? ' · ' + L('trimmed', 'dipotong') : ''}` },
+    label: (p) => `${p.profile}${p.trim === 'miter' ? ' · ' + L('trimmed', 'dipotong') : p.trim === 'mitre' ? ' · ' + L('mitred', 'mitre') : ''}` },
   /* 29 Dec retest ("Weldments: tangga"): a stair frame in one step. Two stringers from the bottom to the top of the
      flight and one tread per step between them, every piece a member of a sourced profile, so the cut list and the
      mass come from the kernel like any frame. Riser and going are the run and rise divided by the steps. */
@@ -5855,17 +5855,33 @@ var s22Rot; try { s22Rot = /*@src*/(v, deg, axis) => { const t = deg * Math.PI /
           const endAdj = (pt) => { if (q.trim !== 'miter') return 0; const idx = lines.indexOf(e0);
             const others = lines.map((o, j) => [o, j]).filter(([o, j]) => j !== idx && [o.a, o.b].some((c) => same(c, pt)));
             if (!others.length) return 0; return others.every(([, j]) => idx < j) ? -w / 2 : w / 2; };
-          const ca = endAdj(e0.a), cb = endAdj(e0.b);
+          /* Muse queue 2 Jan (brief 1: "rangka meja … sudut 45"): a true mitre. At a corner two members share, each runs to
+             the outer corner and is cut by the plane through the corner that bisects the two members (it holds the
+             section's up direction). At a square corner that is 45° on both. Its cut-list length is long point to long
+             point; the note gives each end's mitre angle. */
+          const mit = [];
+          const mitreAt = (pt, sgn) => { if (q.trim !== 'mitre') return 0; const idx = lines.indexOf(e0);
+            const others = lines.map((o, j) => [o, j]).filter(([o, j]) => j !== idx && [o.a, o.b].some((c) => same(c, pt)));
+            if (others.length !== 1) return 0; const o = others[0][0], far = same(o.a, pt) ? o.b : o.a;
+            const uu = v3unit(v3sub(sgn > 0 ? e0.b : e0.a, pt)), vv = v3unit(v3sub(far, pt)), cosT = Math.max(-1, Math.min(1, v3dot(uu, vv))), th = Math.acos(cosT);
+            if (!(th > 1e-3 && th < Math.PI - 1e-3)) return 0;
+            const nn = v3unit(v3sub(uu, vv)), ext = (w / 2) / Math.tan(th / 2);
+            mit.push({ pt, n: nn, deg: 90 - th * 90 / Math.PI }); return -ext; };
+          const ca = q.trim === 'mitre' ? mitreAt(e0.a, 1) : endAdj(e0.a), cb = q.trim === 'mitre' ? mitreAt(e0.b, -1) : endAdj(e0.b);
           const len = len0 - ca - cb;
           if (!(len > 0.5)) throw new Error(L(`A ${f(len0, 1)} mm member is shorter than its trims (${f(ca + cb, 1)} mm): use a smaller profile or no trim.`, `Member ${f(len0, 1)} mm lebih pendek dari potongannya (${f(ca + cb, 1)} mm): pakai profil lebih kecil atau tanpa potong.`));
           const F = memberFrame(dv, G.up), start = [e0.a[0] + u[0] * ca, e0.a[1] + u[1] * ca, e0.a[2] + u[2] * ca];
-          const t = placeInFrame(weldMemberSolid(R, prof, len), F.ex, F.ey, F.ez, start);
+          let t = placeInFrame(weldMemberSolid(R, prof, len), F.ex, F.ey, F.ez, start);
+          for (const m of mit) { const S0 = 20 * (len + w), e1 = Math.abs(m.n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], ey2 = v3unit(v3cross(m.n, e1)), ez2 = v3cross(m.n, ey2);
+            t = t.cut(placeInFrame(R.makeBox([-S0, -S0 / 2, -S0 / 2], [0, S0 / 2, S0 / 2]), m.n, ey2, ez2, m.pt)); }
           const el = Math.asin(Math.max(-1, Math.min(1, u[2]))) * 180 / Math.PI;
-          apply(t, q.op || 'add'); made++; cut.push({ profile: q.profile, len, dir: u.map((x) => +x.toFixed(6)), incl: +Math.abs(el).toFixed(2), a: start, b: [start[0] + u[0] * len, start[1] + u[1] * len, start[2] + u[2] * len] });
+          apply(t, q.op || 'add'); made++; cut.push({ profile: q.profile, len, dir: u.map((x) => +x.toFixed(6)), incl: +Math.abs(el).toFixed(2), a: start, b: [start[0] + u[0] * len, start[1] + u[1] * len, start[2] + u[2] * len], ...(mit.length ? { mitre: mit.map((m) => +m.deg.toFixed(2)) } : {}) });
         }
         const nv = cut.filter((c) => c.incl > 89.99).length, ni = cut.filter((c) => c.incl > 0.01 && c.incl <= 89.99).length;
         if (!made) throw new Error(L('No member was built from this sketch.', 'Tidak ada member yang terbangun dari sketch ini.'));
         ft.cut = cut; ft.note = L(`${made} member(s) from ${q.profile} (${prof.src}; table A ${prof.A} mm², ${prof.mpm} kg/m)${sketch.s.prof === '3d' ? ' along the 3D sketch' : sketch.s.plane !== 'XY' ? ' on ' + sketch.s.plane : ''}${nv ? `, ${nv} vertical` : ''}${ni ? `, ${ni} inclined` : ''}.`, `${made} member dari ${q.profile} (${prof.src}; A tabel ${prof.A} mm², ${prof.mpm} kg/m)${sketch.s.prof === '3d' ? ' sepanjang sketch 3D' : sketch.s.plane !== 'XY' ? ' di ' + sketch.s.plane : ''}${nv ? `, ${nv} vertikal` : ''}${ni ? `, ${ni} miring` : ''}.`);
+        if (q.trim === 'mitre') { const nm = cut.filter((c) => c.mitre).reduce((a0, c) => a0 + c.mitre.length, 0) / 2, degs = [...new Set(cut.flatMap((c) => c.mitre || []).map((x) => f(x, 1)))];
+          ft.note += L(` Mitred: ${nm} corner(s) cut at ${degs.join(', ')}° on each member; cut-list lengths are long point to long point.`, ` Mitre: ${nm} sudut dipotong ${degs.join(', ')}° pada tiap member; panjang cut list dari ujung panjang ke ujung panjang.`); }
         sketch.used = true; sketch = null;
         }
       } else if (ft.type === 'stair') {
