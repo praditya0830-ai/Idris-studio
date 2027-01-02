@@ -78,8 +78,11 @@ const revBadAngle2 = await run([SK(), F('revolve', { axis: 'Z', angle: 400, op: 
 check('revolve rejects 400°', () => ok(/at most 360/.test(revBadAngle2.features[1].err), 'got: ' + revBadAngle2.features[1].err));
 
 const revCrossing = await run([SK({ u: 0 }), F('revolve', { axis: 'Z', angle: 360, op: 'add' })]);
+/* 2 Jan 2027 (Muse queue item 3, helmet design 23; intentional behaviour change): the old reply "keep the profile
+   clear of the axis" made the engineer hold the profile 16 mm off the axis. A profile may touch the axis; crossing
+   it is what fails, and the reply now says that, with the span across the axis. */
 check('revolve profile on the axis fails with an actionable message',
-  () => ok(revCrossing.features[1].err && /clear of the axis/.test(revCrossing.features[1].err), 'got: ' + revCrossing.features[1].err));
+  () => ok(revCrossing.features[1].err && /crosses the Z axis/.test(revCrossing.features[1].err) && /an edge lying on the axis is fine/.test(revCrossing.features[1].err), 'got: ' + revCrossing.features[1].err));
 
 const revNoSketch = await run([F('shape', { kind: 'box', L: 20, W: 20, H: 20, x: 0, y: 0, z: 0, op: 'add' }), F('revolve', { axis: 'Z', angle: 360, op: 'add' })]);
 check('revolve without a sketch explains what is missing',
