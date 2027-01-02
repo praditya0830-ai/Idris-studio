@@ -6653,6 +6653,7 @@ function matProv(p) {
   if (prov) return { kind: prov, why: res.assumed_why || res.source || null };
   if (p && p.materialPicked) return { kind: 'given', why: null };
   if (p && p.materialFromSheet === 'member') return { kind: 'standard', why: L('steel: the structural profiles are EN 10219 / EN 10056 / EN 10365 steel sections', 'baja: profil struktural adalah penampang baja EN 10219 / EN 10056 / EN 10365') };
+  if (p && p.materialFromSheet === 'piping') return { kind: 'standard', why: L('steel: EN 10255 pipe and EN 10253-2 / EN 1092-1 fittings are steel; pick another material if yours is not', 'baja: pipa EN 10255 dan fitting EN 10253-2 / EN 1092-1 adalah baja; pilih material lain bila milikmu bukan') };
   if (p && p.materialFromSheet) return { kind: 'given', why: L('chosen in Base Flange', 'dipilih di Base Flange') };
   return { kind: 'assumed', why: (p && p.materialDefaultWhy)
     || L(`the brief names no material; ${pmatName(p && p.material) || 'the default'} is this workspace's default`,
@@ -7720,6 +7721,57 @@ function weldMemberSolid(R, p, len) {
   if (p.kind === 'shs') s = s.cut(box(-(p.w / 2 - p.t), p.w / 2 - p.t, -(p.w / 2 - p.t), p.w / 2 - p.t));
   return s;
 }
+/* Muse queue 2 Jan (designs 11 drawbar, 12 roll cage, 28 Dec): a member along a spline was refused ("This sketch has
+   no straight line to run a member along"). A planar sketch whose only path is a chain of arcs and splines (with or
+   without lines) now runs one member along the whole chain: the profile section, square to the path where it
+   starts, is swept along it by the kernel (Frenet frame). Its length is the kernel volume ÷ the section area. */
+function weldCurveMember(R, prof, s, at, plArgFn) {
+  const ents = sketchEnts(s).filter((e) => e && !e.c && ['line', 'arc', 'spline'].includes(e.t));
+  if (!ents.some((e) => e.t === 'arc' || e.t === 'spline')) return null;
+  /* start the walk at a free end, so an open chain is taken whole */
+  const key = (q) => q[0].toFixed(4) + ',' + q[1].toFixed(4), cnt = {};
+  ents.forEach((e) => { [p1Start(e), p1End(e)].forEach((q) => { cnt[key(q)] = (cnt[key(q)] || 0) + 1; }); });
+  const i0 = ents.findIndex((e) => cnt[key(p1Start(e))] === 1 || cnt[key(p1End(e))] === 1);
+  const ord = i0 >= 0 ? [cnt[key(p1Start(ents[i0]))] === 1 ? ents[i0] : p1Reverse(ents[i0]), ...ents.filter((_, i) => i !== i0)] : ents;
+  const loop = p1Loops(ord)[0]; if (!loop) return null;
+  if (loop.ents.length !== ents.length) throw new Error(L(`The path of this sketch is not one connected chain (${loop.ents.length} of ${ents.length} entities join): a curved member runs along one chain of lines, arcs and splines.`, `Lintasan sketch ini bukan satu rangkaian tersambung (${loop.ents.length} dari ${ents.length} entitas bersambung): member lengkung berjalan sepanjang satu rangkaian garis, busur, dan spline.`));
+  const walk = loop.ents, first = p1Start(walk[0]);
+  let pen = R.draw([first[0], first[1]]);
+  for (const e of walk) {
+    if (e.t === 'arc') pen = pen.threePointsArcTo([e.e[0], e.e[1]], [e.m[0], e.m[1]]);
+    else if (e.t === 'spline') { for (const sg of p1SplineSegs(e)) pen = pen.cubicBezierCurveTo([sg.b[0], sg.b[1]], [sg.c1[0], sg.c1[1]], [sg.c2[0], sg.c2[1]]); }
+    else pen = pen.lineTo([e.b[0], e.b[1]]);
+  }
+  const plA = plArgFn ? plArgFn(s.plane, at) : [s.plane, at];
+  const path = (loop.closed ? pen.close() : pen.done()).sketchOnPlane(...plA).wire;
+  /* the start point and the exact tangent there, in 3D: a short line along the 2D tangent, put on the same plane */
+  const e0 = walk[0]; let tg;
+  if (e0.t === 'line') tg = [e0.b[0] - e0.a[0], e0.b[1] - e0.a[1]];
+  else if (e0.t === 'spline') { const sg = p1SplineSegs(e0)[0]; tg = [sg.c1[0] - sg.a[0], sg.c1[1] - sg.a[1]]; if (Math.hypot(...tg) < 1e-9) tg = [sg.b[0] - sg.a[0], sg.b[1] - sg.a[1]]; }
+  else { const g = p1ArcFrom3(e0.s, e0.m, e0.e); const rv = [first[0] - g.c[0], first[1] - g.c[1]]; tg = g.sweep > 0 ? [-rv[1], rv[0]] : [rv[1], -rv[0]]; }
+  const tl = Math.hypot(...tg); tg = [tg[0] / tl, tg[1] / tl];
+  const tw = R.draw([first[0], first[1]]).lineTo([first[0] + tg[0] * 10, first[1] + tg[1] * 10]).done().sketchOnPlane(...plA).wire;
+  const ed = tw.edges[0], P0 = s21gPt(ed.startPoint), P1 = s21gPt(ed.endPoint), T = v3unit(v3sub(P1, P0));
+  const nrm = (() => { const w2 = R.draw([first[0], first[1]]).lineTo([first[0] - tg[1] * 10, first[1] + tg[0] * 10]).done().sketchOnPlane(...plA).wire.edges[0]; const q = v3unit(v3sub(s21gPt(w2.endPoint), s21gPt(w2.startPoint))); return v3unit(v3cross(T, q)); })();
+  const F = memberFrame(T, nrm), plane = new R.Plane(P0, F.ey, T);
+  /* the section keeps the sketch plane's normal as its "up" all along the path (the plane is the spine's support), so
+     it never flips at an inflection as a Frenet frame does */
+  const pts2 = walk.flatMap((e) => p1Points(e)), ex2 = [Math.min(...pts2.map((q) => q[0])), Math.max(...pts2.map((q) => q[0])), Math.min(...pts2.map((q) => q[1])), Math.max(...pts2.map((q) => q[1]))];
+  const pad = 1000 + Math.max(ex2[1] - ex2[0], ex2[3] - ex2[2]);
+  const support = R.draw([ex2[0] - pad, ex2[2] - pad]).lineTo([ex2[1] + pad, ex2[2] - pad]).lineTo([ex2[1] + pad, ex2[3] + pad]).lineTo([ex2[0] - pad, ex2[3] + pad]).close().sketchOnPlane(...plA).face().wrapped;
+  const sweep = (d2) => R.genericSweep(d2.sketchOnPlane(plane).wire, path, { support, withContact: false, transitionMode: 'round' });
+  const rect = (y0, y1, z0, z1) => R.draw([y0, z0]).lineTo([y1, z0]).lineTo([y1, z1]).lineTo([y0, z1]).close();
+  let sol;
+  if (prof.kind === 'chs') sol = sweep(R.drawCircle(prof.d / 2)).cut(sweep(R.drawCircle(prof.d / 2 - prof.t)));
+  else { const secs = prof.kind === 'shs' ? [[-prof.w / 2, prof.w / 2, -prof.w / 2, prof.w / 2]]
+      : prof.kind === 'angle' ? [[-prof.w / 2, prof.w / 2, -prof.w / 2, -prof.w / 2 + prof.t], [-prof.w / 2, -prof.w / 2 + prof.t, -prof.w / 2, prof.w / 2]]
+        : [[-prof.tw / 2, prof.tw / 2, -prof.h / 2, prof.h / 2], [-prof.b / 2, prof.b / 2, prof.h / 2 - prof.tf, prof.h / 2], [-prof.b / 2, prof.b / 2, -prof.h / 2, -prof.h / 2 + prof.tf]];
+    for (const q of secs) { const b = sweep(rect(...q)); sol = sol ? sol.fuse(b) : b; }
+    if (prof.kind === 'shs') sol = sol.cut(sweep(rect(-(prof.w / 2 - prof.t), prof.w / 2 - prof.t, -(prof.w / 2 - prof.t), prof.w / 2 - prof.t))); }
+  const vol = R.measureVolume(sol); if (!(vol > 0)) throw new Error(L('The kernel could not sweep the profile along this curve: keep the curve radius larger than the profile and the chain free of sharp kinks.', 'Kernel tidak bisa menyapu profil sepanjang kurva ini: jaga radius kurva lebih besar dari profil dan rangkaian tanpa tekukan tajam.'));
+  const len = vol / weldArea(prof), pend = walk[walk.length - 1];
+  return { solid: sol, len, start: P0, dir: T.map((x) => +x.toFixed(6)), arcs: walk.filter((e) => e.t === 'arc').length, splines: walk.filter((e) => e.t === 'spline').length, lines: walk.filter((e) => e.t === 'line').length, closed: loop.closed, end: p1End(pend) };
+}
 /** the cut list: one row per profile and length, quantities counted from the members the kernel built */
 function weldCutList(features) {
   const rows = new Map();
@@ -7728,8 +7780,8 @@ function weldCutList(features) {
     for (const c of f.cut) {
       const pr = WELD_PROFILES[c.profile]; if (!pr) continue;
       /* 100-design test (28 Dec): the cut list says which pieces stand vertical or lean, so a vertical frame reads right */
-      const len = Math.round(c.len * 10) / 10, ori = c.incl == null ? 'flat' : c.incl > 89.99 ? 'vertical' : c.incl > 0.01 ? 'inclined' : 'flat', key = c.profile + '|' + len + '|' + ori;
-      const r = rows.get(key) || { profile: c.profile, len, qty: 0, src: pr.src, tbl: pr.tbl, A: pr.A, kernel: weldArea(pr), ori, incl: c.incl || 0 };
+      const len = Math.round(c.len * 10) / 10, ori = c.incl == null ? 'flat' : c.incl > 89.99 ? 'vertical' : c.incl > 0.01 ? 'inclined' : 'flat', key = c.profile + '|' + len + '|' + ori + (c.mitre ? '|m' + c.mitre.join(',') : '');
+      const r = rows.get(key) || { profile: c.profile, len, qty: 0, src: pr.src, tbl: pr.tbl, A: pr.A, kernel: weldArea(pr), ori, incl: c.incl || 0, ...(c.mitre ? { mitre: c.mitre } : {}), ...(c.curved ? { curved: true } : {}) };
       r.qty++; rows.set(key, r);
     }
   }
@@ -7757,7 +7809,7 @@ function weldCutListShow() {
   if (!p) return say(para(L('Build a part with structural members first.', 'Bangun part dengan structural member dulu.'), 'm'));
   const rows = weldCutList(p.features);
   if (!rows.length) return say(para(L('No structural members yet: pick Weldments → Structural Member and run it along a sketch.', 'Belum ada structural member: pilih Weldments → Structural Member dan jalankan sepanjang sketch.'), 'm'));
-  const txt = rows.map((r) => `${r.qty}× ${r.profile} ${f(r.len, 1)} mm${r.ori === 'vertical' ? L(' vertical', ' vertikal') : r.ori === 'inclined' ? L(` inclined ${f(r.incl, 1)}°`, ` miring ${f(r.incl, 1)}°`) : ''} — ${f(r.mass, 2)} g  (${r.src} · ${r.tbl})`).join('\n');
+  const txt = rows.map((r) => `${r.qty}× ${r.profile} ${f(r.len, 1)} mm${r.mitre ? L(` mitred ${r.mitre.map((x) => f(x, 1) + '°').join('/')}`, ` mitre ${r.mitre.map((x) => f(x, 1) + '°').join('/')}`) : ''}${r.curved ? L(' bent (along the curve)', ' ditekuk (sepanjang kurva)') : ''}${r.ori === 'vertical' ? L(' vertical', ' vertikal') : r.ori === 'inclined' ? L(` inclined ${f(r.incl, 1)}°`, ` miring ${f(r.incl, 1)}°`) : ''} — ${f(r.mass, 2)} g  (${r.src} · ${r.tbl})`).join('\n');
   say(para(L(`Cut list (mass from table A × length × 7.85 kg/dm³):\n${txt}`, `Daftar potong (massa dari A tabel × panjang × 7,85 kg/dm³):\n${txt}`), 'm'));
 }
 /* ISO 261 coarse pitch per size, used by the cosmetic thread (the tap drill is the ISO 2306 value in TAP) */
@@ -8080,9 +8132,9 @@ const FEAT = {
     label: (p) => p.kind === 'cooling' ? `${L('Cooling', 'Pendingin')} ${p.cn || 2}× Ø${p.d} · ${p.half || 'both'}` : p.kind === 'ejector' ? `${L('Ejector pins', 'Pin ejector')} Ø${p.d}` : p.kind === 'runner' ? `${L('Runner', 'Runner')} Ø${p.d} · ${L('sprue', 'sprue')} Ø${p.ds}` : `${L('Slider', 'Slider')} ${p.side}` },
   member: { en: 'Structural Member', id: 'Structural Member', get fields() {
       return [S('profile', 'Profile', 'Profil', weldProfileOptions(), 'SHS 40x40x3'),
-        S('trim', 'Ends', 'Ujung', [['none', ['To the sketch line (no trim)', 'Sampai garis sketch (tanpa potong)']], ['miter', ['Butt joints at shared corners (closed corners)', 'Sambungan butt di sudut bersama (sudut tertutup)']]], 'none'),
+        S('trim', 'Ends', 'Ujung', [['none', ['To the sketch line (no trim)', 'Sampai garis sketch (tanpa potong)']], ['miter', ['Butt joints at shared corners (closed corners)', 'Sambungan butt di sudut bersama (sudut tertutup)']], ['mitre', ['Mitre joints: both members cut on the corner\'s bisector (45° at a square corner)', 'Sambungan mitre: kedua member dipotong di garis bagi sudut (45° di sudut siku)']]], 'none'),
         S('op', 'Result', 'Hasil', OPS, 'add')]; },
-    label: (p) => `${p.profile}${p.trim === 'miter' ? ' · ' + L('trimmed', 'dipotong') : ''}` },
+    label: (p) => `${p.profile}${p.trim === 'miter' ? ' · ' + L('trimmed', 'dipotong') : p.trim === 'mitre' ? ' · ' + L('mitred', 'mitre') : ''}` },
   /* 29 Dec retest ("Weldments: tangga"): a stair frame in one step. Two stringers from the bottom to the top of the
      flight and one tread per step between them, every piece a member of a sourced profile, so the cut list and the
      mass come from the kernel like any frame. Riser and going are the run and rise divided by the steps. */
@@ -9214,8 +9266,21 @@ async function buildPart(pArg) {
         const org = ax ? ax.origin.slice() : pl === 'XY' ? [0, 0, at] : pl === 'XZ' ? [0, at, 0] : [at, 0, 0];
         const dir = ax ? ax.dir.slice() : q.axis === 'X' ? [1, 0, 0] : q.axis === 'Y' ? [0, 1, 0] : [0, 0, 1];
         let t;
+        /* Muse queue 2 Jan (helmet design 23, 28 Dec): the old reply "keep the profile clear of the axis" made the engineer
+           hold the profile 16 mm away, leaving a hole at the top. Touching the axis is fine; crossing it is what fails.
+           The reply now says which, with the profile's span across the axis. */
+        const crossAxis = (() => { if (ax && !['X', 'Y', 'Z'].includes(q.axis)) return null; const sp = sketch.s, pl2 = sp.plane, A2 = q.axis;
+          const rad = pl2 === 'XY' ? (A2 === 'X' ? 1 : A2 === 'Y' ? 0 : -1) : pl2 === 'XZ' ? (A2 === 'X' ? 1 : A2 === 'Z' ? 0 : -1) : pl2 === 'YZ' ? (A2 === 'Y' ? 1 : A2 === 'Z' ? 0 : -1) : -1;
+          if (rad < 0) return null; let pts = [];
+          if (sp.prof === 'rect') { const u = +sp.u || 0, v = +sp.v || 0, hw = +sp.W / 2, hh = +sp.Hh / 2; pts = [[u - hw, v - hh], [u + hw, v + hh]]; }
+          else if (sp.prof === 'circle') { const u = +sp.u || 0, v = +sp.v || 0, r = +sp.D / 2; pts = [[u - r, v - r], [u + r, v + r]]; }
+          else pts = (sp.ents || []).filter((e) => !e.c).flatMap((e) => p1Points(e));
+          if (!pts.length) return null; const lo2 = Math.min(...pts.map((q2) => q2[rad])), hi2 = Math.max(...pts.map((q2) => q2[rad]));
+          return lo2 < -0.01 && hi2 > 0.01 ? [lo2, hi2] : null; })();
+        if (crossAxis) throw new Error(L(`The profile crosses the ${q.axis} axis (it spans ${f(crossAxis[0], 1)} to ${f(crossAxis[1], 1)} mm across it), so the revolve would pass through itself. Draw only the half on one side of the axis; an edge lying on the axis is fine (a half circle on the axis makes a full dome).`,
+          `Profil memotong sumbu ${q.axis} (melintang ${f(crossAxis[0], 1)} sampai ${f(crossAxis[1], 1)} mm), jadi putaran akan menembus dirinya sendiri. Gambar hanya separuh di satu sisi sumbu; tepi yang berada di sumbu boleh (setengah lingkaran di sumbu menjadi kubah penuh).`));
         try { t = profile(sketch.s).sketchOnPlane(...plArg(pl, at)).revolve(dir, { origin: org, angle: ang }); }
-        catch (e) { throw new Error(L(`The kernel could not revolve this profile around ${q.axis}. Keep the profile clear of the axis and every size above 0 mm.`, `Kernel tidak bisa memutar profil ini mengelilingi ${q.axis}. Jaga profil supaya tidak menyentuh sumbu dan semua ukuran di atas 0 mm.`)); }
+        catch (e) { throw new Error(L(`The kernel could not revolve this profile around ${q.axis}. The profile may touch the axis but not cross it, and every size must be above 0 mm.`, `Kernel tidak bisa memutar profil ini mengelilingi ${q.axis}. Profil boleh menyentuh sumbu tetapi tidak memotongnya, dan semua ukuran harus di atas 0 mm.`)); }
         if (Array.isArray(t)) { if (!t.length) throw new Error(L('The profile produced no solid when revolved.', 'Profil tidak menghasilkan solid saat diputar.')); t = t.length === 1 ? t[0] : t.reduce((a, b) => a.fuse(b)); }
         apply(t, q.op || 'add'); sketch.used = true; sketch = null;
       } else if (ft.type === 'piperoute') {
@@ -9419,6 +9484,14 @@ async function buildPart(pArg) {
         if (!prof) throw new Error(L('Pick a profile from the table.', 'Pilih profil dari tabel.'));
         if (!sketch) throw new Error(L('A structural member needs a sketch with straight lines before it.', 'Structural member butuh sketch dengan garis lurus sebelumnya.'));
         const G = segs3(sketch.s, sketch.at), lines = G.segs.filter((e) => v3len(v3sub(e.b, e.a)) > 1e-6);
+        const curved = sketch.s.prof !== '3d' ? weldCurveMember(R, prof, sketch.s, sketch.at, plArg) : null;
+        if (curved) {
+          apply(curved.solid, q.op || 'add');
+          ft.cut = [{ profile: q.profile, len: curved.len, dir: curved.dir, incl: 0, curved: true, a: curved.start, b: curved.start }];
+          ft.note = L(`1 curved member from ${q.profile} (${prof.src}; table A ${prof.A} mm², ${prof.mpm} kg/m) along ${[curved.splines ? curved.splines + ' spline(s)' : '', curved.arcs ? curved.arcs + ' arc(s)' : '', curved.lines ? curved.lines + ' line(s)' : ''].filter(Boolean).join(' + ')}${curved.closed ? ' (closed)' : ''}: length along the curve ${f(curved.len, 1)} mm = kernel volume ÷ section area ${f(weldArea(prof), 1)} mm². Bent member: check the bending radius your supplier can make.`,
+            `1 member lengkung dari ${q.profile} (${prof.src}; tabel A ${prof.A} mm², ${prof.mpm} kg/m) sepanjang ${[curved.splines ? curved.splines + ' spline' : '', curved.arcs ? curved.arcs + ' busur' : '', curved.lines ? curved.lines + ' garis' : ''].filter(Boolean).join(' + ')}${curved.closed ? ' (tertutup)' : ''}: panjang sepanjang kurva ${f(curved.len, 1)} mm = volume kernel ÷ luas penampang ${f(weldArea(prof), 1)} mm². Member ditekuk: cek radius tekuk yang bisa dibuat pemasokmu.`);
+          sketch.used = true; sketch = null;
+        } else {
         if (!lines.length) throw new Error(L(sketch.s.prof === '3d' ? 'This 3D sketch needs at least two different points to run a member along.' : 'This sketch has no straight line to run a member along (draw Lines or a Corner Rectangle).', sketch.s.prof === '3d' ? 'Sketch 3D ini butuh minimal dua titik berbeda untuk member.' : 'Sketch ini tidak punya garis lurus untuk member (gambar Line atau Corner Rectangle).'));
         const same = (p0, p1) => v3len(v3sub(p0, p1)) < 1e-6, cut = [];
         let made = 0;
@@ -9429,18 +9502,35 @@ async function buildPart(pArg) {
           const endAdj = (pt) => { if (q.trim !== 'miter') return 0; const idx = lines.indexOf(e0);
             const others = lines.map((o, j) => [o, j]).filter(([o, j]) => j !== idx && [o.a, o.b].some((c) => same(c, pt)));
             if (!others.length) return 0; return others.every(([, j]) => idx < j) ? -w / 2 : w / 2; };
-          const ca = endAdj(e0.a), cb = endAdj(e0.b);
+          /* Muse queue 2 Jan (brief 1: "rangka meja … sudut 45"): a true mitre. At a corner two members share, each runs to
+             the outer corner and is cut by the plane through the corner that bisects the two members (it holds the
+             section's up direction). At a square corner that is 45° on both. Its cut-list length is long point to long
+             point; the note gives each end's mitre angle. */
+          const mit = [];
+          const mitreAt = (pt, sgn) => { if (q.trim !== 'mitre') return 0; const idx = lines.indexOf(e0);
+            const others = lines.map((o, j) => [o, j]).filter(([o, j]) => j !== idx && [o.a, o.b].some((c) => same(c, pt)));
+            if (others.length !== 1) return 0; const o = others[0][0], far = same(o.a, pt) ? o.b : o.a;
+            const uu = v3unit(v3sub(sgn > 0 ? e0.b : e0.a, pt)), vv = v3unit(v3sub(far, pt)), cosT = Math.max(-1, Math.min(1, v3dot(uu, vv))), th = Math.acos(cosT);
+            if (!(th > 1e-3 && th < Math.PI - 1e-3)) return 0;
+            const nn = v3unit(v3sub(uu, vv)), ext = (w / 2) / Math.tan(th / 2);
+            mit.push({ pt, n: nn, deg: 90 - th * 90 / Math.PI }); return -ext; };
+          const ca = q.trim === 'mitre' ? mitreAt(e0.a, 1) : endAdj(e0.a), cb = q.trim === 'mitre' ? mitreAt(e0.b, -1) : endAdj(e0.b);
           const len = len0 - ca - cb;
           if (!(len > 0.5)) throw new Error(L(`A ${f(len0, 1)} mm member is shorter than its trims (${f(ca + cb, 1)} mm): use a smaller profile or no trim.`, `Member ${f(len0, 1)} mm lebih pendek dari potongannya (${f(ca + cb, 1)} mm): pakai profil lebih kecil atau tanpa potong.`));
           const F = memberFrame(dv, G.up), start = [e0.a[0] + u[0] * ca, e0.a[1] + u[1] * ca, e0.a[2] + u[2] * ca];
-          const t = placeInFrame(weldMemberSolid(R, prof, len), F.ex, F.ey, F.ez, start);
+          let t = placeInFrame(weldMemberSolid(R, prof, len), F.ex, F.ey, F.ez, start);
+          for (const m of mit) { const S0 = 20 * (len + w), e1 = Math.abs(m.n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], ey2 = v3unit(v3cross(m.n, e1)), ez2 = v3cross(m.n, ey2);
+            t = t.cut(placeInFrame(R.makeBox([-S0, -S0 / 2, -S0 / 2], [0, S0 / 2, S0 / 2]), m.n, ey2, ez2, m.pt)); }
           const el = Math.asin(Math.max(-1, Math.min(1, u[2]))) * 180 / Math.PI;
-          apply(t, q.op || 'add'); made++; cut.push({ profile: q.profile, len, dir: u.map((x) => +x.toFixed(6)), incl: +Math.abs(el).toFixed(2), a: start, b: [start[0] + u[0] * len, start[1] + u[1] * len, start[2] + u[2] * len] });
+          apply(t, q.op || 'add'); made++; cut.push({ profile: q.profile, len, dir: u.map((x) => +x.toFixed(6)), incl: +Math.abs(el).toFixed(2), a: start, b: [start[0] + u[0] * len, start[1] + u[1] * len, start[2] + u[2] * len], ...(mit.length ? { mitre: mit.map((m) => +m.deg.toFixed(2)) } : {}) });
         }
         const nv = cut.filter((c) => c.incl > 89.99).length, ni = cut.filter((c) => c.incl > 0.01 && c.incl <= 89.99).length;
         if (!made) throw new Error(L('No member was built from this sketch.', 'Tidak ada member yang terbangun dari sketch ini.'));
         ft.cut = cut; ft.note = L(`${made} member(s) from ${q.profile} (${prof.src}; table A ${prof.A} mm², ${prof.mpm} kg/m)${sketch.s.prof === '3d' ? ' along the 3D sketch' : sketch.s.plane !== 'XY' ? ' on ' + sketch.s.plane : ''}${nv ? `, ${nv} vertical` : ''}${ni ? `, ${ni} inclined` : ''}.`, `${made} member dari ${q.profile} (${prof.src}; A tabel ${prof.A} mm², ${prof.mpm} kg/m)${sketch.s.prof === '3d' ? ' sepanjang sketch 3D' : sketch.s.plane !== 'XY' ? ' di ' + sketch.s.plane : ''}${nv ? `, ${nv} vertikal` : ''}${ni ? `, ${ni} miring` : ''}.`);
+        if (q.trim === 'mitre') { const nm = cut.filter((c) => c.mitre).reduce((a0, c) => a0 + c.mitre.length, 0) / 2, degs = [...new Set(cut.flatMap((c) => c.mitre || []).map((x) => f(x, 1)))];
+          ft.note += L(` Mitred: ${nm} corner(s) cut at ${degs.join(', ')}° on each member; cut-list lengths are long point to long point.`, ` Mitre: ${nm} sudut dipotong ${degs.join(', ')}° pada tiap member; panjang cut list dari ujung panjang ke ujung panjang.`); }
         sketch.used = true; sketch = null;
+        }
       } else if (ft.type === 'stair') {
         const sp = WELD_PROFILES[q.profile], tp = WELD_PROFILES[q.tprofile];
         if (!sp || !tp) throw new Error(L('Pick a stringer and a tread profile from the table.', 'Pilih profil stringer dan anak tangga dari tabel.'));
@@ -10472,7 +10562,11 @@ async function rebuildPart(fit) {
     /* Same test: a frame of EN 10219 SHS members weighed 3.16 kg in the default Aluminium 6061 while the profile table
        says 3.3 kg/m of steel. Every profile in the member table is a steel section standard (EN 10219, EN 10056,
        EN 10365), so a part built from members is steel unless the engineer picked a material. */
-    else if (!sb && !sp.materialPicked && (sp.features || []).some((x) => (x.type === 'member' || x.type === 'stair') && !x.off) && sp.material !== 'steel') { sp.material = 'steel'; sp.materialFromSheet = 'member'; } }
+    else if (!sb && !sp.materialPicked && (sp.features || []).some((x) => (x.type === 'member' || x.type === 'stair') && !x.off) && sp.material !== 'steel') { sp.material = 'steel'; sp.materialFromSheet = 'member'; }
+    /* Muse queue 2 Jan (28–30 Dec): a DN50 flange weighed 1 028.0 g in the default Aluminium 6061 and design 88 showed
+       10 888 g on the drawing next to 20.749 kg of steel route. EN 10255 pipe, EN 10253-2 tees and EN 1092-1 PN16 flanges
+       as tabulated here are steel, so a part built from them is steel unless the engineer picked a material. */
+    else if (!sb && !sp.materialPicked && (sp.features || []).some((x) => (x.type === 'piperoute' || x.type === 'pipefit') && !x.off) && sp.material !== 'steel') { sp.material = 'steel'; sp.materialFromSheet = 'piping'; } }
   /* D4: deterministic pre-build sanity from the recipe + origins before the kernel is called. A conflict/fail blocks
    * the kernel; warnings pass through and stay visible in Checks and the contract panel. */
   /* PR S brief-first: with a brief on record the interface guard runs before a manual build,
@@ -13022,7 +13116,7 @@ function renderPartCad() {
     if (cut.length) {
       lf.append(h('div', { class: 'lphdrow' }, h('span', null, L('Cut list', 'Daftar potong')), h('small', null, `${cut.reduce((n, r) => n + r.qty, 0)} ${L('pieces', 'potong')}`)));
       lf.append(h('table', { class: 'cutlist' }, h('tr', null, h('th', null, L('Profile', 'Profil')), h('th', null, L('Length', 'Panjang')), h('th', null, 'Qty'), h('th', { title: L('Mass each = the standard table area A × length × 7.85 kg/dm³', 'Massa/potong = luas A tabel standar × panjang × 7,85 kg/dm³') }, L('Mass (EN table A)', 'Massa (A tabel EN'))),
-        ...cut.map((r) => h('tr', null, h('td', { title: `${r.src} · ${r.tbl}` }, r.profile), h('td', null, `${f(r.len, 1)} mm${r.ori === 'vertical' ? ' ↕' : r.ori === 'inclined' ? ` ∠${f(r.incl, 0)}°` : ''}`), h('td', null, String(r.qty)), h('td', null, `${f(r.mass, 2)} g`)))));
+        ...cut.map((r) => h('tr', null, h('td', { title: `${r.src} · ${r.tbl}` }, r.profile), h('td', null, `${f(r.len, 1)} mm${r.mitre ? ` ⟋${r.mitre.map((x) => f(x, 0) + '°').join('/')}` : ''}${r.curved ? ' ⌒' : ''}${r.ori === 'vertical' ? ' ↕' : r.ori === 'inclined' ? ` ∠${f(r.incl, 0)}°` : ''}`), h('td', null, String(r.qty)), h('td', null, `${f(r.mass, 2)} g`)))));
       lf.append(h('p', { class: 'hint' }, L('Mass each = table area A from the standard named on the row × length × 7.85 kg/dm³. The kernel builds a simplified section (sharp corners, no root radius), so the part mass in Checks is a kernel volume and carries its own Δ label.', 'Massa/potong = luas A tabel dari standar pada baris itu × panjang × 7,85 kg/dm³. Kernel membangun penampang sederhana (sudut tajam, tanpa jari-jari root), jadi massa part di Checks adalah volume kernel dan membawa label Δ sendiri.')));
     } }
   /* manual path (20 Dec): undo, and the way to a second, separate component */
@@ -15737,6 +15831,7 @@ async function asmAutoMateRun(mc, tc, type) {
   if (res.refuse) return say(para({ noflat: L(`Not mated: ${mc.name} and ${tc.name} have no flat faces that face each other and overlap side to side. Turn ${mc.name} first, or pick the faces with Mate by clicking faces.`, `Tidak di-mate: ${mc.name} dan ${tc.name} tidak punya muka datar yang saling berhadapan dan bertumpuk ke samping. Putar ${mc.name} dulu, atau pilih mukanya dengan Mate dengan klik muka.`),
     noround: L(`Not mated: ${mc.name} and ${tc.name} have no round faces with parallel axes. Turn ${mc.name} so the axes are parallel (Move / Rotate), then mate.`, `Tidak di-mate: ${mc.name} dan ${tc.name} tidak punya muka bulat dengan sumbu sejajar. Putar ${mc.name} agar sumbunya sejajar (Move / Rotate), lalu mate.`) }[res.refuse], 'm'));
   a.clickMates = a.clickMates || [];
+  const vBefore = await asmPairOverlapNow(mc, tc);
   const old = [...mc.t]; mc.t = mc.t.map((x, k) => +(x + res.delta[k]).toFixed(4)); mc.manual = true; mc.placed = true; a.clashDone = false;
   const dia = (r) => `Ø ${f(2 * r, 3)} mm`;
   const fit = res.kind === 'concentric' ? assyFitText(res.m, res.t) : '';
@@ -15754,6 +15849,7 @@ async function asmAutoMateRun(mc, tc, type) {
   /* 31 Dec (da4b8cb): a part that sits right has no overlap and is never slid; one that overlaps (a gear on the shaft's
      collar) is slid to the nearest clean seat within its own length, even if the mate itself did not move it */
   const tight = await asmTightenAfterMate(a, mc, tc, res.kind);
+  if (await asmMateGuard(a, mc, tc, old, vBefore, fit, tight, a.clickMates[a.clickMates.length - 1])) return;
   const clash = (a.clash || []).filter((x) => x.a === mc.name || x.b === mc.name);
   say(para(L(`Mated, ${what}.${tight.text}${a.clashDone ? (clash.length ? ` Interference: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3${x.fit ? ' (' + x.fit + ')' : ''}`).join('; ')}.` : ' Interference: none (OpenCascade common volume).') : ''}`,
     `Ter-mate, ${what}.${tight.text}${a.clashDone ? (clash.length ? ` Interferensi: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3${x.fit ? ' (' + x.fit + ')' : ''}`).join('; ')}.` : ' Interferensi: tidak ada (volume irisan OpenCascade).') : ''}`), 'm'),
@@ -15830,6 +15926,32 @@ async function asmTighten(R, a, mc, tc, kind) {
   }
   return { v0, v1: v0, slid: 0, why: list.length ? 'noseat' : 'nofaces' };
 }
+/* Muse 30 Dec (306e9cc), designs 01/03/10: three "Mated" replies wrecked the layout — an intake put on the block's
+   Ø152 axis ended inside the block (1 227 747 mm³), an Inline-4 part 260 918.7 mm³ into its target, a housing
+   swallowing its cover (624 583.8 mm³). A mate that makes an overlap the two parts did not have before, and that no
+   clean seat within the part's own length removes, is now undone: nothing moves, the reply gives the volume, and
+   "Mate anyway" applies it if the engineer means it. A press fit (a shaft larger than its bore) is kept: its overlap
+   is the fit itself, said as interference on diameter. */
+async function asmPairOverlapNow(mc, tc) {
+  try { const mi = assyInfo(mc.cid), ti = assyInfo(tc.cid); if (!mi || !mi.ok || !ti || !ti.ok) return null; const R = await kernel(); const [v] = await asmPairOverlap(R, mi, ti, [[0, 0, 0]]); return v; }
+  catch (e) { return null; }
+}
+async function asmMateGuard(a, mc, tc, old, vBefore, fit, tight, mateRec) {
+  if (!tight || tight.clean || !(tight.v0 > 0.01) || vBefore == null || vBefore > 0.01 || /press fit/.test(String(fit || ''))) return false;
+  mc._mateUndone = Date.now();   // the overlap's feature list is not said for a mate that is undone
+  const moved = [...mc.t], vol = tight.v0;
+  mc.t = [...old]; a.clickMates = (a.clickMates || []).filter((m) => m !== mateRec); a.clashDone = false;
+  const u = a._undo; if (u && u.length && /^mate of|^mate /.test(String(u[u.length - 1].label))) u.pop();
+  asmClick = asmClick ? { step: 1, last: null } : null;
+  await assyRebuild(false);
+  say(h('div', { class: 'warnbox', 'data-cm-refused': 'overlap' }, L(`Not mated, nothing moved: this mate would put ${mc.name} ${f(vol, 1)} mm³ into ${tc.name} (OpenCascade common volume), and before it the two did not overlap. No seat along the axis within ${mc.name}'s own length is free of overlap. Check the faces you clicked (the outside of a part instead of its bore or its facing side) or the sizes.`,
+    `Tidak di-mate, tidak ada yang bergeser: mate ini akan memasukkan ${mc.name} ${f(vol, 1)} mm³ ke dalam ${tc.name} (volume irisan OpenCascade), padahal sebelumnya keduanya tidak overlap. Tidak ada dudukan bebas overlap sepanjang sumbu dalam panjang ${mc.name} sendiri. Periksa muka yang diklik (sisi luar part, bukan lubang atau sisi yang berhadapan) atau ukurannya.`)),
+    chips([{ label: L(`Mate anyway (overlap ${f(vol, 1)} mm³)`, `Tetap mate (overlap ${f(vol, 1)} mm³)`), fn: async () => {
+      const c = a.comps.find((x) => x.cid === mc.cid); if (!c) return; asmSnapshot(L(`mate of ${c.name}`, `mate ${c.name}`));
+      c.t = moved; c.placed = true; a.clickMates = a.clickMates || []; a.clickMates.push({ ...mateRec, anyway: true }); a.clashDone = false; await assyRebuild(false);
+      say(para(L(`Mated anyway: ${c.name} on ${tc.name}, overlapping it by ${f(vol, 1)} mm³ (OpenCascade common volume). NOT CLEAN; Undo takes it back.`, `Tetap di-mate: ${c.name} di ${tc.name}, overlap ${f(vol, 1)} mm³ (volume irisan OpenCascade). BELUM BERSIH; Undo mengembalikannya.`), 'm')); renderCad(); } }]));
+  renderCad(); return true;
+}
 /** after a mate: tighten it, rebuild when it slid, and give the sentence the reply carries */
 async function asmTightenAfterMate(a, mc, tc, kind, opt) {
   const R = await kernel(); asmReplyWait++; renderCad(); let r;
@@ -15851,8 +15973,8 @@ async function asmTightenAfterMate(a, mc, tc, kind, opt) {
     : r.why === 'noseat' ? L('no seat along the axis within its own length is free of overlap (the steps that overlap are named next: one of them, or the typed position, has to change)', 'tidak ada dudukan di sepanjang sumbu yang bebas overlap (press fit atau part terlalu panjang)')
       : L('no flat face square to the axis to seat on', 'tidak ada muka datar tegak lurus sumbu untuk duduk');
   /* 31 Dec (147aea5): say which steps make the overlap that remains (e.g. a shaft's key in a bore with no keyway) */
-  setTimeout(() => { try { asmClashFeatures(a, mc.name, tc.name, { noRender: true }); } catch (e) { /* the overlap is still said above */ } }, 0);
-  return { text: L(` NOT CLEAN: ${mc.name} still overlaps ${tc.name} by ${f(r.v0, 2)} mm³ (OpenCascade common volume): ${why}. Check the sizes, or Undo.`, ` BELUM BERSIH: ${mc.name} masih overlap ${f(r.v0, 2)} mm³ dengan ${tc.name} (volume irisan OpenCascade): ${why}. Cek ukurannya, atau Undo.`), clean: false, overlap: r.v0 };
+  setTimeout(() => { if (mc._mateUndone && Date.now() - mc._mateUndone < 5000) return; try { asmClashFeatures(a, mc.name, tc.name, { noRender: true }); } catch (e) { /* the overlap is still said above */ } }, 0);
+  return { text: L(` NOT CLEAN: ${mc.name} still overlaps ${tc.name} by ${f(r.v0, 2)} mm³ (OpenCascade common volume): ${why}. Check the sizes, or Undo.`, ` BELUM BERSIH: ${mc.name} masih overlap ${f(r.v0, 2)} mm³ dengan ${tc.name} (volume irisan OpenCascade): ${why}. Cek ukurannya, atau Undo.`), clean: false, overlap: r.v0 , v0: r.v0, why: r.why };
 }
 /** the fit of a round pair, from the two diameters: clearance or interference on the diameter */
 function assyFitText(m, t) {
@@ -16222,7 +16344,16 @@ function renderAssyCad() {
     if (act === 'asmBolt') { if (!state.assy2) assyStart(); return assyPicker(); }
     if (act === 'asmMove') { if (!state.assy2) return say(para(L('Start an assembly first: Insert Component.', 'Mulai assembly dulu: Insert Component.'), 'm')); if (state.assy2.comps.some((x) => x.cid === assySel)) { renderCad(); if (typeof setLpTab === 'function') setLpTab('edit'); const el = document.querySelector('[data-assy-pos="x"]'); if (el) el.focus(); return; }
       return say(para(L('Pick a component in the assembly tree: its Position X, Y, Z and Rotation about X, Y, Z open in the Edit tab.', 'Pilih komponen di pohon assembly: Posisi X, Y, Z dan Putaran sumbu X, Y, Z-nya terbuka di tab Edit.'), 'm')); }
-    if (act === 'interf') { if (state.assy2) return assyInterference(false); const g = gbRunner('gbCheck'); if (g) return g(); return say(para(L('Interference needs at least two parts in an assembly (Insert Component) or a gearbox design.', 'Interferensi butuh minimal dua part di assembly (Insert Component) atau desain gearbox.'), 'm')); }
+    if (act === 'interf') { if (state.assy2) return assyInterference(false);
+      /* Muse queue 2 Jan (design 90, 28 Dec): two routes in one part clashed by 11 932.2 mm³ (measured in the Pipe Route
+         step), yet Interference Detection said it "needs at least two parts in an assembly". In a part, the pipe routes
+         are checked against each other: the common volume of every pair, from the kernel, except at a shared point. */
+      const rts = state.part && (state.part.features || []).filter((x) => x.type === 'piperoute' && !x.off && x.pipe);
+      if (rts && rts.length) { const cl = []; rts.forEach((x, i) => (x.pipe.clashes || []).forEach((c) => cl.push(`route ${i + 1} (${x.pipe.dn}) ↔ ${c.with}: ${f(c.v, 1)} mm³`)));
+        return say(h('div', { class: cl.length ? 'warnbox bad' : 'warnbox', 'data-part-interf': String(cl.length) }, cl.length
+          ? L(`Interference in this part, between its pipe routes (OpenCascade common volume, a shared route point — a tee — is not counted): ${cl.join('; ')}. Move a route point, or join them at a shared point.`, `Interferensi di part ini, antar jalur pipa (volume irisan OpenCascade, titik jalur bersama — tee — tidak dihitung): ${cl.join('; ')}. Pindahkan titik jalur, atau sambungkan di titik bersama.`)
+          : L(`No interference between the ${rts.length} pipe route(s) of this part (OpenCascade common volume). Other steps of one part are one solid, so they cannot overlap each other; for separate parts use an assembly.`, `Tidak ada interferensi antar ${rts.length} jalur pipa di part ini (volume irisan OpenCascade). Langkah lain dalam satu part adalah satu solid, jadi tidak bisa saling overlap; untuk part terpisah pakai assembly.`))); }
+      const g = gbRunner('gbCheck'); if (g) return g(); return say(para(L('Interference needs at least two parts in an assembly (Insert Component) or a gearbox design.', 'Interferensi butuh minimal dua part di assembly (Insert Component) atau desain gearbox.'), 'm')); }
     return ra.apply(this, arguments); };
   const set = (n, st, act, en, id) => { const t = RIB_ALL.find((x) => x.n === n); if (t) { t.st = st; t.act = act; if (en) { t.en = en; t.id = id; } } };
   set('Insert Component', 'on', 'asmInsert', 'Start an assembly and bring in saved parts, Library parts or ISO bolts.', 'Mulai assembly dan masukkan part tersimpan, part Library, atau baut ISO.');
@@ -16653,6 +16784,7 @@ async function asmClickMateRun(movingPick, targetPick) {
     asmClick = { step: 1, last: asmClick && asmClick.last }; renderCad();
     return say(para(L(`Not mated: ${why}`, `Tidak di-mate: ${why}`), 'm'));
   }
+  const vBefore = await asmPairOverlapNow(mc, tc);
   asmSnapshot(L(`mate of ${mc.name}`, `mate ${mc.name}`));
   asmMateRelease(mc);   // a new mate of this component replaces its old one
   const old = [...mc.t]; mc.t = mc.t.map((x, k) => +(x + res.delta[k]).toFixed(4)); mc.manual = true; mc.placed = true; a.clashDone = false;
@@ -16671,6 +16803,7 @@ async function asmClickMateRun(movingPick, targetPick) {
   await assyRebuild(false);
   if (a._autoClash) { asmReplyWait++; renderCad(); try { await a._autoClash; } finally { asmReplyWait--; renderCad(); } }   /* the reply names the interference result; the page stays live while it runs in the second kernel */
   const tight = await asmTightenAfterMate(a, mc, tc, res.kind);
+  if (await asmMateGuard(a, mc, tc, old, vBefore, fit, tight, a.clickMates[a.clickMates.length - 1])) return;
   const clash = (a.clash || []).filter((x) => x.a === mc.name || x.b === mc.name);
   say(para(L(`Mated, ${what}.${tight.text}${res.subst ? ` (${res.subst}.)` : ''}${a.clashDone ? (clash.length ? ` Interference: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3`).join('; ')}.` : ' Interference: none (OpenCascade common volume).') : ' Run Interference Detection to check overlaps.'}`,
     `Ter-mate, ${what}.${tight.text}${res.subst ? ` (${res.subst}.)` : ''}${a.clashDone ? (clash.length ? ` Interferensi: ${clash.map((x) => `${x.a} \u2194 ${x.b} ${f(x.v, 2)} mm\u00b3`).join('; ')}.` : ' Interferensi: tidak ada (volume irisan OpenCascade).') : ' Jalankan Interference Detection untuk cek tumpang.'}`), 'm'));
@@ -20641,7 +20774,7 @@ const iso2768Note = (sizes) => 'ISO 2768-m: ' + [...new Set(sizes.map((L0) => IS
 const SCALES = [50, 20, 10, 5, 2, 1, 1 / 2, 1 / 5, 1 / 10, 1 / 20, 1 / 50, 1 / 100, 1 / 200];   /* ISO 5455 */
 const scaleText = (k) => k >= 1 ? `${k}:1` : `1:${Math.round(1 / k)}`;
 let sheetGeo = null;   /* bounds and volume of the drawing that is open: generated (worker) or feature-tree (browser) */
-let sheetCtx = null, s6ctx = null;   /* S6: section builder, kernel arcs and view segments of the drawing on screen */
+let sheetCtx = null, s6ctx = null, sheetHoleGroups = [], lastSheetInfo = null;   /* S6: section builder, kernel arcs and view segments of the drawing on screen */
 /* 100-design test (28 Dec): sheet 2 of a part drawing. What the shop needs beside the views, all from the kernel:
    the broken-out section (a local cut in the front view, hatched only where the cut plane meets material), the weld cut
    list, and the flat pattern (sheet metal with its bend lines, or a lofted bend's triangulated blank). */
@@ -21032,7 +21165,12 @@ function drawingSheet(p, vw, circles = [], ui = false, planes = [], geo = null, 
   /* S20: GD&T feature control frames — the values printed are the ones measured on the kernel faces when added */
   /* 100-design test (28 Dec): frames carry an engineer's tolerance (with Ø, a material modifier and up to three
      datums), marked E, next to the measured ones; datum letters are flagged on the faces they name. */
-  const GDT = (opt.gdt || []).filter((q) => q && q.val != null).slice(0, 8);
+  const GDT_ALL = (opt.gdt || []).filter((q) => q && q.val != null).slice(0, 8);
+  /* Muse queue 2 Jan (design 69, 28 Dec): every frame sat in a block in a corner of the sheet, not on the geometry it
+     controls. A frame given a feature (a face or a hole group) is now drawn next to that feature in its view, with a
+     leader and arrow onto it; only frames with no feature stay in the block. */
+  const GDT = GDT_ALL.filter((q) => !q.on), GDT_ON = GDT_ALL.filter((q) => q.on);
+  sheetHoleGroups = groups.map((g) => ({ d: +(2 * g.r).toFixed(3), n: g.list.length, ax: g.ax }));
   const cellW = (q) => 9 + 22 + (q.kind === 'tol' ? String(q.datums || '').split(/[|,\s]+/).filter(Boolean).length : (q.datum ? 1 : 0)) * 8 + (q.kind === 'tol' ? 4 : 0);
   const gdtB = { x: IN.x, y: IN.y + 3, w: Math.max(44, ...GDT.map((q) => cellW(q) + 2)), h: GDT.length ? 8 + GDT.length * 8 : 0 };
   if (GDT.length) {
@@ -21070,6 +21208,55 @@ function drawingSheet(p, vw, circles = [], ui = false, planes = [], geo = null, 
     const bx = X2 + dir[0] * 3.5 - 3.5, by = Y2 + dir[1] * 3.5 - 3.5;
     ln(bx, by, bx + 7, by, 'TITLE', LW.frame); ln(bx, by + 7, bx + 7, by + 7, 'TITLE', LW.frame); ln(bx, by, bx, by + 7, 'TITLE', LW.frame); ln(bx + 7, by, bx + 7, by + 7, 'TITLE', LW.frame);
     tx(bx + 3.5, by + 5, d.letter, 3.5, { anchor: 'middle', weight: 700 }); datumDrawn.push(d.letter); });
+  /* attached frames and surface-finish symbols: target point and outward direction on the sheet, then the nearest
+     free spot for the box, with a leader from the box to the target */
+  const attachBusy = Lo.rs.concat([{ x: TB.x - 2, y: TB.y - 2, w: TB.w + 4, h: TB.h + 4 }, { x: NOTE.x - 2, y: NOTE.y - 4, w: NOTE.w + 4, h: NOTE.h + 6 }]);
+  if (Lo.isoR) attachBusy.push({ x: Lo.isoR.x, y: Lo.isoR.y, w: Lo.isoR.w, h: Lo.isoR.h });
+  if (GDT.length) attachBusy.push({ x: gdtB.x, y: gdtB.y, w: gdtB.w, h: gdtB.h });
+  const viewRects = VN.map((v) => { const pl = place[v], b = pl.v.box; return { x: pl.x - 1, y: pl.y - 1, w: b.w * k + 2, h: b.h * k + 2 }; });
+  const ovlA = (r, b) => r.x < b.x + b.w && r.x + r.w > b.x && r.y < b.y + b.h && r.y + r.h > b.y;
+  const targetOf = (on) => {
+    const fm = /^([+-])([XYZ])$/.exec(on || '');
+    if (fm) { const ax = 'XYZ'.indexOf(fm[2]), sg = fm[1] === '+' ? 1 : -1, v = ax === 1 ? 'top' : 'front'; if (!place[v]) return null;
+      const mid = [0, 1, 2].map((i) => (lo[i] + hi[i]) / 2); mid[ax] = sg > 0 ? hi[ax] : lo[ax];
+      /* a point a third of the way along the face edge, so a datum flag at the middle stays clear */
+      const o = ax === 0 ? 2 : 0; mid[o] = lo[o] + (hi[o] - lo[o]) * 0.3;
+      const [u, w] = DRAW_MAP[v](mid), [X, Y] = S(v, u, w); return { X, Y, dir: ax === 0 ? [sg, 0] : [0, -sg], what: `${on} face` }; }
+    const hm = /^h:([\d.]+)$/.exec(on || '');
+    if (hm) { const g = groups.find((x) => Math.abs(2 * x.r - +hm[1]) < 0.01); if (!g) return null; const v = AXIS_VIEWS[g.ax].round; if (!place[v]) return null;
+      const h0 = g.list.slice().sort((a0, b0) => (DRAW_MAP[v](b0.c)[0] - DRAW_MAP[v](a0.c)[0]) || (DRAW_MAP[v](a0.c)[1] - DRAW_MAP[v](b0.c)[1]))[0];
+      const [u, w] = DRAW_MAP[v](h0.c), [cx, cy] = S(v, u, w), rr = g.r * k;
+      return { X: cx + rr * Math.SQRT1_2, Y: cy - rr * Math.SQRT1_2, dir: [Math.SQRT1_2, -Math.SQRT1_2], what: `${g.list.length > 1 ? g.list.length + '× ' : ''}Ø${r1(2 * g.r)}`, n: g.list.length, d: 2 * g.r }; }
+    return null; };
+  const spotFor = (T, w0, h0) => { const bx = viewRects.find((r) => T.X >= r.x - 1 && T.X <= r.x + r.w + 1 && T.Y >= r.y - 1 && T.Y <= r.y + r.h + 1);
+    for (let dist = 10; dist <= 90; dist += 4) for (const da of [0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2, -2, 2.6, -2.6, 3.14]) {
+      const a0 = Math.atan2(T.dir[1], T.dir[0]) + da, cx = T.X + Math.cos(a0) * dist, cy = T.Y + Math.sin(a0) * dist;
+      const r0 = { x: (Math.cos(a0) >= 0 ? cx : cx - w0), y: cy - h0 / 2, w: w0, h: h0 };
+      if (r0.x < IN.x || r0.y < IN.y || r0.x + r0.w > IN.x2 || r0.y + r0.h > IN.y2) continue;
+      if (attachBusy.some((b) => ovlA(r0, b)) || viewRects.some((b) => ovlA(r0, b))) continue;
+      return r0; } return null; };
+  const leader = (r0, T) => { const ex = T.X < r0.x ? r0.x : T.X > r0.x + r0.w ? r0.x + r0.w : T.X, ey = T.Y < r0.y ? r0.y : T.Y > r0.y + r0.h ? r0.y + r0.h : r0.y + r0.h / 2;
+    const sx = T.X < r0.x || T.X > r0.x + r0.w ? ex : T.X, sy = T.X < r0.x || T.X > r0.x + r0.w ? r0.y + r0.h / 2 : ey;
+    ln(sx, sy, T.X, T.Y, 'DIM'); const L0 = Math.hypot(T.X - sx, T.Y - sy) || 1; arrows.push([T.X, T.Y, (T.X - sx) / L0, (T.Y - sy) / L0]); };
+  const gdtAttached = [], gdtUnplaced = [];
+  GDT_ON.forEach((q) => { const T = targetOf(q.on); if (!T) { gdtUnplaced.push(q); return; }
+    const ds = String(q.datums || '').split(/[|,\s]+/).filter(Boolean).slice(0, 3), w0 = 9 + 22 + ds.length * 8, head = T.n > 1 ? 4.5 : 0;
+    const r0 = spotFor(T, w0 + 4, 7 + head); if (!r0) { gdtUnplaced.push(q); return; }
+    const x0 = r0.x, y0 = r0.y + head;
+    if (head) tx(x0, r0.y + 3.2, `${T.n}× Ø${r1(T.d)}`, 2.8);
+    ln(x0, y0, x0 + w0, y0, 'TITLE', LW.frame); ln(x0, y0 + 7, x0 + w0, y0 + 7, 'TITLE', LW.frame); ln(x0, y0, x0, y0 + 7, 'TITLE', LW.frame); ln(x0 + w0, y0, x0 + w0, y0 + 7, 'TITLE', LW.frame);
+    ln(x0 + 9, y0, x0 + 9, y0 + 7, 'TITLE'); ds.forEach((d, j) => ln(x0 + 31 + j * 8, y0, x0 + 31 + j * 8, y0 + 7, 'TITLE'));
+    tx(x0 + 2, y0 + 5.1, q.sym, 3.4); tx(x0 + 10.5, y0 + 5, `${q.dia ? '⌀' : ''}${(+q.val).toFixed(3)}${q.mod || ''}`, 3.1);
+    ds.forEach((d, j) => tx(x0 + 33.5 + j * 8, y0 + 5, d, 3.1)); tx(x0 + w0 + 1.2, y0 + 5, 'E', 2.4, { fill: '#555' });
+    leader({ x: x0, y: y0, w: w0, h: 7 }, T); attachBusy.push({ x: r0.x - 1, y: r0.y - 1, w: r0.w + 2, h: r0.h + 2 });
+    gdtAttached.push({ sym: q.sym, val: +q.val, on: q.on, what: T.what, box: { x: +x0.toFixed(2), y: +y0.toFixed(2), w: w0, h: 7 }, tip: [+T.X.toFixed(2), +T.Y.toFixed(2)] }); });
+  /* surface texture on a face (ISO 1302 symbol: the check mark with its bar, the Ra value on it), same placement */
+  const FIN = (opt.finishes || []).filter((q) => q && +q.ra > 0 && /^[+-][XYZ]$/.test(q.face)).slice(0, 6), finAttached = [];
+  FIN.forEach((q) => { const T = targetOf(q.face); if (!T) return; const txt = `Ra ${r1(+q.ra)}`, w0 = 6 + txt.length * 1.9 + 2;
+    const r0 = spotFor(T, w0, 9); if (!r0) return; const bx0 = r0.x, by0 = r0.y + 9;
+    ln(bx0, by0 - 3, bx0 + 1.6, by0, 'TITLE'); ln(bx0 + 1.6, by0, bx0 + 5, by0 - 7, 'TITLE'); ln(bx0 + 5, by0 - 7, bx0 + w0, by0 - 7, 'TITLE');
+    tx(bx0 + 5.5, by0 - 7.8, txt, 2.8); leader({ x: bx0, y: by0 - 7, w: w0, h: 7 }, T); attachBusy.push({ x: r0.x - 1, y: r0.y - 1, w: r0.w + 2, h: r0.h + 2 });
+    finAttached.push({ ra: +q.ra, face: q.face, tip: [+T.X.toFixed(2), +T.Y.toFixed(2)] }); });
   const avoid = s6Avoid(texts, lines);   /* S6c: a dimension text never sits on a visible line */
   /* ---- SVG ---- */
   const hitR = (v, b) => ui ? `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" fill="#2a6df4" fill-opacity="0" stroke="none" pointer-events="all" class="dv-hit"/>` : '';
@@ -21109,9 +21296,10 @@ function drawingSheet(p, vw, circles = [], ui = false, planes = [], geo = null, 
   const ov = (a0, b0) => Math.max(0, Math.min(a0.x + a0.w, b0.x + b0.w) - Math.max(a0.x, b0.x)) * Math.max(0, Math.min(a0.y + a0.h, b0.y + b0.h) - Math.max(a0.y, b0.y));
   const noteBox = { x: NOTE.x, y: NOTE.y - 2, w: NOTE.w, h: NOTE.h }, frameIn = { x: FR.x + 1, y: FR.y + 1, w: FR.w - 2, h: FR.h - 2 };
   let bad = 0; occ.forEach((r, i) => { bad += r.w * r.h - ov(r, frameIn) + ov(r, TB) + ov(r, noteBox); for (let j = i + 1; j < occ.length; j++) bad += ov(r, occ[j]); });
+  if (ui) lastSheetInfo = { gdtAttached, gdtUnplaced: gdtUnplaced.map((q) => ({ sym: q.sym, on: q.on })), finAttached, block: GDT.length, views: VN.map((v) => { const pl = place[v], b = pl.v.box; return { name: v, x: pl.x, y: pl.y, w: b.w * k, h: b.h * k }; }), holes: sheetHoleGroups };
   return { svg, bad, snaps, extraDropped, extraOk, scale: k, views: VN.map((v) => ({ name: v, ...place[v] })), iso: isoPl, lines, texts: texts.filter((t) => !t.circ), circs: texts.filter((t) => t.circ), arrows, sz, holes,
     textHits: avoid.hits, textMoved: avoid.moved, oblique, section: SEC ? { y: SEC.y, loops: SEC.loops.length } : null,
-    detail: detPl ? { view: DET.view, x: detPl.x, y: detPl.y, k: detPl.k, box: detPl.v.box, r: DET.r, mag: detPl.k, asked: +DET.mag > 0 ? +DET.mag : 2 } : null, gdt: GDT.length };
+    detail: detPl ? { view: DET.view, x: detPl.x, y: detPl.y, k: detPl.k, box: detPl.v.box, r: DET.r, mag: detPl.k, asked: +DET.mag > 0 ? +DET.mag : 2 } : null, gdt: GDT_ALL.length, gdtAttached, gdtUnplaced: gdtUnplaced.map((q) => ({ sym: q.sym, on: q.on })), finAttached };
 }
 function drawingDXF(p, sheet) {
   /* polylines sampled from the same SVG paths, in sheet millimetres (y up for DXF) */
@@ -21222,7 +21410,9 @@ function drawingDialog(p, vw, circles, planes = [], geo = null) {
   const re = () => { const before = sheet.bad; let sh = drawingSheet(p, vw, circles, true, planes);
     if (sh.bad > before + 0.5 && p.drawing && p.drawing.off) { for (const drop of [['iso'], ['iso', 'top', 'left', 'front']]) { drop.forEach((v) => { delete p.drawing.off[v]; }); sh = drawingSheet(p, vw, circles, true, planes); if (sh.bad <= before + 0.5) break; }
       warn.textContent = L('Moved views back to their place to make room.', 'Tampak dikembalikan ke tempatnya agar ada ruang.'); }
-    sheet = sh; later(); };
+    sheet = sh; later();
+    /* a frame with a feature that found no free room next to it is said, never dropped silently */
+    if (sh.gdtUnplaced && sh.gdtUnplaced.length) warn.textContent = L(`No free room next to ${sh.gdtUnplaced.map((q) => `${q.sym} (${/^h:/.test(q.on) ? 'Ø' + q.on.slice(2) : q.on})`).join(', ')} on this sheet, so ${sh.gdtUnplaced.length > 1 ? 'these frames are' : 'this frame is'} not drawn: move a view, or choose another scale.`, `Tidak ada ruang di samping ${sh.gdtUnplaced.map((q) => `${q.sym} (${/^h:/.test(q.on) ? 'Ø' + q.on.slice(2) : q.on})`).join(', ')} di lembar ini, jadi frame tidak digambar: geser tampak, atau pilih skala lain.`); };
   const field = (k, label, ph) => h('label', { class: 'dr-f' }, h('span', null, label), h('input', { type: 'text', value: (p.drawing && p.drawing[k]) || '', placeholder: ph, maxlength: 60, oninput: (e) => { D()[k] = e.target.value.trim(); re(); }, onchange: save }));
   const autoOpt = h('option', { value: 'auto' }, L('Auto', 'Otomatis'));
   const scaleSel = h('select', { onchange: (e) => { const prev = D().scale || null, v2 = e.target.value === 'auto' ? null : +e.target.value;
@@ -21309,7 +21499,14 @@ function drawingDialog(p, vw, circles, planes = [], geo = null) {
   /* 100-design test (28 Dec): a tolerance the engineer specifies (not measured): symbol, value, Ø, modifier and datums,
      and datum letters on faces. Both print on the sheet; the frame is marked E (engineer input). */
   const GSYM = [['⌖', 'position'], ['▱', 'flatness'], ['⊥', 'perpendicularity'], ['∥', 'parallelism'], ['∠', 'angularity'], ['○', 'circularity'], ['⌭', 'cylindricity'], ['◎', 'concentricity'], ['⌓', 'profile of a surface'], ['↗', 'circular runout']];
-  const gdtTolUI = () => { const c = { sym: '⌖', val: '', dia: false, mod: '', datums: 'A B' };
+  const FACE_OPTS = () => [['-Z', L('bottom face (−Z)', 'muka bawah (−Z)')], ['+Z', L('top face (+Z)', 'muka atas (+Z)')], ['-X', L('left face (−X)', 'muka kiri (−X)')], ['+X', L('right face (+X)', 'muka kanan (+X)')], ['-Y', L('front face (−Y)', 'muka depan (−Y)')], ['+Y', L('back face (+Y)', 'muka belakang (+Y)')]];
+  const gdtTolUI = () => { const c = { sym: '⌖', val: '', dia: false, mod: '', datums: 'A B', on: '' };
+    /* Muse queue 2 Jan: the feature the frame controls (a hole group of this part, or a face); the sheet puts the frame
+       next to it with a leader. "No feature" keeps the frame in the GD&T block. */
+    const onSel = h('select', { 'data-k': 'gon', onchange: (e) => { c.on = e.target.value; } },
+      h('option', { value: '' }, L('no feature (frame in the GD&T block)', 'tanpa fitur (frame di blok GD&T)')),
+      ...(sheetHoleGroups || []).map((g) => h('option', { value: 'h:' + g.d }, `${g.n > 1 ? g.n + '× ' : ''}Ø${+g.d.toFixed(3)} ${L(g.n > 1 ? 'holes' : 'hole', 'lubang')}`)),
+      ...FACE_OPTS().map(([v, t]) => h('option', { value: v }, t)));
     const symSel = h('select', { 'data-k': 'gsym', onchange: (e) => { c.sym = e.target.value; } }, GSYM.map(([sy, nm]) => h('option', { value: sy }, `${sy} ${nm}`)));
     const valIn = h('input', { type: 'number', step: 'any', min: '0', 'data-k': 'gval', placeholder: '0.05', oninput: (e) => { c.val = e.target.value; } });
     const diaIn = h('input', { type: 'checkbox', 'data-k': 'gdia', onchange: (e) => { c.dia = e.target.checked; } });
@@ -21322,13 +21519,24 @@ function drawingDialog(p, vw, circles, planes = [], geo = null) {
       if (!form && !ds.length) { gdtMsg.textContent = L('This tolerance needs at least one datum (A, B, C).', 'Toleransi ini butuh minimal satu datum (A, B, C).'); return; }
       if (form && ds.length) { gdtMsg.textContent = L('A form tolerance (flatness, circularity, cylindricity) takes no datum.', 'Toleransi bentuk (kerataan, kebulatan, silindrisitas) tidak memakai datum.'); return; }
       const known = ((p.drawing && p.drawing.datums) || []).map((d) => d.letter), miss = ds.filter((x) => !known.includes(x));
-      D().gdt = ((p.drawing && p.drawing.gdt) || []).concat([{ kind: 'tol', sym: c.sym, val: v, dia: !!c.dia, mod: c.mod, datums: ds.join(' '), by: 'engineer' }]).slice(-8); re(); save(); buildGdt();
+      if (c.dia && ['▱', '⌓', '○', '⌭'].includes(c.sym)) { gdtMsg.textContent = L('⌀ is for a tolerance zone that is a cylinder (position or orientation of an axis); flatness, profile, circularity and cylindricity zones are not, so ⌀ is not added. Untick ⌀.', '⌀ untuk zona toleransi berbentuk silinder (posisi atau orientasi sumbu); kerataan, profil, kebulatan, dan silindrisitas tidak, jadi ⌀ tidak ditambahkan. Hapus centang ⌀.'); return; }
+      if (c.mod && !/^h:/.test(c.on) && c.on !== '') { gdtMsg.textContent = L('Ⓜ / Ⓛ apply to a feature of size (a hole or a shaft), not to a face: choose the hole group, or no modifier.', 'Ⓜ / Ⓛ berlaku untuk fitur berukuran (lubang atau poros), bukan muka: pilih grup lubang, atau tanpa modifier.'); return; }
+      D().gdt = ((p.drawing && p.drawing.gdt) || []).concat([{ kind: 'tol', sym: c.sym, val: v, dia: !!c.dia, mod: c.mod, datums: ds.join(' '), by: 'engineer', ...(c.on ? { on: c.on } : {}) }]).slice(-8); re(); save(); buildGdt();
       gdtMsg.textContent = miss.length ? L(`Added. Datum ${miss.join(', ')} is not on the sheet yet: flag it on a face below.`, `Ditambah. Datum ${miss.join(', ')} belum ada di lembar: tandai pada muka di bawah.`) : L('Added (engineer input, marked E on the sheet).', 'Ditambah (input engineer, ditandai E di lembar).'); };
+    const finIn = h('input', { type: 'number', step: 'any', min: '0', 'data-k': 'gra', placeholder: '3.2' }), finFace = h('select', { 'data-k': 'gfinface' }, FACE_OPTS().map(([v, t]) => h('option', { value: v }, t)));
+    const addFin = () => { const v = +String(finIn.value).replace(',', '.'); if (!(v > 0)) { gdtMsg.textContent = L('Type the Ra value in µm (above 0): it is your specification.', 'Ketik nilai Ra dalam µm (di atas 0): ini spesifikasimu.'); return; }
+      const d0 = D(); d0.finishes = ((d0.finishes || []).filter((x) => x.face !== finFace.value)).concat([{ ra: v, face: finFace.value, by: 'engineer' }]).slice(-6); re(); save(); buildGdt();
+      gdtMsg.textContent = L(`Surface finish Ra ${v} µm on the ${finFace.value} face (engineer input).`, `Kekasaran Ra ${v} µm pada muka ${finFace.value} (input engineer).`); };
     const addDatum = () => { const d0 = D(); d0.datums = ((d0.datums || []).filter((x) => x.letter !== dLet.value)).concat([{ letter: dLet.value, face: dFace.value }]); re(); save(); buildGdt(); gdtMsg.textContent = L(`Datum ${dLet.value} on the ${dFace.value} face.`, `Datum ${dLet.value} di muka ${dFace.value}.`); };
     return h('div', { class: 'dr-gtol' }, h('b', null, L('Tolerance frame (engineer input)', 'Frame toleransi (input engineer)')),
       h('div', { class: 'dr-2' }, h('label', { class: 'dr-f' }, h('span', null, L('Characteristic', 'Karakteristik')), symSel), h('label', { class: 'dr-f' }, h('span', null, L('Tolerance mm', 'Toleransi mm')), valIn)),
       h('div', { class: 'dr-2' }, h('label', { class: 'dr-f' }, h('span', null, '⌀'), diaIn), h('label', { class: 'dr-f' }, h('span', null, L('Modifier', 'Modifier')), modSel), h('label', { class: 'dr-f' }, h('span', null, L('Datums', 'Datum')), datIn)),
+      h('div', { class: 'dr-2' }, h('label', { class: 'dr-f' }, h('span', null, L('Applies to', 'Berlaku untuk')), onSel)),
       h('button', { class: 'chip', 'data-do': 'gdtTol', onclick: add }, L('Add frame', 'Tambah frame')),
+      ...((p.drawing && p.drawing.gdt) || []).map((q, i) => q.kind === 'tol' ? h('div', { class: 'dr-x', 'data-gtol-row': String(i) }, h('span', null, `${q.sym} ${q.dia ? '⌀' : ''}${(+q.val).toFixed(3)}${q.mod || ''}${q.datums ? ' · ' + q.datums : ''} · ${q.on ? (/^h:/.test(q.on) ? 'Ø' + q.on.slice(2) : q.on) : L('block', 'blok')}`), h('button', { class: 'x', 'aria-label': L('Remove', 'Hapus'), onclick: () => { D().gdt.splice(i, 1); re(); save(); buildGdt(); } }, '✕')) : null),
+      h('div', { class: 'dr-2' }, h('label', { class: 'dr-f' }, h('span', null, L('Surface finish Ra µm', 'Kekasaran Ra µm')), finIn), h('label', { class: 'dr-f' }, h('span', null, L('On the face', 'Pada muka')), finFace)),
+      h('button', { class: 'chip', 'data-do': 'gdtFinish', onclick: addFin }, L('Add finish', 'Tambah kekasaran')),
+      ...((p.drawing && p.drawing.finishes) || []).map((q, i) => h('div', { class: 'dr-x' }, h('span', null, `Ra ${q.ra} · ${q.face}`), h('button', { class: 'x', 'aria-label': L('Remove', 'Hapus'), onclick: () => { D().finishes.splice(i, 1); re(); save(); buildGdt(); } }, '✕'))),
       h('div', { class: 'dr-2' }, h('label', { class: 'dr-f' }, h('span', null, L('Datum letter', 'Huruf datum')), dLet), h('label', { class: 'dr-f' }, h('span', null, L('On the face', 'Pada muka')), dFace)),
       h('button', { class: 'chip', 'data-do': 'gdtDatum', onclick: addDatum }, L('Flag datum', 'Tandai datum')),
       ...((p.drawing && p.drawing.datums) || []).map((d, i) => h('div', { class: 'dr-x' }, h('span', null, `${L('Datum', 'Datum')} ${d.letter} · ${d.face}`), h('button', { class: 'x', 'aria-label': L('Remove', 'Hapus'), onclick: () => { D().datums.splice(i, 1); re(); save(); buildGdt(); } }, '✕')))); };
@@ -26135,6 +26343,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
   /* D0: the Library and the gearbox demo chips, so a spec clicks what a visitor clicks; text sends a typed sentence */
   demos: { library: () => openLibrary(), starterCards: () => starterCards(), text: (t) => handleText(t), starter: (t) => runStarter(t) },
   /* manual path (20 Dec): the same actions as the buttons, for specs */
+  sheetInfo: () => lastSheetInfo,
   manual: { newComp: () => newComponent(), finish: () => finishComponent(), undo: () => partUndo(), canUndo: () => partCanUndo(), placeOnFace: (cid) => { const c = state.assy2 && state.assy2.comps.find((x) => x.cid === cid); return c ? assyPlaceOnFace(c) : null; },
     checks: () => (state.assy2 ? assyManualChecks(state.assy2) : null), all: () => (state.assy2 ? assyAllChecks(state.assy2) : null), setExpect: (ex) => { if (!state.assy2) return false; state.assy2.expect = ex; saveAssy(); renderCad(); return true; }, mass: () => (state.assy2 ? assyMassSummary(state.assy2) : null), shop: () => assyShopFiles(), catSrc: (M) => CAT.src[M] || null, catDiff: (M) => CAT.diff[M] || null, part: () => state.part,
     leavePart: () => leavePart(), openAssy: (id) => { if (state.part) { savePart(); state.part = null; } const x = loadAssys().find((q) => q.id === id); if (!x) return false; state.assy2 = JSON.parse(JSON.stringify(x)); assySel = null; return assyRebuild(true); } }, frameFit, chat: (t) => chatAI(t), partInfo: () => partInfo, exec: { state: () => execState, answer: (k, v) => execAnswer(k, v), brief: (t) => executorBrief(t), originOf, dimFmt, sanity: () => lastSanity.slice(), setSanity: (rows) => setSanityRows(rows), contract: (items, brief) => execContractSet(items, brief), briefMaterial: (t) => briefMaterial(t), applyBriefMaterial: (t) => applyBriefMaterial(t), judge: () => execState.judge, judgeNow: () => judgeAfterBuild(), measured: () => kernelMeasured(), variants: () => judgeVariantsSorted(), recipe: () => studioRecipe() },
@@ -26161,7 +26370,7 @@ const __idrisApi = { actionLog: () => actionLog.slice(), state, parseText, viewe
     move: (cid, ed) => { const c = state.assy2 && state.assy2.comps.find((x) => x.cid === cid); return c ? assyMoveApply(c, ed) : null; },
     snap: async (cid, d) => { const a = state.assy2, inf = assyInfo(cid), R = await kernel(); const diag = Math.max(1, ...a.info.filter((x) => x.ok).map((x) => Math.hypot(...[0, 1, 2].map((k) => x.bounds[1][k] - x.bounds[0][k]))));
       return asmSnap(assyFaceTable(R, inf), a.info.filter((x) => x.ok && x.cid !== cid).map((x) => ({ cid: x.cid, name: (a.comps.find((q) => q.cid === x.cid) || {}).name, tab: assyFaceTable(R, x) })), d, Math.max(1.5, diag * 0.04)); },
-    dragMode: (on) => { asmDrag = on ? { on: false } : null; asmClick = null; renderCad(); }, hoverAt: async (x, y) => { const hv = await assyHoverAt(x, y); return hv ? { cid: hv.cid, name: hv.name, type: hv.rec && hv.rec.type, r: hv.rec && hv.rec.r, rec: hv.rec ? { n: hv.rec.n || null } : null } : null; }, busy: () => assyBusy || asmReplyWait > 0,
+    dragMode: (on) => { asmDrag = on ? { on: false } : null; asmClick = null; renderCad(); }, hoverAt: async (x, y) => { const hv = await assyHoverAt(x, y); return hv ? { cid: hv.cid, name: hv.name, type: hv.rec && hv.rec.type, r: hv.rec && hv.rec.r, rec: hv.rec ? { n: hv.rec.n || null, p: hv.rec.p || null, i: hv.rec.i } : null } : null; }, busy: () => assyBusy || asmReplyWait > 0,
     viewer: () => viewer, undo: () => asmUndoPlacement(), undoDepth: () => ((state.assy2 && state.assy2._undo) || []).length, patternArgs: () => ASM_ARGS.pattern, insertBolt: (M, len) => assyInsertBolt(M, len), autoMate: (m, t, type) => asmMateRun({ moving: m, target: t, type }), clashStats: () => state.assy2 && state.assy2.clashStats, pairCacheClear: () => ASM_PAIR_CACHE.clear(), turnAbout: (c, o, d, deg) => assyTurnAbout(c, o, d, deg), clickOpt: asmClickOpt,
     nutWasher: (k, M) => assyInsertNutWasher(k, M), keyPart: (i) => stdKeyPart(i), sealPart: (i) => stdSealPart(i), clashFeatures: (x, y) => asmClashFeatures(state.assy2, x, y), drawing: () => asmDrawingSVG(state.assy2), STD_KEYS, STD_SEALS }, vis: { VIS, visModal, visShapeMatch }, tools: { asmFaces: async (name) => { const a = state.assy2, c = a && a.comps.find((x) => x.name === name), inf = c && assyInfo(c.cid); if (!inf || !inf.ok) return null; const R = await kernel(), t = assyFaceTable(R, inf); return { n: t.all.length, cyl: t.all.filter((x) => x.type === 'CYLINDRE').map((x) => [x.r, x.d && x.d.map((v) => +v.toFixed(3)), !!x.o]).slice(0, 12) }; }, sketch: () => (partArm && partArm.type === 'sketch' && partArm.p && partArm.p.prof === 'ents' ? { tool: partArm.tool, ents: (partArm.p.ents || []).map((e) => ({ id: e.id, t: e.t, blk: e.blk ? e.blk.n : null })), sel: [...skSel], note: partArm.note || '', blocks: Object.keys((state.part && state.part.blocks) || {}), binst: Object.keys(partArm.p.binst || {}).length } : null), cancelReq: () => partCancelReq, lastSanityPost: () => lastSanityPost, clearKernelCaches: () => { PART_SHAPES.clear(); ASM_MESH_CACHE.clear(); ASM_SHAPE_CACHE.clear(); ASM_STL_CACHE.clear(); if (typeof ASM_PAIR_CACHE !== 'undefined') ASM_PAIR_CACHE.clear(); }, feaFaces: () => { const m = feaMeshNow(); if (!m) return []; const map = feaTriFace(m); return [...new Set(Array.from(map))].filter((x) => x >= 0).map((id) => ({ face: id, desc: feaFaceDesc(m, map, id) })); }, featDefaults: (t) => Object.fromEntries(((typeof FEAT[t].fields === "function" ? FEAT[t].fields() : FEAT[t].fields) || []).map((x) => [x.k, x.def])), dxfToEnts: (t) => { let n = 0; return dxfToEnts(t, () => 'd' + (++n)); }, skImportDxf: (t, n) => skImportDxf(t, n), feaPressure: (x, v) => feaPressure(x, v), ribWhyOf: (n) => { for (const tab of RIBBON) for (const g of (tab[3] || [])) for (const t of ((g && g[1]) || [])) if (t && t.n === n) return ribWhy(t); return null; }, pipeBom: () => pipeBomShow(), pipeSpool: () => pipeSpool(state.part && state.part.features), mouldTools: () => ((lastKernelBuild && lastKernelBuild.tools) || []).map((x) => ({ name: x.name, vol: lastKernelBuild.R.measureVolume(x.shape) })), exportMould: () => exportMould(), sheet2: (o) => partSheet2SVG(state.part, o), partBusy: () => partBusy, partSeq: () => partSeq, p1Solve: (e, r, d) => p1Solve(e, r, d), p1Conflicts: (e, r, d) => p1Conflicts(e, r, d), p1TryAdd: (a, x) => p1TryAdd(a, x), splineSegs: (pts) => p1SplineSegs({ pts }), formFields: () => FEAT.form.fields, openPartFea: () => ribAct('partFea'), autoFixBox, libPart, LIB_PARTS, requestExactStep, requestStep, shaftDesignTool, engBenchTool, targetCheckTool, holeSizeTool, provenReportsTool, serverStatusTool, serverRebuildTool, asmServerCheck, asmTree, requestSolidModel, solidRow, feaVerifyBox, openSvgDrawing, ccxStudiesTool, ccxResultBox, ccxSummary, glanceBox, glanceGo, glanceKey, dfmPart, tolStackTool, reformTool, modalPart, bucklingTool, feaCompression, buckPrefill, aiUsageRefresh, aiBadgePaint, sheetMetal: sheetMetalPanel, bendAllowance, flatPattern, bendSetback, setback: bendSetback, manufacturingPanel, manufacturing: manufacturingPanel, manufacturingFromParts, pipeTool, exportAP242, exportSWMacro, swGraph, frameRotation, feaMeshNow, feaTriFace, defaults, startPart, shapeFamilyCtx, dfmWallNote, dfmIsCoarse, dfmDrillRows, ap242Solids, openSketchSession, skSave, skCancel, sketchView, sketchViewExit, skSession, skClick, partTool, planePoint, planeRay, rebuildPart,
     paramTool, configTool, partReport, activeConfig, configSave, configDiffers, bomRows, thermalPartTool, THERMAL_H_OPTIONS } };
